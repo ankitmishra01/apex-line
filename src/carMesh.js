@@ -32,9 +32,11 @@ export function buildCarMesh(livery) {
   g.add(nose);
   g.add(box(0.95, 0.06, 0.3, accent, 2.35, 0.5, 0)); // nose stripe
   // front wing: two elements and endplates
-  g.add(box(0.5, 0.05, 2.05, carbon, 2.95, 0.12, 0));
-  g.add(box(0.32, 0.05, 1.9, accent, 2.82, 0.22, 0));
-  for (const s of [-1, 1]) g.add(box(0.6, 0.28, 0.04, carbon, 2.9, 0.2, s * 1.03));
+  const fw = new THREE.Group(); fw.position.set(2.7, 0.12, 0);
+  fw.add(box(0.5, 0.05, 2.05, carbon, 0.25, 0, 0));
+  fw.add(box(0.32, 0.05, 1.9, accent, 0.12, 0.1, 0));
+  for (const s of [-1, 1]) fw.add(box(0.6, 0.28, 0.04, carbon, 0.2, 0.08, s * 1.03));
+  g.add(fw);
   // sidepods
   for (const s of [-1, 1]) {
     g.add(box(1.7, 0.48, 0.42, body, -0.15, 0.4, s * 0.62));
@@ -66,7 +68,8 @@ export function buildCarMesh(livery) {
   for (const s of [-1, 1]) g.add(box(0.7, 0.62, 0.04, body, -2.4, 0.8, s * 0.74));
   g.add(box(0.12, 0.5, 0.1, carbon, -2.3, 0.6, 0)); // pylon
   // rear light
-  const light = box(0.04, 0.08, 0.18, new THREE.MeshBasicMaterial({ color: 0xff2a2a }), -2.68, 0.55, 0);
+  const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
+  const light = box(0.04, 0.12, 0.22, lightMat, -2.68, 0.55, 0);
   g.add(light);
 
   // wheels: pivot (steer) -> spinner (roll)
@@ -95,14 +98,22 @@ export function buildCarMesh(livery) {
   mkWheel(-1.75, -0.95, 0.38, 0.46, false);
 
   g.userData.wheels = wheels;
+  g.userData.frontWing = fw;
+  g.userData.rearLight = lightMat;
   return g;
 }
 
 export function updateCarMesh(mesh, c) {
-  mesh.position.set(c.x, 0, c.z);
+  mesh.position.set(c.x, c.airY || 0, c.z);
   mesh.rotation.y = -c.h;
   for (const w of mesh.userData.wheels) {
     if (w.front) w.pivot.rotation.y = -c.steer;
     w.spin.rotation.z = -c.wheelRot;
   }
+  const d = mesh.userData;
+  const wd = c.wingDamage || 0;
+  d.frontWing.visible = wd < 0.9;
+  d.frontWing.rotation.z = -wd * 0.35;          // a damaged wing droops
+  d.frontWing.rotation.x = wd * 0.25;
+  d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 ? 3.5 : 0.6;
 }

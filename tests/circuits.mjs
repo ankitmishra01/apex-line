@@ -1,0 +1,99 @@
+// Headless checks for every circuit in src/circuits.js: geometry rules, then a 6-car AI race.
+// Run: node tests/circuits.mjs
+import { buildTrack } from '../src/track.js';
+import { makeCar, stepCar, collideCars } from '../src/physics.js';
+import { aiInput } from '../src/ai.js';
+import { CIRCUITS } from '../src/circuits.js';
+
+let fails = 0;
+const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
+
+const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback'];
+const LAPS = 2;
+const summary = [];
+
+check(CIRCUITS.length === 6, `${CIRCUITS.length} circuits`);
+check(THEMES.every((th) => CIRCUITS.filter((c) => c.theme === th).length === 1), 'each theme used exactly once');
+check(new Set(CIRCUITS.map((c) => c.id)).size === CIRCUITS.length, 'circuit ids are unique');
+
+for (const c of CIRCUITS) {
+  console.log(`\n== ${c.name} (${c.theme}, ${c.region})`);
+  check(['day', 'sunset', 'night'].includes(c.timeOfDay), `time of day '${c.timeOfDay}'`);
+  check([null, 'north', 'south', 'east', 'west'].includes(c.waterSide), `water side ${c.waterSide}`);
+  check(typeof c.blurb === 'string' && c.blurb.length > 20, 'has a blurb');
+
+  const T = buildTrack(c.layout, c);
+  const street = c.theme === 'harbour-city';
+
+  // Size: lap length and bounding box.
+  check(T.L >= 2600 && T.L <= 5500, `lap length ${T.L.toFixed(0)} m`);
+  const ext = Math.max(...T.px.map(Math.abs), ...T.pz.map(Math.abs));
+  check(ext <= 920, `bounding box within ±${ext.toFixed(0)} m`);
+
+  // The barriers of different parts of the circuit must not overlap.
+  let minGap = Infinity, where = '';
+  for (let i = 0; i < T.n; i += 2) {
+    for (let j = i + 2; j < T.n; j += 2) {
+      let sep = Math.abs(T.s[j] - T.s[i]); sep = Math.min(sep, T.L - sep);
+      if (sep < 120) continue;
+      const d = Math.hypot(T.px[i] - T.px[j], T.pz[i] - T.pz[j]);
+      if (d < minGap) { minGap = d; where = `s=${T.s[i].toFixed(0)} vs s=${T.s[j].toFixed(0)}`; }
+    }
+  }
+  check(minGap > 2 * T.wall + 6, `closest separate sections ${minGap.toFixed(1)} m (${where}), need > ${2 * T.wall + 6}`);
+
+  const tight = Math.max(...T.curvS.map(Math.abs));
+  const rMin = street ? 14 : 18;
+  check(1 / tight >= rMin, `tightest corner radius ${(1 / tight).toFixed(1)} m (min ${rMin})`);
+  check(Math.min(...T.vmax) > 13, `slowest corner speed ${Math.min(...T.vmax).toFixed(1)} m/s`);
+
+  // Start/finish sits on a straight: low curvature for 120 m either side of index 0.
+  const w = Math.ceil(120 / T.ds);
+  let startCurv = 0;
+  for (let k = -w; k <= w; k++) startCurv = Math.max(startCurv, Math.abs(T.curvS[(k + T.n) % T.n]));
+  check(startCurv < 0.002, `start straight curvature ${startCurv.toFixed(4)} /m within ±120 m`);
+
+  // Six AI cars from a grid, collisions on (same loop as tests/sim.mjs).
+  const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+  const cars = skills.map((skill, k) => {
+    const i = (T.n - 6 - k * 4) % T.n;
+    const car = makeCar(T, i, k % 2 ? 3.5 : -3.5);
+    car.drv = { skill, lane: 0 }; car.laps = -1; car.check = true; car.prevS = car.s; car.lapTimes = []; car.lapStart = 0; car.grassT = 0; car.wallHits = 0;
+    return car;
+  });
+  const dt = 1 / 120;
+  let t = 0;
+  while (t < 600 && cars.some((car) => car.laps < LAPS)) {
+    for (const car of cars) {
+      stepCar(car, aiInput(car, T, car.drv, cars), dt, T);
+      if (car.onGrass) car.grassT += dt;
+      if (car.hitCool === 0.25) car.wallHits++;
+      if (car.s > T.L * 0.4 && car.s < T.L * 0.6) car.check = true;
+      if (car.prevS > T.L * 0.8 && car.s < T.L * 0.2 && car.check) {
+        car.laps++; car.check = false;
+        if (car.laps >= 1) car.lapTimes.push(t - car.lapStart);
+        car.lapStart = t;
+      }
+      car.prevS = car.s;
+    }
+    collideCars(cars);
+    t += dt;
+  }
+  const bests = cars.map((car) => (car.lapTimes.length ? Math.min(...car.lapTimes) : Infinity));
+  cars.forEach((car, k) => {
+    const best = bests[k];
+    console.log(`  car ${k} skill ${skills[k]}: laps ${car.laps}, best ${best.toFixed(2)} s, avg ${(T.L / best * 3.6).toFixed(0)} km/h, grass ${car.grassT.toFixed(1)} s, wall hits ${car.wallHits}`);
+    check(car.laps >= LAPS, `car ${k} finished ${LAPS} laps`);
+    check(car.grassT < 2 * LAPS, `car ${k} mostly on track (grass ${car.grassT.toFixed(1)} s)`);
+  });
+  const best = Math.min(...bests), worst = Math.max(...bests);
+  const kmh = (T.L / best) * 3.6;
+  check(kmh > 100 && kmh < 320, `best lap average ${kmh.toFixed(0)} km/h is plausible`);
+  check(worst < best * 1.25, `slowest car's best lap within 25% of the fastest (${worst.toFixed(1)} vs ${best.toFixed(1)} s)`);
+  summary.push(`${c.name.padEnd(14)} ${(T.L / 1000).toFixed(2)} km  best ${best.toFixed(2)} s  avg ${kmh.toFixed(0)} km/h`);
+}
+
+console.log('\nSummary');
+for (const line of summary) console.log(`  ${line}`);
+console.log(fails ? `\n${fails} check(s) failed` : '\nAll circuit checks passed');
+process.exit(fails ? 1 : 0);

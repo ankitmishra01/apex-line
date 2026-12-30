@@ -3,12 +3,13 @@
 import * as THREE from '../vendor/three.module.js';
 import { P, latLimit, brakeDecel } from './physics.js';
 
+// Defaults; each circuit can override width and runoff (see circuits.js).
 export const TRACK_WIDTH = 14;            // metres of asphalt
 export const RUNOFF = 11;                 // grass between track edge and barrier
 export const WALL = TRACK_WIDTH / 2 + RUNOFF;
 
-// An original circuit (metres, x/z plane). Start/finish is on the long bottom straight.
-const LAYOUT = [
+// The original circuit (metres, x/z plane). Start/finish is on the long bottom straight.
+export const DEFAULT_LAYOUT = [
   [-250, 0], [100, 0], [420, 0], [520, 40], [550, 140], [500, 230],
   [400, 250], [320, 300], [330, 380], [420, 420], [520, 470], [540, 560],
   [480, 620], [400, 590], [250, 520], [100, 560], [-50, 620], [-200, 600],
@@ -16,16 +17,29 @@ const LAYOUT = [
   [-350, 120], [-400, 50], [-360, 5],
 ];
 
+function layoutLength(layout) {
+  let L = 0;
+  for (let i = 0; i < layout.length; i++) {
+    const [ax, az] = layout[i], [bx, bz] = layout[(i + 1) % layout.length];
+    L += Math.hypot(bx - ax, bz - az);
+  }
+  return L * 1.05;
+}
+
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function buildTrack(samples = 1700) {
+// layout: closed list of [x, z] points. opts.start: [x, z] near the start/finish line.
+export function buildTrack(layout = DEFAULT_LAYOUT, opts = {}) {
+  const width = opts.width ?? TRACK_WIDTH, runoff = opts.runoff ?? RUNOFF;
+  const start0 = opts.start ?? [100, 0];
+  const samples = opts.samples ?? Math.round(layoutLength(layout) / 2.05);
   const curve = new THREE.CatmullRomCurve3(
-    LAYOUT.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
+    layout.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
   const pts = curve.getSpacedPoints(samples);
   pts.pop(); // closed curve repeats the first point
   const n = pts.length;
   const T = {
-    n, px: new Float64Array(n), pz: new Float64Array(n),
+    n, hw: width / 2, width, runoff, wall: width / 2 + runoff, px: new Float64Array(n), pz: new Float64Array(n),
     tx: new Float64Array(n), tz: new Float64Array(n),
     nx: new Float64Array(n), nz: new Float64Array(n),
     s: new Float64Array(n), ang: new Float64Array(n),
@@ -35,7 +49,7 @@ export function buildTrack(samples = 1700) {
   // Start the lap index on the straight, just after x = 100 (start/finish line).
   let start = 0, bd = Infinity;
   for (let i = 0; i < n; i++) {
-    const d = Math.hypot(pts[i].x - 100, pts[i].z);
+    const d = Math.hypot(pts[i].x - start0[0], pts[i].z - start0[1]);
     if (d < bd) { bd = d; start = i; }
   }
   for (let i = 0; i < n; i++) {
@@ -73,7 +87,7 @@ export function buildTrack(samples = 1700) {
   T.curvS = smooth(T.curv, 6);
   // Racing line: drift toward the inside of corners, widely smoothed.
   const wide = smooth(T.curv, 22);
-  const lim = TRACK_WIDTH / 2 - 2.2;
+  const lim = width / 2 - 2.2;
   for (let i = 0; i < n; i++) T.line[i] = Math.max(-lim, Math.min(lim, wide[i] * 650));
   T.line = smooth(T.line, 10);
   // Speed profile: corner limit from grip, then a backward pass for braking zones.

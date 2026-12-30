@@ -1,10 +1,43 @@
 # Apex Line
 
-A 3D open-wheel racing game that runs in your browser. Race five computer drivers over 1, 3 or 5 laps of an original 3.5 km circuit, from a five-light standing start.
+A 3D open-wheel racing game in your browser. Race five computer drivers on six original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
 
 **Play it:** https://ankitmishra01.github.io/apex-line/
 
-Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com/claude-code). No install, no build step, no tracking.
+Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com/claude-code). There's no install, no build step and no tracking, and the game is silent unless you press M.
+
+## Circuits
+
+| Circuit | Region | Character |
+|---|---|---|
+| Lakeside Park | Alps, Europe | Mountain lake, long start straight |
+| Dune Lights | Arabian desert | Floodlit at night, 1.3 km straight into a hairpin |
+| Marina Quay | Harbour city, Southeast Asia | Tight street circuit at sunset, walls close |
+| Palm Reef | Caribbean coast | Flowing seaside sweepers |
+| Maple Ridge | New England | Autumn esses through the forest |
+| Red Gum Downs | Australian outback | Wide and very fast |
+
+Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+
+## Arcade items
+
+Drive through the glowing drones to pick up an item. Cars further back get stronger ones.
+
+| Item | What it does |
+|---|---|
+| Pulse Cannon | Three bolts fired straight ahead; a hit spins the car |
+| Seeker | Homing missile that hunts the car ahead |
+| Oil Slick | Dropped behind you; cars slide |
+| Spike Mine | Dropped behind you; cars get thrown into the air |
+| Nitro | Three seconds of extra power |
+| Shield | Blocks one hit |
+| EMP | Cuts the power of every car near you |
+
+The track also has cones and tyre stacks, oil patches, and chevron boost pads. Your car is repaired a little at the end of each lap.
+
+## Driving
+
+Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
 
 ## Controls
 
@@ -12,6 +45,7 @@ Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com
 |---|---|
 | ↑ / W | Throttle |
 | ↓ / S / Space | Brake (hold when stopped to reverse) |
+| X / Shift | Use your item (Arcade) |
 | ← → / A D | Steer |
 | C | Chase or cockpit camera |
 | R | Reset onto the track |
@@ -19,7 +53,7 @@ Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com
 | M | Engine sound on/off (silent by default) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 
-Tip: grip rises with speed, as with real downforce. The fast bends can be taken flat out, but the hairpin and the esses need hard braking. Your best lap is saved in the browser.
+Your best lap on each circuit is saved in the browser.
 
 ## Run it yourself
 
@@ -36,6 +70,10 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 
 | File | What it does |
 |---|---|
+| `src/circuits.js` | The six circuits: layout points, width, run-off, region, time of day |
+| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky |
+| `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
+| `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
 | `src/physics.js` | Arcade car model: engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
@@ -47,15 +85,17 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`.
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`.
 
 ## Tests
 
 ```bash
-node tests/sim.mjs          # track sanity + six computer cars race three laps (no browser)
+node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, six-car race
+node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
+node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 
 ## Licence
 
-MIT. three.js is vendored in `vendor/` under its own MIT licence (`vendor/three-LICENSE`). The cars, track and names are original; this is not affiliated with any racing series.
+MIT. three.js is vendored in `vendor/` under its own MIT licence (`vendor/three-LICENSE`). The cars, circuits, items and names are original. It isn't affiliated with any racing series or game.

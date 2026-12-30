@@ -1,42 +1,234 @@
-// Computer drivers: follow the racing line with pure-pursuit steering and
-// brake to the circuit's speed profile, scaled by each driver's skill.
-import { P, maxSteerAt } from './physics.js';
+// Computer drivers: pure-pursuit steering on the racing line, braking to the circuit's speed profile,
+// scaled by each driver's skill. On top of that they race: they use the tow and pull out before a
+// braking zone to pass, cover the inside when a car is close behind, leave room for a car alongside,
+// vary their braking points a little, make the odd small mistake (lower skill = more often), manage
+// wheelspin, drive slower when damaged and recover from spins and barrier hits.
+import { P, maxSteerAt, latLimit } from './physics.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const AI_MARGIN = 0.985; // computer drivers keep a little grip in hand for traffic and slides
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Small deterministic generator per car, so races and tests are repeatable.
+function rng(st) {
+  st.seed = (st.seed * 1664525 + 1013904223) >>> 0;
+  return st.seed / 4294967296;
+}
+
+function brain(c, drv) {
+  if (!c.ai) {
+    c.ai = {
+      seed: (Math.round((drv.skill || 0.9) * 1e4) * 7919 + (c.idx || 0) * 104729) >>> 0,
+      zone: false, bv: 0, mistake: null, mistakeT: 0, wideSide: 0,
+      defend: 0, defendT: 0, attack: 0, attackT: 0,
+      slowT: 0, reverseT: 0, revSteer: 0, lastT: c.t || 0,
+    };
+  }
+  return c.ai;
+}
+
+// Upcoming corner within `dist` metres: the curvature sign of the tightest point, and its speed.
+function nextCorner(c, T, dist) {
+  let minV = Infinity, side = 0, at = 0, j0 = c.idx;
+  const steps = Math.round(dist / T.ds);
+  for (let k = 0; k <= steps; k += 2) {
+    const j = (c.idx + k) % T.n;
+    if (T.vmax[j] < minV) { minV = T.vmax[j]; side = Math.sign(T.curvS[j]); at = k * T.ds; j0 = j; }
+  }
+  return { minV, side, at, j: j0 };
+}
+
+// Inverse of the physics tyre curve below the peak: slip (as a fraction of peak) for a force fraction u.
+function invTyre(u) {
+  u = clamp(u, 0, 0.999);
+  let x = u / 1.5;
+  for (let k = 0; k < 6; k++) x -= (x * (1.5 - 0.5 * x * x) - u) / Math.max(0.05, 1.5 - 1.5 * x * x);
+  return clamp(x, 0, 1);
+}
+
+// Cornering speed for path curvature `cv` with grip `mu` (same formula as the track's speed profile).
+function vCorner(cv, mu) {
+  const den = cv - mu * P.DF;
+  return den <= 0 ? P.VTOP : Math.min(P.VTOP, Math.sqrt((mu * P.G) / den));
+}
 
 export function aiInput(c, T, drv, cars) {
+  const st = brain(c, drv);
+  const now = c.t || 0, dt = clamp(now - st.lastT, 0, 0.1); st.lastT = now;
   const v = Math.max(0, c.v);
-  const look = 9 + v * 0.42;
-  const j = (c.idx + Math.round(look / T.ds)) % T.n;
-  let off = T.line[j] + drv.lane;
+  const skill = drv.skill;
+  const dh = wrap(c.h - T.ang[c.idx]);   // heading error vs the track direction
 
-  // Ease off the racing line to pass a slower car just ahead.
+  // ---------- recovery: stuck against a barrier, or facing the wrong way ----------
+  if (st.reverseT > 0) {
+    st.reverseT -= dt;
+    return { throttle: 0, brake: 1, steer: st.revSteer };
+  }
+  if (Math.abs(c.v) < 2) st.slowT += dt; else st.slowT = 0;
+  const nearWall = Math.abs(c.lat) > T.wall - 4;
+  if ((st.slowT > 0.7 && (nearWall || Math.abs(dh) > 1.2)) || (Math.abs(c.v) < 2 && Math.abs(dh) > 2.2)) {
+    // Reverse away: steering while reversing turns the nose back toward the track direction.
+    st.reverseT = Math.abs(dh) > 1.2 ? 1.4 : 0.9;
+    st.revSteer = Math.abs(dh) > 0.25 ? Math.sign(dh) : -Math.sign(c.lat);
+    st.slowT = 0;
+    return { throttle: 0, brake: 1, steer: st.revSteer };
+  }
+  // Spun by an item: wait it out on the brakes.
+  if (c.fx && c.fx.spin > 0) return { throttle: 0, brake: 1, steer: 0 };
+  // Spinning or sliding badly: both feet in until it is under control.
+  if (Math.abs(dh) > 1.3 && v > 4) return { throttle: 0, brake: 1, steer: 0 };
+
+  const look = 8 + v * 0.34;
+  const j = (c.idx + Math.round(look / T.ds)) % T.n;
+  const base = T.line[j] + (drv.lane || 0);
+  let off = base;
+  const corner = nextCorner(c, T, 40 + v * 2.2);
+  const realCorner = corner.minV < P.VTOP * 0.9;
+  const brakingSoon = realCorner && corner.minV < v - 6;
+
+  // ---------- braking-zone bookkeeping: braking point variance and mistakes ----------
+  if (brakingSoon && !st.zone) {
+    st.zone = true;
+    st.bv = (rng(st) * 2 - 1) * Math.max(0.004, 1.03 - skill) * 0.12;
+    const pm = Math.max(0, 0.95 - skill) * 0.8;
+    if (!st.mistake && rng(st) < pm) {
+      st.mistake = rng(st) < 0.5 || corner.minV > 45 ? 'wide' : 'lock';
+      st.mistakeT = st.mistake === 'wide' ? 2.5 : 0.35;
+      st.wideSide = -corner.side;
+    }
+  } else if (!brakingSoon && corner.minV > v + 4) { st.zone = false; st.defended = false; }
+  if (st.mistake) { st.mistakeT -= dt; if (st.mistakeT <= 0) st.mistake = null; }
+  if (st.mistake === 'wide') off += st.wideSide * 2.2;
+
+  // ---------- racing: tow, attack, defend, leave room ----------
+  let ahead = null, aheadGap = Infinity, behindGap = Infinity, followCap = Infinity, hazard = false;
+  const ch = Math.cos(c.h), sh = Math.sin(c.h);
   if (cars) {
     for (const o of cars) {
       if (o === c) continue;
-      let ds = o.s - c.s;
-      if (ds < -T.L / 2) ds += T.L;
-      if (ds > 0 && ds < 22 && Math.abs(o.lat - off) < 3.2 && o.v < c.v + 1) {
-        off = o.lat > 0 ? o.lat - 4.2 : o.lat + 4.2;
-      }
+      const dx = o.x - c.x, dz = o.z - c.z;
+      const fwd = dx * ch + dz * sh;
+      if (Math.abs(fwd) > 130) continue;
+      const dl = o.lat - c.lat;
+      const range = Math.max(50, Math.min(125, 12 + (v * v - o.v * o.v) / 30));
+      if (fwd > 2 && fwd < range && Math.abs(dl) < 6 && fwd < aheadGap) { ahead = o; aheadGap = fwd; }
+      if (fwd < -2 && fwd > -14 && Math.abs(dl) < 6) behindGap = Math.min(behindGap, -fwd);
     }
   }
-  const lim = 14 / 2 - 1.6;
+  if (ahead) {
+    const closing = v - ahead.v;
+    const inLine = Math.abs(ahead.lat - off) < 3.2;
+    // A much slower car in the way (spun, crashed, recovering) is a hazard: go round it now.
+    hazard = closing > 8 && aheadGap < 12 + (v * v - ahead.v * ahead.v) / 25;
+    // Attack: in the tow and a braking zone coming, or simply faster; go for the inside of the corner.
+    if ((c.tow > 0.25 && brakingSoon && aheadGap < 50) || (aheadGap < 24 && closing > 0.5 && inLine) || (hazard && inLine)) {
+      if (!st.attack) {
+        let side = (!hazard && realCorner && corner.side) || (ahead.lat > 0 ? -1 : 1);
+        const room = (sd) => sd > 0 ? T.hw - 1.6 - ahead.lat : ahead.lat + T.hw - 1.6;
+        if (room(side) < 3.8) side = -side;
+        st.attack = side; st.attackT = 3;
+      }
+    }
+    if (st.attack) {
+      const want = ahead.lat + st.attack * 4.2;
+      off = st.attack > 0 ? Math.max(off, want) : Math.min(off, want);
+    }
+    // Don't drive into the back of it: match speed if there is no room to pass.
+    const stillInLine = Math.abs(ahead.lat - c.lat) < 2.6 || Math.abs(ahead.lat - off) < 2.6;
+    if (stillInLine && aheadGap < 7 + Math.max(0, closing) * 1.3) followCap = Math.max(0, ahead.v - 0.5 - (aheadGap < 5 ? 2 : 0));
+    // Not past it yet and it is a hazard: brake so we could stop behind it if the gap doesn't open.
+    if (hazard && stillInLine) {
+      const room = Math.max(0, aheadGap - 9);
+      followCap = Math.min(followCap, Math.sqrt(ahead.v * ahead.v + 2 * 22 * room));
+    }
+  }
+  if (st.attack) { st.attackT -= dt; if (st.attackT <= 0 || !ahead) st.attack = 0; }
+
+  // Defend: a car close behind and a braking zone coming: cover the inside, once per corner.
+  if (behindGap < 12 && brakingSoon && corner.at < 160 && !st.defend && !st.defended && !st.attack && corner.side) {
+    st.defended = true;
+    st.defend = corner.side; st.defendT = 2.2;
+  }
+  if (st.defend) {
+    off = st.defend * (T.hw - 2.6);
+    st.defendT -= dt; if (st.defendT <= 0) st.defend = 0;
+  }
+
+  // Move across the track progressively, never as a sudden swerve (about 3.5 m/s sideways).
+  if (st.ext === undefined) st.ext = 0;
+  const sideRate = hazard ? 7 : 3.5;
+  st.ext += clamp(off - base - st.ext, -sideRate * dt, sideRate * dt);
+  off = base + st.ext;
+
+  // Leave room: never steer onto a car alongside.
+  if (cars) {
+    for (const o of cars) {
+      if (o === c) continue;
+      const dx = o.x - c.x, dz = o.z - c.z;
+      const fwd = dx * ch + dz * sh;
+      if (Math.abs(fwd) > 6) continue;
+      const dl = o.lat - c.lat;
+      if (Math.abs(dl) > 5.5) continue;
+      if (dl > 0) off = Math.min(off, o.lat - 3.0);
+      else off = Math.max(off, o.lat + 3.0);
+    }
+  }
+
+  const lim = T.hw - 1.6;
   off = clamp(off, -lim, lim);
+
+  // ---------- steering: pure pursuit plus a little counter-steer when the rear slides ----------
+  // Aim from the direction the car is actually travelling, not where its nose points (body slip).
+  const hv = c.h + (v > 5 ? Math.atan2(c.vy || 0, v) : 0);
+  const cv = Math.cos(hv), sv = Math.sin(hv);
   const tx = T.px[j] + T.nx[j] * off, tz = T.pz[j] + T.nz[j] * off;
   const dx = tx - c.x, dz = tz - c.z;
-  const fwd = dx * Math.cos(c.h) + dz * Math.sin(c.h);
-  const side = -dx * Math.sin(c.h) + dz * Math.cos(c.h);
+  const fwd = dx * cv + dz * sv;
+  const side = -dx * sv + dz * cv;
   const alpha = Math.atan2(side, Math.max(0.1, fwd));
-  const ang = Math.atan((2 * P.WB * Math.sin(alpha)) / look);
+  const kappa = (2 * Math.sin(alpha)) / look;           // path curvature pure pursuit asks for
+  let ang = Math.atan(P.WB * kappa);
+  // The tyres need slip angles to corner (front more than rear: understeer). Add them, so the car
+  // actually follows the curvature asked for instead of drifting wide near the limit.
+  const use = Math.min(0.98, (v * v * Math.abs(kappa)) / Math.max(1, latLimit(v)));
+  ang += Math.sign(kappa) * (P.ALPHA_PEAK * invTyre(use / P.MU_F) - P.ALPHA_PEAK_R * invTyre(use / P.MU_R));
+  const saX = Math.abs(c.slipAngle || 0) - 0.08;   // counter-steer only once the rear is really sliding
+  if (saX > 0) ang += 0.8 * Math.sign(c.slipAngle) * saX;
   const steer = clamp(ang / maxSteerAt(v), -1, 1);
 
+  // ---------- speed ----------
   const k = (c.idx + Math.round((v * 0.35 + 4) / T.ds)) % T.n;
-  const target = T.vmax[k] * drv.skill;
+  let target = Math.min(T.vmax[k], T.vmax[c.idx] * 1.04) * skill * (1 + st.bv) * AI_MARGIN;
+  // The speed profile assumes the racing line and clean air. Off the line (passing, defending, giving
+  // room), in dirty air, on cold tyres or with a broken wing, the next corner is slower: scale for it.
+  if (T.vmax[k] < P.VTOP * 0.98 && corner.j !== undefined) {
+    const cv = Math.abs(T.curvS[corner.j]) * 0.9;
+    const offLine = Math.abs(off - T.line[corner.j]);
+    const warm = 1 - P.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / P.WARM_T);
+    // Big steering angles tilt the front tyre force backwards, so slow corners give a bit less grip.
+    const steerCost = Math.cos(P.WB * cv + P.ALPHA_PEAK) * 0.985;
+    const mu = P.MU * 0.96 * steerCost * (1 - P.DIRTY_GRIP * (c.dirty || 0)) * warm * (1 - 0.3 * P.WING_GRIP * (c.wingDamage || 0));
+    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu) / vCorner(cv, P.MU * 0.96);
+    target *= Math.min(1, ratio);
+  }
+  target *= 1 - 0.05 * (c.damage || 0) - 0.07 * (c.wingDamage || 0);
+  if (st.mistake === 'wide') target *= 1.015;
+  target = Math.min(target, followCap);
   let throttle = 0, brake = 0;
   if (v < target - 0.6) throttle = 1;
   else if (v > target + 1.2) brake = clamp((v - target) / 7, 0.2, 1);
   else throttle = 0.45;
+  if (st.mistake === 'lock' && v > 15) { brake = 1; throttle = 0; }
+  // Running out of road on the outside of a corner: lift, and brake a little if it is getting worse.
+  const outward = -Math.sign(T.curvS[c.idx] || 0);
+  if (outward && Math.sign(c.lat) === outward && Math.abs(c.lat) > T.hw - 1.2 && Math.abs(T.curvS[c.idx]) > 0.003) {
+    throttle = Math.min(throttle, 0.2);
+    if (Math.abs(c.lat) > T.hw - 0.3 && v > target - 3 && v > 15) brake = Math.max(brake, 0.2);
+  }
+  // Traction control by feel: ease the throttle when the rear starts to step out.
+  const sa = Math.abs(c.slipAngle || 0);
+  if (throttle > 0 && sa > 0.05) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
+  st.off = off; st.target = target;
   return { throttle, brake, steer };
 }

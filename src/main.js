@@ -1,9 +1,14 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
-import { makeCar, stepCar, collideCars } from './physics.js';
+import { makeCar, stepCar, collideCars, spinOut, hop } from './physics.js';
+import { Arcade, aiItemDecision, aiHazardOffset } from './items.js';
 import { aiInput } from './ai.js';
 import { buildCarMesh, updateCarMesh } from './carMesh.js';
 import { buildWorld } from './world.js';
+import { CIRCUITS } from './circuits.js';
+import { THEMES } from './themes.js';
+import { TIME_PRESET } from './sky.js';
+import { Effects } from './effects.js';
 import { readInput, takePressed } from './input.js';
 import { Engine, gearAndRpm } from './audio.js';
 
@@ -29,15 +34,16 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.getElementById('app').appendChild(renderer.domElement);
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.15, 2500);
+let scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.2, 7000);
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 });
 
-const T = buildTrack();
-const world = buildWorld(scene, T);
+let circuit, T, world, fx, theme;
+let timeMode = 'circuit', timeNow = 0;
+let arcade = null, arcadeOn = true;
 const engine = new Engine();
 
 // ---------- DOM ----------
@@ -47,13 +53,15 @@ const el = {
   lights: [...document.querySelectorAll('#lights i')], lightsBox: $('lights'), msg: $('msg'),
   menu: $('menu'), results: $('results'), resultsBody: $('results-body'), pause: $('pause'),
   map: $('map'), lapsSel: $('laps'), diffSel: $('difficulty'), recordLine: $('record'), hud: $('hud'),
+  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), item: $('item'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
 };
 const fmt = (t) => {
   if (!isFinite(t)) return '--:--.---';
   const m = Math.floor(t / 60), s = t - m * 60;
   return `${m}:${s.toFixed(3).padStart(6, '0')}`;
 };
-const recordKey = 'apex-line-best-lap';
+const recordKey0 = 'apex-line-best-lap';
+let recordKey = recordKey0;
 const showRecord = () => {
   const r = +localStorage.getItem(recordKey);
   el.recordLine.textContent = r ? `Your best lap: ${fmt(r)}` : 'No lap record yet';
@@ -64,23 +72,76 @@ showRecord();
 const mapCtx = el.map.getContext('2d');
 const mapBase = document.createElement('canvas');
 const MAPW = el.map.width, MAPH = el.map.height;
-let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-for (let i = 0; i < T.n; i++) {
-  minX = Math.min(minX, T.px[i]); maxX = Math.max(maxX, T.px[i]);
-  minZ = Math.min(minZ, T.pz[i]); maxZ = Math.max(maxZ, T.pz[i]);
-}
-const mScale = Math.min((MAPW - 24) / (maxX - minX), (MAPH - 24) / (maxZ - minZ));
-const mx = (x) => 12 + (x - minX) * mScale + ((MAPW - 24) - (maxX - minX) * mScale) / 2;
-const mz = (z) => 12 + (z - minZ) * mScale + ((MAPH - 24) - (maxZ - minZ) * mScale) / 2;
-mapBase.width = MAPW; mapBase.height = MAPH;
-{
+let mx, mz;
+function drawMapBase() {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < T.n; i++) {
+    minX = Math.min(minX, T.px[i]); maxX = Math.max(maxX, T.px[i]);
+    minZ = Math.min(minZ, T.pz[i]); maxZ = Math.max(maxZ, T.pz[i]);
+  }
+  const mScale = Math.min((MAPW - 24) / (maxX - minX), (MAPH - 24) / (maxZ - minZ));
+  mx = (x) => 12 + (x - minX) * mScale + ((MAPW - 24) - (maxX - minX) * mScale) / 2;
+  mz = (z) => 12 + (z - minZ) * mScale + ((MAPH - 24) - (maxZ - minZ) * mScale) / 2;
+  mapBase.width = MAPW; mapBase.height = MAPH;
   const c = mapBase.getContext('2d');
+  c.clearRect(0, 0, MAPW, MAPH);
   c.lineJoin = 'round';
   c.beginPath();
   for (let i = 0; i <= T.n; i++) { const k = i % T.n; i ? c.lineTo(mx(T.px[k]), mz(T.pz[k])) : c.moveTo(mx(T.px[k]), mz(T.pz[k])); }
   c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 5; c.stroke();
   c.strokeStyle = '#2a2d33'; c.lineWidth = 3; c.stroke();
   c.fillStyle = '#fff'; c.fillRect(mx(T.px[0]) - 1.5, mz(T.pz[0]) - 6, 3, 12);
+}
+
+// ---------- circuits ----------
+function loadCircuit(id) {
+  circuit = CIRCUITS.find((c) => c.id === id) || CIRCUITS[0];
+  theme = THEMES[circuit.theme];
+  arcade?.dispose(); arcade = null;
+  scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); }); });
+  scene = new THREE.Scene();
+  T = buildTrack(circuit.layout, circuit);
+  world = buildWorld(scene, T, circuit, theme);
+  fx = new Effects(scene, theme);
+  makeArcade();
+  recordKey = circuit.id === CIRCUITS[0].id ? recordKey0 : `${recordKey0}-${circuit.id}`;
+  el.blurb.textContent = circuit.blurb;
+  el.place.textContent = `${circuit.name} · ${circuit.region} · ${(T.L / 1000).toFixed(2)} km`;
+  applyTime(0);
+  drawMapBase();
+  showRecord();
+  camInit = false;
+  resetRace();
+  try { localStorage.setItem('apex-line-circuit', circuit.id); } catch {}
+}
+function makeArcade() {
+  arcade?.dispose(); arcade = null;
+  if (!arcadeOn) return;
+  arcade = new Arcade(scene, T, { spinOut, hop, effects: fx, onEvent: (e) => {
+    if (e.type === 'hit') {
+      e.target && (e.target.hitsTaken = (e.target.hitsTaken || 0) + 1);
+      e.by && (e.by.hits = (e.by.hits || 0) + 1);
+      feed(`${e.by?.name || '?'} <b>${Arcade.ITEMS[e.item]?.icon || ''}</b> ${e.target?.name || ''}`, e.by?.player || e.target?.player);
+      if (e.by?.player) flash(`Hit ${e.target.name}!`, 1.2);
+      else if (e.target?.player) flash(`${Arcade.ITEMS[e.item]?.name || 'Hit'} from ${e.by?.name || 'a hazard'}!`, 1.4);
+    } else if (e.type === 'blocked') feed(`${e.target?.name || ''} shield blocked ${Arcade.ITEMS[e.item]?.name || ''}`, e.target?.player);
+  } });
+}
+function feed(html, mine) {
+  const d = document.createElement('div');
+  d.innerHTML = html; if (mine) d.className = 'mine';
+  el.feed.prepend(d);
+  while (el.feed.children.length > 5) el.feed.lastChild.remove();
+  setTimeout(() => d.remove(), 5000);
+}
+function applyTime(dt) {
+  const base = TIME_PRESET[circuit.timeOfDay] ?? 0.1;
+  if (timeMode === 'circuit') timeNow = base;
+  else if (timeMode === 'live') {
+    if (dt === 0) timeNow = TIME_PRESET.day;
+    else if (state === 'race') timeNow = Math.min(1, timeNow + dt / 240);   // day to night over 4 minutes of racing
+  } else timeNow = TIME_PRESET[timeMode];
+  world.sky.setTime(timeNow);
 }
 
 // ---------- race state ----------
@@ -106,6 +167,8 @@ function resetRace() {
     updateCarMesh(m, c);
   });
   player = cars.find((c) => c.player);
+  arcade?.reset(cars);
+  el.feed && (el.feed.innerHTML = '');
   raceT = 0;
   world.lights.forEach(setLight(false));
   el.lights.forEach((l) => l.classList.remove('on'));
@@ -115,7 +178,12 @@ const setLight = (on) => (m) => { m.color.set(on ? 0xff1a1a : 0x330000); m.emiss
 function startCountdown() {
   totalLaps = +el.lapsSel.value || 3;
   difficulty = +el.diffSel.value || 0.96;
-  resetRace();
+  timeMode = el.timeSel.value;
+  const wantArcade = el.modeSel.value === 'arcade';
+  if (wantArcade !== arcadeOn) { arcadeOn = wantArcade; makeArcade(); }
+  if (el.circuitSel.value !== circuit.id) loadCircuit(el.circuitSel.value);
+  else resetRace();
+  applyTime(0);
   state = 'countdown';
   countdownT = 0;
   lightsOutAt = 5.2 + 0.4 + Math.random() * 1.2;
@@ -143,6 +211,10 @@ function updateLaps(c) {
       }
     }
     c.lapStart = raceT;
+    if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
+      c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
+      if (c.player) flash('Lap repair: wing fixed', 1.4);
+    }
     if (c.laps >= totalLaps && !c.finished) {
       c.finished = true; c.finishTime = raceT; finishOrder.push(c);
       if (c.player) { flash(finishOrder.length === 1 ? 'You win!' : `Finished P${finishOrder.length}`, 3); doneT = raceT; }
@@ -176,13 +248,27 @@ function update(dt) {
     if (c.player && !AUTO && !c.finished) inp = human;
     else {
       const drv = c.player ? { skill: 0.93, lane: 0 } : c.drv;
-      inp = aiInput(c, T, c.finished ? { skill: drv.skill * 0.75, lane: drv.lane } : drv, cars);
+      const lane = drv.lane + (arcade ? aiHazardOffset(c, T, arcade, drv.lane) : 0);
+      inp = aiInput(c, T, c.finished ? { skill: drv.skill * 0.75, lane } : { ...drv, lane }, cars);
     }
     c.input = inp;
     stepCar(c, inp, dt, T);
     updateLaps(c);
   }
-  collideCars(cars);
+  collideCars(cars, dt);
+  if (arcade && state === 'race') {
+    arcade.update(dt, cars, raceT);
+    for (const c of cars) if ((!c.player || AUTO) && !c.finished && aiItemDecision(c, cars, T, arcade)) arcade.use(c);
+  }
+  for (const c of cars) {
+    if (c.impact) {
+      const im = c.impact; c.impact = null;
+      fx.impact(im.x ?? c.x, im.z ?? c.z, im.strength || 0.3, c.livery.main);
+      if (c.player) fx.shake = Math.min(1.2, fx.shake + (im.strength || 0.3) * 1.4);
+    }
+    if (c.wingDamage >= 0.9 && !c.wingGone) { c.wingGone = true; fx.parts(c.x + Math.cos(c.h) * 2.8, c.z + Math.sin(c.h) * 2.8, 7, c.livery.main); if (c.player) flash('Front wing gone: expect understeer', 2.5); }
+    fx.tyre(c);
+  }
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) el.msg.textContent = ''; }
   if (player.finished && state === 'race' && raceT - doneT > 4) showResults();
 }
@@ -191,11 +277,11 @@ function showResults() {
   state = 'done';
   const order = [...cars].sort((a, b) => progress(b) - progress(a));
   const winner = finishOrder[0];
-  el.resultsBody.innerHTML = '<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Best lap</td></tr>' + order.map((c, k) => {
+  el.resultsBody.innerHTML = `<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Best lap</td>${arcade ? '<td>Hits</td>' : ''}</tr>` + order.map((c, k) => {
     let gap;
     if (c.finished) gap = c === winner ? fmt(c.finishTime) : `+${(c.finishTime - winner.finishTime).toFixed(3)}s`;
     else gap = `on lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}`;
-    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}</td></tr>`;
+    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}</td>${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
   }).join('');
   el.results.classList.remove('hidden');
   showRecord();
@@ -222,9 +308,13 @@ function updateCamera(dt) {
     camera.lookAt(camLook);
     camera.fov = 62 + sp * 0.17;
   }
+  if (fx.shake > 0) {
+    const a = fx.shake * 0.12;
+    camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; camera.position.z += (Math.random() - 0.5) * a;
+  }
+  // kerb rumble
+  if (c.kerb && sp > 10) camera.position.y += (Math.random() - 0.5) * 0.03;
   camera.updateProjectionMatrix();
-  world.sun.position.set(c.x + 60, 120, c.z + 40);
-  world.sun.target.position.set(c.x, 0, c.z);
 }
 
 function updateHud() {
@@ -238,6 +328,13 @@ function updateHud() {
   el.speed.textContent = Math.round(Math.abs(c.v) * 3.6);
   const g = gearAndRpm(c.v);
   el.gear.textContent = c.v < -0.3 ? 'R' : g.gear;
+  const it = arcade && c.item && Arcade.ITEMS[c.item];
+  el.item.innerHTML = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : '<span class="ic">·</span>No item<small>drive through a drone</small>') : '';
+  el.item.style.borderColor = it ? it.color : '';
+  el.item.classList.toggle('hidden', !arcade);
+  const dmg = Math.round((c.damage || 0) * 100);
+  el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
+  el.damage.classList.toggle('bad', dmg >= 40);
   engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown');
 
   mapCtx.clearRect(0, 0, MAPW, MAPH);
@@ -255,6 +352,7 @@ function updateHud() {
 function handleKeys() {
   const p = takePressed();
   if (p.has('Enter') && (state === 'menu' || state === 'done')) startCountdown();
+  if ((p.has('KeyX') || p.has('ShiftLeft') || p.has('ShiftRight') || p.has('KeyF')) && state === 'race' && !paused && arcade && player && !player.finished) arcade.use(player);
   if (p.has('KeyC')) camMode = camMode === 'chase' ? 'cockpit' : 'chase';
   if (p.has('KeyM')) engine.toggleMute();
   if (p.has('KeyP') || p.has('Escape')) {
@@ -262,7 +360,7 @@ function handleKeys() {
   }
   if (p.has('KeyR') && state === 'race' && player && !player.finished) {
     const i = player.idx;
-    Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, steer: 0, lat: 0 });
+    Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
   }
 }
 $('start').addEventListener('click', startCountdown);
@@ -273,7 +371,16 @@ $('to-menu').addEventListener('click', () => {
 $('resume').addEventListener('click', () => { paused = false; el.pause.classList.add('hidden'); });
 
 // ---------- main loop ----------
-resetRace();
+el.circuitSel.innerHTML = CIRCUITS.map((c) => `<option value="${c.id}">${c.name} (${c.region})</option>`).join('');
+const savedCircuit = params.get('circuit') || (() => { try { return localStorage.getItem('apex-line-circuit'); } catch { return null; } })();
+el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
+if (params.get('time')) el.timeSel.value = params.get('time');
+if (params.get('mode')) el.modeSel.value = params.get('mode');
+arcadeOn = el.modeSel.value === 'arcade';
+timeMode = el.timeSel.value;
+loadCircuit(el.circuitSel.value);
+el.circuitSel.addEventListener('change', () => { if (state === 'menu') loadCircuit(el.circuitSel.value); });
+el.timeSel.addEventListener('change', () => { timeMode = el.timeSel.value; applyTime(0); });
 el.hud.classList.add('hidden');
 let last = performance.now(), acc = 0, menuOrbit = 0;
 function frame(now) {
@@ -294,11 +401,12 @@ function frame(now) {
     camera.position.set(c.x + Math.cos(menuOrbit) * 16, 4.5, c.z + Math.sin(menuOrbit) * 16);
     camera.lookAt(c.x + T.tx[0] * 10, 0.8, c.z + T.tz[0] * 10);
     camera.fov = 55; camera.updateProjectionMatrix();
-    world.sun.position.set(c.x + 60, 120, c.z + 40); world.sun.target.position.set(c.x, 0, c.z);
   } else {
     updateCamera(real);
     updateHud();
   }
+  if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE); }
+  world.update(real, player);
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
@@ -318,9 +426,16 @@ if (params.has('debug')) {
 
 // Test / debug hook
 window.__apex = {
-  get state() { return state; }, get cars() { return cars; }, T,
+  get state() { return state; }, get cars() { return cars; }, get T() { return T; },
+  get circuit() { return circuit; }, circuits: CIRCUITS.map((c) => c.id),
+  load: (id) => { el.circuitSel.value = id; loadCircuit(id); },
+  setTime: (m) => { el.timeSel.value = m; timeMode = m; applyTime(0); },
   start: (laps) => { if (laps) el.lapsSel.value = String(laps); startCountdown(); },
   setCam: (m) => (camMode = m),
   setAuto: (on) => (AUTO = on),
+  get arcade() { return arcade; },
+  fire: () => arcade && player && arcade.use(player),
+  give: (id) => { if (player) { player.item = id; player.itemCount = Arcade.ITEMS[id]?.shots || 1; } },
+  setMode: (m) => { el.modeSel.value = m; },
   get player() { return player; },
 };

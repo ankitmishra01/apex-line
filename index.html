@@ -54,6 +54,20 @@
   button:focus-visible, select:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   select { font: inherit; font-size: 17px; padding: 8px 10px; border-radius: 8px; background: #1b1f26; color: var(--ink); border: 1px solid #3a404b; }
   #record { color: var(--dim); font-size: 15px; margin-top: 14px; }
+  .pick { display: flex; gap: 12px; flex-wrap: wrap; margin: 4px 0 6px; }
+  .pick label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); font-size: 14px; }
+  .pick #circuit { min-width: 270px; }
+  .blurb { color: var(--ink); font-size: 15px; margin: 6px 0 0; min-height: 2.4em; }
+  #place { position: absolute; top: 106px; left: 16px; color: rgba(255,255,255,.85); font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+  #damage { position: absolute; bottom: 150px; right: 16px; color: #ffd166; font-weight: 700; font-size: 16px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #damage.bad { color: #ff5a4e; }
+  #item { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(12,14,18,.78); border: 2px solid #3a404b;
+    border-radius: 12px; padding: 8px 16px; font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  #item .ic { font-size: 28px; }
+  #item small { color: var(--dim); font-size: 12px; font-weight: 400; margin-left: 6px; }
+  #feed { position: absolute; top: 80px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  #feed div { background: rgba(12,14,18,.7); padding: 3px 12px; border-radius: 8px; font-size: 15px; }
+  #feed div.mine { color: var(--hot); }
   table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 18px; font-variant-numeric: tabular-nums; }
   td { padding: 7px 6px; border-bottom: 1px solid #262b33; }
   td:first-child { width: 36px; color: var(--dim); }
@@ -82,7 +96,11 @@
     <div id="gearbox"><span class="label">KM/H</span><span><span class="label">GEAR </span><span id="gear">1</span></span></div>
   </div>
   <div class="box" id="bl"><canvas id="map" width="220" height="170"></canvas></div>
-  <div id="keys">Arrows / WASD drive · Space brake · C camera · R reset · P pause · M sound on/off</div>
+  <div id="place"></div>
+  <div id="item" class="hidden"></div>
+  <div id="feed"></div>
+  <div id="damage"></div>
+  <div id="keys">Arrows / WASD drive · Space brake · X item · C camera · R reset · P pause · M sound on/off</div>
 </div>
 
 <div id="lights" class="hidden"><i></i><i></i><i></i><i></i><i></i></div>
@@ -91,11 +109,18 @@
 <div id="menu" class="screen">
   <div class="card">
     <h1>Apex<span>Line</span></h1>
-    <p class="sub">3D open-wheel racing against five computer drivers. Start from the back of the grid and fight your way to the front.</p>
+    <p class="sub">3D open-wheel racing against five computer drivers on six circuits around the world. Start from the back of the grid and fight your way to the front.</p>
+    <div class="pick">
+      <label>Mode <select id="mode"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option></select></label>
+      <label>Circuit <select id="circuit"></select></label>
+      <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
+    </div>
+    <p id="blurb" class="blurb"></p>
     <div class="controls">
       <b>↑ / W</b><span>Throttle</span>
       <b>↓ / S / Space</b><span>Brake (hold when stopped to reverse)</span>
       <b>← → / A D</b><span>Steer</span>
+      <b>X / Shift</b><span>Arcade: use your item (drive through the glowing drones to get one)</span>
       <b>C</b><span>Chase or cockpit camera</span>
       <b>R · P · M</b><span>Reset to track · Pause · Engine sound on/off (off by default)</span>
       <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>

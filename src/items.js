@@ -1,0 +1,1026 @@
+// Arcade mode: supply drones that hand out weapons and gadgets, projectiles, dropped hazards and
+// track hazards (cone / tyre-stack chicanes, oil patches, boost pads). Pure game logic plus three.js
+// meshes; no DOM, so it runs in Node tests too.
+//
+// Physics hooks are injected (opts.spinOut, opts.hop) so this module never imports physics.js.
+// Timers live on c.fx (seconds; physics counts them down): spin, slick, nitro, boost, emp, shield.
+import * as THREE from '../vendor/three.module.js';
+import { locate } from './track.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const wrapS = (T, s) => ((s % T.L) + T.L) % T.L;
+// Signed distance along the lap from a to b, in (-L/2, L/2].
+const dS = (T, a, b) => { let d = wrapS(T, b - a); if (d > T.L / 2) d -= T.L; return d; };
+const fxOf = (c) => c.fx || (c.fx = {});
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Point on the track at arc length s and lateral offset lat (+ = driver's right), interpolated.
+function posAtS(T, s, lat) {
+  const f = wrapS(T, s) / T.ds;
+  const i = Math.floor(f) % T.n, j = (i + 1) % T.n, t = f - Math.floor(f);
+  const nx = T.nx[i] + (T.nx[j] - T.nx[i]) * t, nz = T.nz[i] + (T.nz[j] - T.nz[i]) * t;
+  return {
+    x: T.px[i] + (T.px[j] - T.px[i]) * t + nx * lat,
+    z: T.pz[i] + (T.pz[j] - T.pz[i]) * t + nz * lat,
+    ang: Math.atan2(T.tz[i] + (T.tz[j] - T.tz[i]) * t, T.tx[i] + (T.tx[j] - T.tx[i]) * t),
+    i,
+  };
+}
+const idxAtS = (T, s) => Math.floor(wrapS(T, s) / T.ds) % T.n;
+
+// Distance from point (px, pz) to segment (ax, az)-(bx, bz).
+function segDist(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+  const t = l2 > 0 ? clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1) : 0;
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+}
+// Closest distance from a car body (two circles on its axis, like collideCars) to a segment.
+function carSegDist(c, ax, az, bx, bz) {
+  const ch = Math.cos(c.h), sh = Math.sin(c.h);
+  return Math.min(segDist(c.x + ch * 1.45, c.z + sh * 1.45, ax, az, bx, bz),
+    segDist(c.x - ch * 1.45, c.z - sh * 1.45, ax, az, bx, bz));
+}
+const carPointDist = (c, x, z) => carSegDist(c, x, z, x, z);
+
+export const HIT_R = 1.6;
+const PICKUP_R = 2.0;
+const START_CLEAR = 80;
+
+const ITEMS = {
+  cannon: { name: 'Pulse Cannon', icon: '⚡', color: '#ffd23f', shots: 3 },
+  seeker: { name: 'Seeker', icon: '➹', color: '#ff5a36', shots: 1 },
+  oil: { name: 'Oil Slick', icon: '◉', color: '#7a5cff', shots: 1 },
+  mine: { name: 'Spike Mine', icon: '✸', color: '#ff2e4d', shots: 1 },
+  nitro: { name: 'Nitro', icon: '»', color: '#33e1ff', shots: 1 },
+  shield: { name: 'Shield', icon: '⬡', color: '#4dffb8', shots: 1 },
+  emp: { name: 'EMP', icon: 'ϟ', color: '#5b8cff', shots: 1 },
+};
+// Pick weights [leader, back of the pack]; interpolated by race position.
+const WEIGHTS = {
+  cannon: [3, 1.6], seeker: [0.3, 3], oil: [3, 0.7], mine: [3, 0.7],
+  nitro: [0.5, 3], shield: [3, 0.8], emp: [0.2, 2.4],
+};
+
+const col = (h) => new THREE.Color(h);
+const C_BOLT = col(0xffe066), C_BOLT2 = col(0xfff6c8), C_SEEK = col(0xff7a3c), C_SMOKE = col(0x9a9ea4),
+  C_DARK = col(0x1a1420), C_EMP = col(0x6fa0ff), C_SHIELD = col(0x6dffc8), C_FIRE = col(0xff9a2e);
+
+// ---- default physics stand-ins, used only if no spinOut / hop is injected ----
+function fallbackSpinOut(c, k) {
+  k = clamp(k, 0, 1);
+  c.yawRate = (c.yawRate || 0) + (c.pullDir || 1) * (2 + 4 * k);
+  c.v *= 1 - 0.35 * k;
+  fxOf(c).spin = Math.max(fxOf(c).spin || 0, 0.6 + k);
+}
+function fallbackHop(c, k) {
+  c.air = Math.max(c.air || 0, 0.5 * k + 0.2);
+  c.airY = Math.max(c.airY || 0, 0.8 * k);
+  c.v *= 1 - 0.15 * k;
+}
+
+export class Arcade {
+  static ITEMS = ITEMS;
+
+  constructor(scene, T, opts = {}) {
+    this.scene = scene; this.T = T;
+    this.spinOut = typeof opts.spinOut === 'function' ? opts.spinOut : fallbackSpinOut;
+    this.hop = typeof opts.hop === 'function' ? opts.hop : fallbackHop;
+    this.fx = opts.effects || null;
+    this.onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {};
+    this.tickFx = !!opts.tickFx;            // count c.fx timers down here (only if physics doesn't)
+    this.seed = (opts.seed ?? Math.round(T.L * 7.31 + T.n)) >>> 0;
+    this.group = new THREE.Group();
+    this.group.name = 'arcade';
+    scene.add(this.group);
+    this.t = 0;
+    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0 };
+    this._geos = []; this._mats = [];
+    this._place();
+    this._buildMeshes();
+    this.projectiles = [];
+    this.dropped = [];
+    this.rings = [];
+  }
+
+  // =====================================================================================
+  // placement (deterministic per circuit)
+  // =====================================================================================
+  _place() {
+    const T = this.T, rng = mulberry32(this.seed);
+    const claimed = [];                       // [sLo, sHi] intervals already used
+    const startOk = (s) => s >= START_CLEAR && s <= T.L - START_CLEAR;
+    const free = (lo, hi, gap) => startOk(lo) && startOk(hi) && lo < hi &&
+      claimed.every(([a, b]) => hi + gap < a || lo - gap > b);
+    const maxCurv = (i, back, ahead) => {
+      let m = 0;
+      for (let k = -Math.round(back / T.ds); k <= Math.round(ahead / T.ds); k++) m = Math.max(m, Math.abs(T.curvS[(i + k + T.n) % T.n]));
+      return m;
+    };
+    // Find a straight spot near s0 (searching outwards) with room [s - back, s + ahead].
+    const findStraight = (s0, back, ahead, gap) => {
+      for (const thr of [0.0012, 0.002, 0.003, 0.0045]) {
+        for (let d = 0; d < T.L / 2; d += T.ds * 2) {
+          for (const sg of [1, -1]) {
+            const s = wrapS(T, s0 + sg * d);
+            if (!free(s - back, s + ahead, gap)) continue;
+            if (maxCurv(idxAtS(T, s), back, ahead) < thr) return s;
+          }
+        }
+      }
+      return -1;
+    };
+    const claim = (lo, hi) => claimed.push([lo, hi]);
+    const latOk = (i, lat, r = 0) => Math.abs(lat) + r < T.hw - 1 &&
+      (Math.abs(T.curvS[i]) < 0.003 || Math.abs(lat - T.line[i]) > 3 + r);
+
+    // --- supply drones: rows of 4, 3-4 rows per lap, irregular spacing ---
+    this.pickups = [];
+    const rows = T.L > 3600 ? 4 : 3;
+    const phase = rng();
+    for (let r = 0; r < rows; r++) {
+      const s0 = T.L * ((r + 0.15 + phase * 0.5 + (rng() - 0.5) * 0.35) / rows);
+      const s = findStraight(s0, 25, 35, 30);
+      if (s < 0) continue;
+      claim(s - 6, s + 6);
+      const span = T.hw - 1.6;
+      for (let k = 0; k < 4; k++) {
+        const lat = (k - 1.5) / 1.5 * span * 0.8;
+        const sk = s + (k % 2 ? 1.6 : -1.6);        // staggered across the row
+        const p = posAtS(T, sk, lat);
+        this.pickups.push({ x: p.x, z: p.z, s: wrapS(T, sk), lat, active: true, respawn: 0, phase: rng() * 6.28 });
+      }
+    }
+
+    // --- cone / tyre-stack chicanes on straights, partly blocking one side ---
+    this.props = [];                            // individual knockable objects
+    this.clusters = [];
+    const nClusters = 2 + (rng() < 0.5 ? 1 : 0);
+    for (let k = 0; k < nClusters; k++) {
+      const s0 = T.L * ((k + 0.55 + (rng() - 0.5) * 0.4) / nClusters);
+      const s = findStraight(s0, 50, 30, 40);
+      if (s < 0) continue;
+      const side = rng() < 0.5 ? -1 : 1;
+      const tyres = rng() < 0.45;
+      const r = tyres ? 0.55 : 0.32;
+      const block = Math.min(T.hw * 0.75, 3.4 + rng() * 1.6);   // metres of width closed off
+      const outer = side * (T.hw - 1.0 - r - 0.05);
+      const objs = [];
+      const count = tyres ? 4 : 6;
+      for (let q = 0; q < count; q++) {
+        const u = q / (count - 1);
+        // taper: from the edge inward across ~10 m of track
+        const lat = outer - side * block * u;
+        const sk = s - 5 + u * 10;
+        const i = idxAtS(T, sk);
+        if (!latOk(i, lat)) continue;
+        const p = posAtS(T, sk, lat);
+        const o = { kind: tyres ? 'tyres' : 'cone', r, hx: p.x, hz: p.z, s: wrapS(T, sk), lat, ang: p.ang,
+          state: 'up', x: p.x, y: 0, z: p.z, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wz: 0, knockT: 0, knockLap: 0, inst: -1 };
+        objs.push(o); this.props.push(o);
+      }
+      claim(s - 8, s + 8);
+      this.clusters.push({ s, side, objs });
+    }
+
+    // --- oil patches just before corners ---
+    this.oils = [];
+    const apexes = [];
+    for (let i = 0; i < T.n; i++) {
+      const a = Math.abs(T.curvS[i]);
+      if (a < 0.003) continue;
+      if (a >= Math.abs(T.curvS[(i + 1) % T.n]) && a >= Math.abs(T.curvS[(i - 1 + T.n) % T.n])) {
+        if (!apexes.length || T.s[i] - T.s[apexes[apexes.length - 1]] > 80) apexes.push(i);
+      }
+    }
+    for (let k = apexes.length - 1; k > 0; k--) { const j = Math.floor(rng() * (k + 1)); [apexes[k], apexes[j]] = [apexes[j], apexes[k]]; }
+    for (const ap of apexes) {
+      if (this.oils.length >= 2) break;
+      let e = ap, guard = 0;
+      const entry = Math.min(0.0025, Math.abs(T.curvS[ap]) * 0.4);
+      while (Math.abs(T.curvS[e]) > entry && guard++ < 200) e = (e - 1 + T.n) % T.n;
+      const s = wrapS(T, T.s[e] - 6 - rng() * 18);
+      if (!free(s - 4, s + 4, 25)) continue;
+      const i = idxAtS(T, s);
+      const lat = clamp(T.line[i] + (rng() - 0.5) * 4, -(T.hw - 3.4), T.hw - 3.4);
+      if (!latOk(i, lat)) continue;
+      const p = posAtS(T, s, lat);
+      claim(s - 4, s + 4);
+      this.oils.push({ kind: 'oil', x: p.x, z: p.z, s, lat, r: 2.3, ang: p.ang, track: true });
+    }
+
+    // --- boost pads: chevron strips on straights ---
+    this.pads = [];
+    const nPads = 4 + Math.floor(rng() * 3);
+    for (let k = 0; k < nPads * 4 && this.pads.length < nPads; k++) {
+      const s0 = T.L * ((k + 0.3 + (rng() - 0.5) * 0.5) / nPads);
+      const s = findStraight(s0, 20, k < nPads ? 60 : 30, k < nPads ? 25 : 15);
+      if (s < 0) continue;
+      const i = idxAtS(T, s);
+      const lat = clamp(T.line[i] + (rng() - 0.5) * 2 * (T.hw - 3), -(T.hw - 2.6), T.hw - 2.6);
+      if (!latOk(i, lat)) continue;
+      const p = posAtS(T, s, lat);
+      claim(s - 4, s + 4);
+      this.pads.push({ x: p.x, z: p.z, s, lat, ang: p.ang, len: 6, halfW: 1.6 });
+    }
+  }
+
+  // =====================================================================================
+  // meshes
+  // =====================================================================================
+  _g(g) { this._geos.push(g); return g; }
+  _m(m) { this._mats.push(m); return m; }
+
+  _buildMeshes() {
+    const G = this.group;
+    this._dummy = new THREE.Object3D();
+    // supply drones: teal octahedron core + magenta ring (instanced)
+    const n = Math.max(1, this.pickups.length);
+    const coreMat = this._m(new THREE.MeshStandardMaterial({ color: 0x16e0c8, emissive: 0x0fd6b8, emissiveIntensity: 1.6, roughness: 0.25, metalness: 0.3 }));
+    const ringMat = this._m(new THREE.MeshStandardMaterial({ color: 0xff3fd2, emissive: 0xff2ec8, emissiveIntensity: 1.8, roughness: 0.3 }));
+    this.coreMesh = new THREE.InstancedMesh(this._g(new THREE.OctahedronGeometry(0.55, 0)), coreMat, n);
+    this.ringMesh = new THREE.InstancedMesh(this._g(new THREE.TorusGeometry(0.95, 0.08, 6, 24)), ringMat, n);
+    for (const m of [this.coreMesh, this.ringMesh]) { m.frustumCulled = false; G.add(m); }
+
+    // cones and tyre stacks (instanced)
+    const cones = this.props.filter((o) => o.kind === 'cone'), tyres = this.props.filter((o) => o.kind === 'tyres');
+    const coneGeo = this._g(new THREE.ConeGeometry(0.3, 0.75, 10)); coneGeo.translate(0, 0.375, 0);
+    const coneMat = this._m(new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff4a00, emissiveIntensity: 0.45, roughness: 0.6 }));
+    this.coneMesh = new THREE.InstancedMesh(coneGeo, coneMat, Math.max(1, cones.length));
+    cones.forEach((o, k) => (o.inst = k));
+    const tyreGeo = this._g(new THREE.CylinderGeometry(0.55, 0.55, 0.95, 14)); tyreGeo.translate(0, 0.475, 0);
+    const tyreMat = this._m(new THREE.MeshStandardMaterial({ color: 0x18191c, emissive: 0xffffff, emissiveIntensity: 0.04, roughness: 0.9 }));
+    this.tyreMesh = new THREE.InstancedMesh(tyreGeo, tyreMat, Math.max(1, tyres.length));
+    tyres.forEach((o, k) => (o.inst = k));
+    for (const m of [this.coneMesh, this.tyreMesh]) { m.castShadow = true; m.frustumCulled = false; G.add(m); }
+    if (!cones.length) this.coneMesh.count = 0;
+    if (!tyres.length) this.tyreMesh.count = 0;
+    for (const o of this.props) this._propMatrix(o);
+
+    // oil patches (track + dropped share a pool)
+    this.oilGeo = this._g(new THREE.CircleGeometry(1, 20)); this.oilGeo.rotateX(-Math.PI / 2);
+    this.oilMat = this._m(new THREE.MeshStandardMaterial({ color: 0x07060a, emissive: 0x2a1450, emissiveIntensity: 0.5,
+      roughness: 0.08, metalness: 0.7, transparent: true, opacity: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }));
+    for (const o of this.oils) {
+      const m = new THREE.Mesh(this.oilGeo, this.oilMat);
+      m.position.set(o.x, 0.055, o.z); m.scale.set(o.r * 1.3, 1, o.r); m.rotation.y = -o.ang;
+      G.add(m); o.mesh = m;
+    }
+
+    // boost pads: three glowing chevrons on a dark plate
+    const chev = new THREE.Shape([[-0.5, -1.3], [0.3, 0], [-0.5, 1.3], [-1.1, 1.3], [-0.3, 0], [-1.1, -1.3]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const chevGeos = [-2, 0, 2].map((u) => { const g = new THREE.ShapeGeometry(chev); g.translate(u + 0.4, 0, 0); return g; });
+    const merged = mergeFlat(chevGeos); chevGeos.forEach((g) => g.dispose());
+    merged.rotateX(-Math.PI / 2);
+    this._g(merged);
+    const plateGeo = this._g(new THREE.PlaneGeometry(6.4, 3.2)); plateGeo.rotateX(-Math.PI / 2);
+    this.padMat = this._m(new THREE.MeshStandardMaterial({ color: 0x2affd5, emissive: 0x19ffd0, emissiveIntensity: 2.2,
+      polygonOffset: true, polygonOffsetFactor: -3 }));
+    const plateMat = this._m(new THREE.MeshStandardMaterial({ color: 0x101820, emissive: 0x0a3a40, emissiveIntensity: 0.6,
+      roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 }));
+    for (const p of this.pads) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(plateGeo, plateMat));
+      const c = new THREE.Mesh(merged, this.padMat); c.position.y = 0.01; g.add(c);
+      g.position.set(p.x, 0.05, p.z); g.rotation.y = -p.ang;
+      G.add(g); p.mesh = g;
+    }
+
+    // mines
+    this.mineGeo = this._g(new THREE.CylinderGeometry(0.55, 0.65, 0.22, 12));
+    this.spikeGeo = this._g(new THREE.ConeGeometry(0.09, 0.35, 5));
+    this.lightGeo = this._g(new THREE.SphereGeometry(0.12, 8, 6));
+    this.mineMat = this._m(new THREE.MeshStandardMaterial({ color: 0x2b2d33, metalness: 0.7, roughness: 0.35 }));
+    this.redOn = this._m(new THREE.MeshStandardMaterial({ color: 0xff2020, emissive: 0xff0000, emissiveIntensity: 3 }));
+    this.redOff = this._m(new THREE.MeshStandardMaterial({ color: 0x400808, emissive: 0x200000, emissiveIntensity: 0.5 }));
+
+    // projectiles
+    this.boltGeo = this._g(new THREE.CapsuleGeometry(0.16, 1.6, 3, 8)); this.boltGeo.rotateZ(Math.PI / 2);
+    this.boltMat = this._m(new THREE.MeshBasicMaterial({ color: 0xfff09a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.boltGlowGeo = this._g(new THREE.SphereGeometry(0.45, 10, 8));
+    this.boltGlowMat = this._m(new THREE.MeshBasicMaterial({ color: 0xffb21f, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.seekGeo = this._g(new THREE.ConeGeometry(0.22, 1.1, 8)); this.seekGeo.rotateZ(-Math.PI / 2);
+    this.seekMat = this._m(new THREE.MeshStandardMaterial({ color: 0xe8e8ec, emissive: 0xff5a1f, emissiveIntensity: 0.8, metalness: 0.6, roughness: 0.3 }));
+    this.seekGlowMat = this._m(new THREE.MeshBasicMaterial({ color: 0xff6a1f, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.projPool = [];
+
+    // shield bubbles (one per car, made on demand) and expanding rings
+    this.bubbleGeo = this._g(new THREE.SphereGeometry(1, 20, 14));
+    this.bubbles = new Map();
+    this.ringGeo = this._g(new THREE.RingGeometry(0.9, 1, 48)); this.ringGeo.rotateX(-Math.PI / 2);
+    this.ringPool = [];
+  }
+
+  _propMatrix(o) {
+    const d = this._dummy;
+    d.position.set(o.x, o.y, o.z);
+    d.rotation.set(o.rx, -o.ang, o.rz);
+    d.scale.set(1, 1, 1);
+    d.updateMatrix();
+    const mesh = o.kind === 'cone' ? this.coneMesh : this.tyreMesh;
+    mesh.setMatrixAt(o.inst, d.matrix);
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  _projMesh(kind) {
+    let p = this.projPool.find((m) => !m.visible && m.userData.kind === kind);
+    if (!p) {
+      p = new THREE.Group(); p.userData.kind = kind;
+      if (kind === 'bolt') { p.add(new THREE.Mesh(this.boltGeo, this.boltMat)); p.add(new THREE.Mesh(this.boltGlowGeo, this.boltGlowMat)); }
+      else { p.add(new THREE.Mesh(this.seekGeo, this.seekMat)); const gl = new THREE.Mesh(this.boltGlowGeo, this.seekGlowMat); gl.position.x = -0.6; gl.scale.setScalar(0.7); p.add(gl); }
+      this.group.add(p); this.projPool.push(p);
+    }
+    p.visible = true;
+    return p;
+  }
+
+  _ring(x, z, color, r1, life) {
+    let r = this.ringPool.find((q) => !q.mesh.visible);
+    if (!r) {
+      const mat = this._m(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending, depthWrite: false }));
+      r = { mesh: new THREE.Mesh(this.ringGeo, mat) };
+      this.group.add(r.mesh); this.ringPool.push(r);
+    }
+    r.mesh.material.color.set(color);
+    r.mesh.visible = true; r.mesh.position.set(x, 0.4, z); r.mesh.scale.setScalar(0.5);
+    Object.assign(r, { t: 0, life, r1 });
+    this.rings.push(r);
+  }
+
+  _bubble(c) {
+    let b = this.bubbles.get(c);
+    if (!b) {
+      const mat = this._m(new THREE.MeshStandardMaterial({ color: 0x5dffc6, emissive: 0x2affb0, emissiveIntensity: 0.9,
+        transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.1, side: THREE.DoubleSide }));
+      b = new THREE.Mesh(this.bubbleGeo, mat);
+      b.scale.set(3.4, 1.5, 1.6);
+      this.group.add(b); this.bubbles.set(c, b);
+    }
+    return b;
+  }
+
+  // =====================================================================================
+  // race lifecycle
+  // =====================================================================================
+  reset(cars = []) {
+    for (const p of this.projectiles) p.mesh.visible = false;
+    for (const h of this.dropped) this._killDropped(h);
+    for (const r of this.rings) r.mesh.visible = false;
+    this.projectiles = []; this.dropped = []; this.rings = [];
+    for (const p of this.pickups) { p.active = true; p.respawn = 0; }
+    for (const o of this.props) this._standUp(o);
+    for (const b of this.bubbles.values()) b.visible = false;
+    this.leaderLap = -Infinity;
+    this.t = 0;
+    this.rng = mulberry32(this.seed ^ 0x9e3779b9);
+    this.state = new Map();
+    for (const c of cars) {
+      c.item = null; c.itemCount = 0;
+      const f = fxOf(c); f.shield = 0;
+      this._st(c);
+    }
+    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0 };
+    this._syncPickups(0);
+  }
+
+  _st(c) {
+    if (!this.state) this.state = new Map();
+    let s = this.state.get(c);
+    if (!s) { s = { cool: 0, held: 0, inOil: new Set(), onPad: false }; this.state.set(c, s); }
+    return s;
+  }
+
+  _standUp(o) {
+    Object.assign(o, { state: 'up', x: o.hx, y: 0, z: o.hz, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wz: 0 });
+    this._propMatrix(o);
+  }
+
+  _emit(type, by, target, item) {
+    try { this.onEvent({ type, by, target, item }); } catch (e) { /* the HUD must never break the race */ }
+  }
+
+  // Race order, by progress (laps * L + s). Finished cars first, in finishing order if given.
+  order(cars) {
+    const T = this.T;
+    const prog = (c) => (c.finished ? 1e9 - (c.finishTime || 0) : ((c.laps ?? 0) * T.L + (c.s || 0)));
+    return [...cars].sort((a, b) => prog(b) - prog(a));
+  }
+
+  // =====================================================================================
+  // items
+  // =====================================================================================
+  _roll(c, cars) {
+    const ord = this._order || this.order(cars);
+    const rank = Math.max(0, ord.indexOf(c));
+    const f = ord.length > 1 ? rank / (ord.length - 1) : 0;
+    let sum = 0;
+    const w = {};
+    for (const id in WEIGHTS) { w[id] = WEIGHTS[id][0] + (WEIGHTS[id][1] - WEIGHTS[id][0]) * f; sum += w[id]; }
+    let r = this.rng() * sum;
+    for (const id in w) { r -= w[id]; if (r <= 0) return id; }
+    return 'cannon';
+  }
+
+  // Fire / drop / trigger the held item. Returns true if something was used.
+  use(car) {
+    if (!car || !car.item) return false;
+    const st = this._st(car);
+    if (st.cool > 0) return false;
+    const id = car.item, f = fxOf(car);
+    const ch = Math.cos(car.h), sh = Math.sin(car.h);
+    switch (id) {
+      case 'cannon': {
+        const sp = 140 + Math.max(0, car.v);
+        const x = car.x + ch * 3.2, z = car.z + sh * 3.2;
+        this.projectiles.push({ kind: 'bolt', item: id, owner: car, x, z, y: 0.55, vx: ch * sp, vz: sh * sp, life: 1.2, age: 0,
+          mesh: this._projMesh('bolt') });
+        st.cool = 0.22;
+        break;
+      }
+      case 'seeker': {
+        const ord = this._order || [car];
+        const k = ord.indexOf(car);
+        let target = null;
+        for (let q = k - 1; q >= 0; q--) if (!ord[q].finished) { target = ord[q]; break; }
+        const s = wrapS(this.T, (car.s || 0) + 3.5);
+        const p = posAtS(this.T, s, car.lat || 0);
+        this.projectiles.push({ kind: 'seeker', item: id, owner: car, target, s, lat: car.lat || 0, x: p.x, z: p.z, y: 0.7,
+          vx: 0, vz: 0, h: p.ang, speed: Math.max(112, car.v + 32), direct: false, life: 8, age: 0, mesh: this._projMesh('seeker') });
+        st.cool = 0.4;
+        break;
+      }
+      case 'oil': case 'mine': {
+        let x = car.x - ch * 4, z = car.z - sh * 4;
+        const loc = locate(this.T, x, z, car.idx ?? -1);
+        const lim = this.T.wall - 1.5;
+        if (Math.abs(loc.lat) > lim) {
+          const i = loc.i, d = Math.sign(loc.lat) * (Math.abs(loc.lat) - lim);
+          x -= this.T.nx[i] * d; z -= this.T.nz[i] * d;
+        }
+        const l2 = locate(this.T, x, z, loc.i);
+        const h = id === 'oil'
+          ? { kind: 'oil', item: id, owner: car, x, z, s: l2.s, lat: l2.lat, r: 2.4, life: 25, age: 0, ang: car.h }
+          : { kind: 'mine', item: id, owner: car, x, z, s: l2.s, lat: l2.lat, r: 0.9, life: 25, age: 0, ang: car.h };
+        h.mesh = this._droppedMesh(h);
+        this.dropped.push(h);
+        st.cool = 0.4;
+        break;
+      }
+      case 'nitro': f.nitro = Math.max(f.nitro || 0, 3); this._burst(car, C_EMP, 10); break;
+      case 'shield': f.shield = Math.max(f.shield || 0, 8); break;
+      case 'emp': {
+        this._ring(car.x, car.z, 0x6fa0ff, 40, 0.6);
+        for (const o of this._cars || []) {
+          if (o === car) continue;
+          if (Math.hypot(o.x - car.x, o.z - car.z) > 40) continue;
+          if (this._absorb(o, car, id)) continue;
+          fxOf(o).emp = Math.max(fxOf(o).emp || 0, 2);
+          this._spray(o, C_EMP, 14, 4);
+          this._hit(o, car, id);
+        }
+        st.cool = 0.4;
+        break;
+      }
+      default: car.item = null; return false;
+    }
+    car.itemCount = Math.max(0, (car.itemCount || 1) - 1);
+    if (car.itemCount <= 0) { car.item = null; car.itemCount = 0; }
+    st.held = 0;
+    this.stats.uses[id] = (this.stats.uses[id] || 0) + 1;
+    this._emit('use', car, null, id);
+    return true;
+  }
+
+  _droppedMesh(h) {
+    if (h.kind === 'oil') {
+      const m = new THREE.Mesh(this.oilGeo, this.oilMat);
+      m.position.set(h.x, 0.06, h.z); m.scale.set(0.3, 1, 0.3); m.rotation.y = -h.ang;
+      this.group.add(m); return m;
+    }
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(this.mineGeo, this.mineMat));
+    for (let k = 0; k < 6; k++) {
+      const s = new THREE.Mesh(this.spikeGeo, this.mineMat);
+      const a = (k / 6) * Math.PI * 2;
+      s.position.set(Math.cos(a) * 0.55, 0.12, Math.sin(a) * 0.55);
+      s.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9);
+      g.add(s);
+    }
+    const light = new THREE.Mesh(this.lightGeo, this.redOn); light.position.y = 0.17; g.add(light);
+    g.userData.light = light;
+    g.position.set(h.x, 0.12, h.z);
+    this.group.add(g);
+    return g;
+  }
+
+  _killDropped(h) { if (h.mesh) { this.group.remove(h.mesh); h.mesh = null; } }
+
+  // Shield: absorbs one hit of anything, then pops. Returns true if the hit was blocked.
+  _absorb(target, by, item) {
+    const f = fxOf(target);
+    if (!(f.shield > 0)) return false;
+    f.shield = 0;
+    this._ring(target.x, target.z, 0x6dffc8, 6, 0.45);
+    this._spray(target, C_SHIELD, 24, 6);
+    this.stats.blocked++;
+    this._emit('blocked', by, target, item);
+    return true;
+  }
+
+  _hit(target, by, item) {
+    this.stats.hits[item] = (this.stats.hits[item] || 0) + 1;
+    this._emit('hit', by, target, item);
+  }
+
+  _impact(c, strength, x, z, kind) {
+    const prev = c.impact;
+    if (!prev || (prev.strength || 0) < strength) c.impact = { strength, x, z, kind };
+  }
+
+  _spray(c, color, n, sp) {
+    const pool = this.fx && this.fx.sparks;
+    if (!pool || typeof pool.emit !== 'function') return;
+    for (let k = 0; k < n; k++) {
+      const a = this.vrng() * Math.PI * 2, v = sp * (0.4 + this.vrng());
+      pool.emit(c.x, 0.6, c.z, Math.cos(a) * v, 1 + this.vrng() * 3, Math.sin(a) * v, 0.3 + this.vrng() * 0.4, 0.22, -0.1, 4, color, 1);
+    }
+  }
+  _burst(c, color, n) {
+    const pool = this.fx && this.fx.sparks;
+    if (!pool || typeof pool.emit !== 'function') return;
+    const ch = Math.cos(c.h), sh = Math.sin(c.h);
+    for (let k = 0; k < n; k++) {
+      pool.emit(c.x - ch * 2.6, 0.5, c.z - sh * 2.6, -ch * 8 + (this.vrng() - 0.5) * 3, this.vrng() * 2, -sh * 8 + (this.vrng() - 0.5) * 3,
+        0.25 + this.vrng() * 0.2, 0.3, -0.2, 0, color, 1);
+    }
+  }
+  _explode(x, z, big) {
+    if (!this.fx) return;
+    if (typeof this.fx.impact === 'function') this.fx.impact(x, z, big ? 1 : 0.5, 0xff7a2e);
+    const sp = this.fx.sparks, sm = this.fx.smoke;
+    if (sp && typeof sp.emit === 'function') {
+      for (let k = 0; k < (big ? 60 : 20); k++) {
+        const a = this.vrng() * Math.PI * 2, v = 6 + this.vrng() * 18;
+        sp.emit(x, 0.8, z, Math.cos(a) * v, 3 + this.vrng() * 9, Math.sin(a) * v, 0.4 + this.vrng() * 0.5, 0.35, -0.1, 14,
+          this.vrng() < 0.5 ? C_FIRE : C_BOLT, 1);
+      }
+    }
+    if (sm && typeof sm.emit === 'function') {
+      for (let k = 0; k < (big ? 22 : 8); k++) {
+        sm.emit(x + (this.vrng() - 0.5) * 2, 0.8, z + (this.vrng() - 0.5) * 2, (this.vrng() - 0.5) * 5, 2 + this.vrng() * 2,
+          (this.vrng() - 0.5) * 5, 1.8 + this.vrng() * 1.4, 2, 6, 0, k % 3 ? C_SMOKE : C_DARK, 0.5);
+      }
+    }
+  }
+
+  // Visual-only randomness (does not touch the deterministic game RNG).
+  vrng() { return Math.random(); }
+
+  // =====================================================================================
+  // per-frame update
+  // =====================================================================================
+  update(dt, cars, raceT = 0) {
+    if (!this.state) this.reset(cars);
+    this.t += dt;
+    this._cars = cars;
+    this._order = this.order(cars);
+    const T = this.T;
+
+    for (const c of cars) {
+      const st = this._st(c), f = fxOf(c);
+      st.cool = Math.max(0, st.cool - dt);
+      if (c.item) st.held += dt;
+      if (this.tickFx) for (const k in f) if (typeof f[k] === 'number' && f[k] > 0) f[k] = Math.max(0, f[k] - dt);
+    }
+
+    // leader lap: knocked props come back each lap
+    let lead = -Infinity;
+    for (const c of cars) lead = Math.max(lead, c.laps ?? 0);
+    const newLap = lead > this.leaderLap;
+    this.leaderLap = lead;
+
+    this._updatePickups(dt, cars);
+    this._updateProjectiles(dt, cars);
+    this._updateDropped(dt, cars);
+    this._updateProps(dt, cars, newLap);
+    this._updateTrackOil(dt, cars);
+    this._updatePads(cars);
+    this._updateVisuals(dt, cars);
+  }
+
+  _updatePickups(dt, cars) {
+    for (const p of this.pickups) {
+      if (!p.active) { p.respawn -= dt; if (p.respawn <= 0) p.active = true; continue; }
+      for (const c of cars) {
+        if (c.item || c.finished) continue;
+        if (Math.abs(c.x - p.x) > 6 || Math.abs(c.z - p.z) > 6) continue;
+        if (carPointDist(c, p.x, p.z) > PICKUP_R) continue;
+        p.active = false; p.respawn = 4;
+        const id = this._roll(c, cars);
+        c.item = id; c.itemCount = ITEMS[id].shots;
+        this._st(c).held = 0;
+        this.stats.pickups++;
+        this._spray({ x: p.x, z: p.z }, col(0x18f0d0), 12, 5);
+        this._emit('pickup', c, null, id);
+        break;
+      }
+    }
+    this._syncPickups(dt);
+  }
+
+  _syncPickups() {
+    const d = this._dummy, t = this.t;
+    this.pickups.forEach((p, k) => {
+      const sc = p.active ? 1 : 0.0001;
+      d.position.set(p.x, 1.25 + Math.sin(t * 2.2 + p.phase) * 0.22, p.z);
+      d.rotation.set(0, t * 2 + p.phase, 0); d.scale.setScalar(sc); d.updateMatrix();
+      this.coreMesh.setMatrixAt(k, d.matrix);
+      d.rotation.set(Math.PI / 2 + Math.sin(t * 1.3 + p.phase) * 0.4, 0, t * 1.5); d.updateMatrix();
+      this.ringMesh.setMatrixAt(k, d.matrix);
+    });
+    this.coreMesh.instanceMatrix.needsUpdate = true;
+    this.ringMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  _updateProjectiles(dt, cars) {
+    const T = this.T;
+    for (let k = this.projectiles.length - 1; k >= 0; k--) {
+      const p = this.projectiles[k];
+      p.age += dt; p.life -= dt;
+      const x0 = p.x, z0 = p.z;
+      let dead = p.life <= 0;
+      if (p.kind === 'bolt') {
+        p.x += p.vx * dt; p.z += p.vz * dt;
+        p.h = Math.atan2(p.vz, p.vx);
+      } else {
+        const tg = p.target && !p.target.finished ? p.target : null;
+        if (tg && !p.direct) {
+          const dist = Math.hypot(tg.x - p.x, tg.z - p.z);
+          if (dist < 25 || dS(T, p.s, tg.s) < -2) p.direct = true;
+        }
+        if (p.direct && tg) {
+          const dx = tg.x - p.x, dz = tg.z - p.z, d = Math.hypot(dx, dz) || 1;
+          // close in a little faster than the target can run
+          const sp = Math.max(p.speed, Math.abs(tg.v || 0) + 25);
+          p.vx = (dx / d) * sp; p.vz = (dz / d) * sp;
+          const step = Math.min(d, sp * dt);
+          p.x += (dx / d) * step; p.z += (dz / d) * step;
+          p.h = Math.atan2(dz, dx);
+        } else {
+          // follow the track, easing the lateral offset toward the target (or the racing line)
+          p.s = wrapS(T, p.s + p.speed * dt);
+          const i = idxAtS(T, p.s);
+          const want = tg ? clamp(tg.lat || 0, -(T.hw - 1), T.hw - 1) : T.line[i];
+          p.lat += (want - p.lat) * Math.min(1, dt * 2.5);
+          const q = posAtS(T, p.s, p.lat);
+          p.vx = (q.x - p.x) / dt; p.vz = (q.z - p.z) / dt;
+          p.x = q.x; p.z = q.z; p.h = q.ang;
+        }
+      }
+      // walls stop bolts
+      if (!dead && p.kind === 'bolt') {
+        p.idx = locate(T, p.x, p.z, p.idx ?? -1).i;
+        const lat = (p.x - T.px[p.idx]) * T.nx[p.idx] + (p.z - T.pz[p.idx]) * T.nz[p.idx];
+        if (Math.abs(lat) > T.wall - 0.3) { dead = true; this._explode(p.x, p.z, false); }
+      }
+      // hit test: swept circle vs each car body
+      if (!dead) {
+        for (const c of cars) {
+          if (c === p.owner && p.age < 0.6) continue;
+          if (Math.abs(c.x - p.x) > 30 || Math.abs(c.z - p.z) > 30) continue;
+          if ((c.airY || 0) > 1.2) continue;
+          if (carSegDist(c, x0, z0, p.x, p.z) > HIT_R) continue;
+          dead = true;
+          if (this._absorb(c, p.owner, p.item)) { this._explode(p.x, p.z, false); break; }
+          if (p.kind === 'bolt') {
+            this.spinOut(c, 0.7);
+            if (typeof c.damage === 'number') c.damage = Math.min(1, c.damage + 0.05);
+            this._impact(c, 0.32, p.x, p.z, 'bolt');
+            this._spray(c, C_BOLT2, 20, 8);
+          } else {
+            this.spinOut(c, 0.9);
+            this._impact(c, 0.8, p.x, p.z, 'seeker');
+            this._explode(p.x, p.z, true);
+          }
+          this._hit(c, p.owner, p.item);
+          break;
+        }
+      }
+      if (dead) {
+        if (p.life <= 0 && p.kind === 'seeker') this._explode(p.x, p.z, false);
+        p.mesh.visible = false;
+        this.projectiles.splice(k, 1);
+        continue;
+      }
+      // trail
+      const sp = this.fx && this.fx.sparks;
+      if (sp && typeof sp.emit === 'function') {
+        const n = p.kind === 'bolt' ? 2 : 1;
+        for (let q = 0; q < n; q++) {
+          const u = q / n;
+          sp.emit(x0 + (p.x - x0) * u, p.y, z0 + (p.z - z0) * u, (this.vrng() - 0.5), (this.vrng() - 0.5), (this.vrng() - 0.5),
+            p.kind === 'bolt' ? 0.12 : 0.35, p.kind === 'bolt' ? 0.5 : 0.6, -0.3, 0, p.kind === 'bolt' ? C_BOLT : C_SEEK, 0.9);
+        }
+        if (p.kind === 'seeker' && this.fx.smoke && typeof this.fx.smoke.emit === 'function' && this.vrng() < 0.5) {
+          this.fx.smoke.emit(p.x, p.y, p.z, 0, 0.5, 0, 0.8, 0.4, 1.8, 0, C_SMOKE, 0.3);
+        }
+      }
+      p.mesh.position.set(p.x, p.y, p.z);
+      p.mesh.rotation.set(0, -p.h, 0);
+    }
+  }
+
+  _updateDropped(dt, cars) {
+    for (let k = this.dropped.length - 1; k >= 0; k--) {
+      const h = this.dropped[k];
+      h.age += dt; h.life -= dt;
+      if (h.life <= 0) { this._killDropped(h); this.dropped.splice(k, 1); continue; }
+      if (h.kind === 'oil') {
+        const grow = Math.min(1, h.age / 0.5);
+        if (h.mesh) { h.mesh.scale.set(h.r * 1.25 * grow, 1, h.r * grow); h.mesh.material = this.oilMat; }
+        if (h.life < 1 && h.mesh) h.mesh.scale.multiplyScalar(Math.max(0.01, h.life));
+        h.inside = h.inside || new Set();
+        for (const c of cars) {
+          const on = (c.airY || 0) < 0.4 && carPointDist(c, h.x, h.z) < h.r;
+          if (!on) { h.inside.delete(c); continue; }
+          if (c === h.owner && h.age < 1.5) continue;
+          if (h.inside.has(c)) { fxOf(c).slick = Math.max(fxOf(c).slick || 0, 1.5); continue; }
+          h.inside.add(c);
+          if (this._absorb(c, h.owner, h.item)) continue;
+          fxOf(c).slick = Math.max(fxOf(c).slick || 0, 1.5);
+          this._oilSpray(c);
+          this._hit(c, h.owner, h.item);
+        }
+      } else {
+        if (h.mesh) h.mesh.userData.light.material = (Math.floor(h.age * 3) % 2) ? this.redOff : this.redOn;
+        if (h.age < 0.35) continue;                       // arming
+        for (const c of cars) {
+          if (c === h.owner && h.age < 1.5) continue;
+          if ((c.airY || 0) > 0.4) continue;
+          if (Math.abs(c.x - h.x) > 6 || Math.abs(c.z - h.z) > 6) continue;
+          if (carPointDist(c, h.x, h.z) > h.r + 0.9) continue;
+          h.life = 0;
+          if (!this._absorb(c, h.owner, h.item)) {
+            this.hop(c, 1);
+            this.spinOut(c, 0.6);
+            this._impact(c, 0.55, h.x, h.z, 'mine');
+            this._explode(h.x, h.z, false);
+            this._hit(c, h.owner, h.item);
+          }
+          this._killDropped(h); this.dropped.splice(k, 1);
+          break;
+        }
+      }
+    }
+  }
+
+  _oilSpray(c) {
+    const sm = this.fx && this.fx.smoke;
+    if (!sm || typeof sm.emit !== 'function') return;
+    for (let k = 0; k < 10; k++) {
+      const ch = Math.cos(c.h), sh = Math.sin(c.h), side = k % 2 ? 1 : -1;
+      sm.emit(c.x - ch * 1.8 - sh * side, 0.25, c.z - sh * 1.8 + ch * side, -ch * 3 + (this.vrng() - 0.5) * 2, 0.8 + this.vrng() * 1.2,
+        -sh * 3 + (this.vrng() - 0.5) * 2, 0.9 + this.vrng() * 0.6, 0.5, 1.2, 3, C_DARK, 0.7);
+    }
+  }
+
+  _updateTrackOil(dt, cars) {
+    for (const o of this.oils) {
+      o.inside = o.inside || new Set();
+      for (const c of cars) {
+        if (Math.abs(c.x - o.x) > 8 || Math.abs(c.z - o.z) > 8) { o.inside.delete(c); continue; }
+        const on = (c.airY || 0) < 0.4 && carPointDist(c, o.x, o.z) < o.r;
+        if (!on) { o.inside.delete(c); continue; }
+        const f = fxOf(c);
+        if (f.shield > 0) continue;                       // shielded cars ride over track oil
+        f.slick = Math.max(f.slick || 0, 1.5);
+        if (!o.inside.has(c)) { o.inside.add(c); this._oilSpray(c); this.stats.hazardHits++; }
+      }
+    }
+  }
+
+  _updatePads(cars) {
+    for (const c of cars) {
+      const st = this._st(c);
+      let on = false;
+      for (const p of this.pads) {
+        const dx = c.x - p.x, dz = c.z - p.z;
+        if (Math.abs(dx) > 8 || Math.abs(dz) > 8) continue;
+        const ca = Math.cos(p.ang), sa = Math.sin(p.ang);
+        const u = dx * ca + dz * sa, w = -dx * sa + dz * ca;
+        if (Math.abs(u) < p.len / 2 + 1 && Math.abs(w) < p.halfW + 0.6) { on = true; break; }
+      }
+      if (on && (c.airY || 0) < 0.6) {
+        const f = fxOf(c);
+        if (!st.onPad) { this.stats.boosts++; this._burst(c, col(0x2affd5), 12); }
+        f.boost = Math.max(f.boost || 0, 1.5);
+      }
+      st.onPad = on;
+    }
+  }
+
+  _updateProps(dt, cars, newLap) {
+    for (const o of this.props) {
+      if (o.state === 'up') {
+        for (const c of cars) {
+          if ((c.airY || 0) > 0.8) continue;
+          if (Math.abs(c.x - o.x) > 5 || Math.abs(c.z - o.z) > 5) continue;
+          if (carPointDist(c, o.x, o.z) > 1.15 + o.r) continue;
+          // knocked flying along the car's path
+          const ch = Math.cos(c.h), sh = Math.sin(c.h);
+          const sp = Math.abs(c.v || 0), m = o.kind === 'cone' ? 0.75 : 0.45;
+          const dx = o.x - c.x, dz = o.z - c.z, d = Math.hypot(dx, dz) || 1;
+          o.vx = ch * sp * m + (dx / d) * 3 + (this.vrng() - 0.5) * 3;
+          o.vz = sh * sp * m + (dz / d) * 3 + (this.vrng() - 0.5) * 3;
+          o.vy = 3 + sp * (o.kind === 'cone' ? 0.09 : 0.05) + this.vrng() * 2;
+          o.wx = (this.vrng() - 0.5) * 18; o.wz = (this.vrng() - 0.5) * 18;
+          o.state = 'fly'; o.knockT = this.t; o.knockLap = this.leaderLap;
+          c.v *= o.kind === 'cone' ? 0.975 : 0.93;
+          if (o.kind === 'tyres') this._impact(c, 0.22, o.x, o.z, 'tyres');
+          this.stats.hazardHits++;
+          break;
+        }
+        continue;
+      }
+      if (o.state === 'fly') {
+        o.vy -= 9.8 * dt;
+        o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt;
+        o.rx += o.wx * dt; o.rz += o.wz * dt;
+        if (o.y < 0) {
+          o.y = 0; o.vy *= -0.3; o.vx *= 0.55; o.vz *= 0.55; o.wx *= 0.5; o.wz *= 0.5;
+          if (Math.abs(o.vy) < 0.6 && Math.hypot(o.vx, o.vz) < 0.6) {
+            o.state = 'down'; o.vy = 0;
+            // lie on its side
+            o.rx = Math.PI / 2 * Math.sign(o.rx || 1); o.rz = 0; o.y = o.r * 0.9;
+          }
+        }
+        this._propMatrix(o);
+      }
+      // respawn: after 20 s, or when the leader starts a new lap, if the spot is clear
+      if (this.t - o.knockT > 20 || (newLap && this.leaderLap > o.knockLap)) {
+        if (cars.every((c) => Math.hypot(c.x - o.hx, c.z - o.hz) > 7)) this._standUp(o);
+      }
+    }
+  }
+
+  _updateVisuals(dt, cars) {
+    // shields
+    for (const c of cars) {
+      const f = c.fx;
+      const on = f && f.shield > 0;
+      if (!on) { const b = this.bubbles.get(c); if (b) b.visible = false; continue; }
+      const b = this._bubble(c);
+      b.visible = true;
+      b.position.set(c.x, 0.7 + (c.airY || 0), c.z);
+      b.rotation.y = -c.h;
+      b.material.opacity = 0.16 + 0.08 * Math.sin(this.t * 9) + (f.shield < 1.5 ? 0.1 * Math.sin(this.t * 30) : 0);
+    }
+    // rings
+    for (let k = this.rings.length - 1; k >= 0; k--) {
+      const r = this.rings[k];
+      r.t += dt;
+      const u = r.t / r.life;
+      if (u >= 1) { r.mesh.visible = false; this.rings.splice(k, 1); continue; }
+      r.mesh.scale.setScalar(0.5 + (r.r1 - 0.5) * (1 - (1 - u) * (1 - u)));
+      r.mesh.material.opacity = 0.85 * (1 - u);
+    }
+    // pads pulse
+    this.padMat.emissiveIntensity = 1.8 + 0.8 * Math.sin(this.t * 6);
+  }
+
+  // Everything an AI driver should steer around: {s, lat, r}.
+  obstacles() {
+    const out = [];
+    for (const o of this.props) if (o.state === 'up') out.push({ s: o.s, lat: o.lat, r: o.r });
+    for (const o of this.oils) out.push({ s: o.s, lat: o.lat, r: o.r });
+    for (const h of this.dropped) if (h.age > 0.3) out.push({ s: h.s, lat: h.lat, r: h.r });
+    return out;
+  }
+
+  // Seekers currently chasing car c.
+  seekersOn(c) { return this.projectiles.some((p) => p.kind === 'seeker' && p.target === c); }
+
+  dispose() {
+    for (const p of this.projectiles) p.mesh.visible = false;
+    for (const h of this.dropped) this._killDropped(h);
+    this.scene.remove(this.group);
+    this.group.traverse((o) => { if (o.isInstancedMesh) o.dispose?.(); });
+    for (const g of this._geos) g.dispose();
+    for (const m of this._mats) m.dispose();
+    this.projectiles = []; this.dropped = []; this.rings = [];
+    this.bubbles.clear();
+  }
+}
+
+// Merge non-indexed copies of simple flat geometries into one BufferGeometry (no addons needed).
+function mergeFlat(geos) {
+  const pos = [], nor = [];
+  for (const g0 of geos) {
+    const g = g0.index ? g0.toNonIndexed() : g0;
+    pos.push(...g.attributes.position.array);
+    nor.push(...g.attributes.normal.array);
+    if (g !== g0) g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return out;
+}
+
+// =====================================================================================
+// AI helpers
+// =====================================================================================
+const relTo = (c, o) => {
+  const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = o.x - c.x, dz = o.z - c.z;
+  return { fwd: dx * ch + dz * sh, side: -dx * sh + dz * ch };
+};
+
+// Should this AI car use its item now?
+export function aiItemDecision(car, cars, T, arcade) {
+  const id = car && car.item;
+  if (!id || car.finished) return false;
+  const others = cars.filter((o) => o !== car && !o.finished);
+  const held = arcade?.state?.get(car)?.held ?? 0;
+  switch (id) {
+    case 'cannon': case 'seeker': {
+      const tol = id === 'seeker' ? 6 : 1.6;
+      for (const o of others) {
+        const r = relTo(car, o);
+        if (r.fwd > 4 && r.fwd < 60 && Math.abs(r.side) < tol + r.fwd * 0.025) return true;
+      }
+      // a seeker finds its own way: fire it if anyone is ahead in the race and it has been held a while
+      if (id === 'seeker' && held > 6 && arcade) { const ord = arcade.order(cars); return ord.indexOf(car) > 0; }
+      return held > 15;
+    }
+    case 'oil': case 'mine': {
+      for (const o of others) {
+        const r = relTo(car, o);
+        if (r.fwd < -3 && r.fwd > -25 && Math.abs(r.side) < 4.5) return true;
+      }
+      return held > 15;
+    }
+    case 'nitro': {
+      if (car.onGrass || (car.v || 0) < 15) return false;
+      const steps = Math.round(150 / T.ds);
+      for (let k = 0; k <= steps; k += 2) if (Math.abs(T.curvS[((car.idx || 0) + k) % T.n]) >= 0.002) return held > 12 && k * T.ds > 90;
+      return true;
+    }
+    case 'shield': {
+      if (arcade && arcade.seekersOn(car)) return true;
+      for (const o of others) {
+        const r = relTo(car, o);
+        if (r.fwd < 0 && r.fwd > -30 && Math.abs(r.side) < 6 && o.item) return true;
+      }
+      // incoming bolt
+      if (arcade) for (const p of arcade.projectiles) {
+        if (p.owner === car || p.kind !== 'bolt') continue;
+        const r = relTo(car, p);
+        if (r.fwd < 0 && r.fwd > -45 && Math.abs(r.side) < 3) return true;
+      }
+      return false;
+    }
+    case 'emp': {
+      let n = 0;
+      for (const o of others) if (Math.hypot(o.x - car.x, o.z - car.z) < 35) n++;
+      return n >= 2 || (held > 15 && n >= 1);
+    }
+  }
+  return false;
+}
+
+// Lateral offset (m) to add to an AI car's lane to steer around a hazard within 50 m ahead, or 0.
+export function aiHazardOffset(car, T, arcade, lane = 0) {
+  if (!arcade) return 0;
+  const obs = arcade.obstacles();
+  const ivs = [];
+  let refLat = null;
+  for (const o of obs) {
+    const ahead = dS(T, car.s || 0, o.s);
+    if (ahead < 2 || ahead > 50) continue;
+    ivs.push([o.lat - o.r - 1.7, o.lat + o.r + 1.7]);
+    if (refLat === null) refLat = T.line[idxAtS(T, o.s)] + lane;
+  }
+  if (!ivs.length) return 0;
+  const lim = T.hw - 1.6;
+  const base = clamp(refLat, -lim, lim);
+  const blocked = (x) => ivs.some(([a, b]) => x > a && x < b);
+  if (!blocked(base)) return 0;
+  let best = null;
+  for (const [a, b] of ivs) {
+    for (const x of [a - 0.1, b + 0.1]) {
+      if (x < -lim || x > lim || blocked(x)) continue;
+      if (best === null || Math.abs(x - base) < Math.abs(best - base)) best = x;
+    }
+  }
+  return best === null ? 0 : best - base;
+}

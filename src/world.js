@@ -1,6 +1,8 @@
-// Builds the visible circuit: asphalt, kerbs, grass, barriers, start gantry, stands and trees.
+// Builds the visible circuit and its region: ground, water, asphalt, kerbs, barriers, gantry,
+// stands, floodlights, skyline or far hills, trees, and the sky (see sky.js, themes.js).
 import * as THREE from '../vendor/three.module.js';
-import { TRACK_WIDTH, WALL, locate } from './track.js';
+import { locate } from './track.js';
+import { createSky } from './sky.js';
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -65,33 +67,78 @@ function wall(T, lat, h, vScale) {
   return g;
 }
 
-export function buildWorld(scene, T) {
-  const hw = TRACK_WIDTH / 2;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
-  // Sky and light
-  scene.background = new THREE.Color(0x8ec3ec);
-  scene.fog = new THREE.Fog(0xb9d6ee, 350, 1500);
-  scene.add(new THREE.HemisphereLight(0xdaeeff, 0x4a6b2f, 1.1));
-  const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
-  sun.position.set(120, 200, 80);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  const sc = sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 500;
-  sun.shadow.bias = -0.0005;
-  scene.add(sun, sun.target);
+// Distance from (x, z) to the circuit centreline.
+function clearance(T, x, z) {
+  const loc = locate(T, x, z);
+  return Math.hypot(x - T.px[loc.i], z - T.pz[loc.i]);
+}
 
-  // Grass
-  const grassTex = canvasTex(256, 256, (c, w, h) => noise(c, w, h, '#3f7a2c', 70, 9000));
-  grassTex.repeat.set(220, 220);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4400, 4400),
-    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(100, -0.08, 300);
+export function buildWorld(scene, T, circuit, theme) {
+  const hw = T.hw, WALL = T.wall, TRACK_WIDTH = T.width;
+  const updaters = [];
+
+  // Bounds of the circuit
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < T.n; i++) {
+    minX = Math.min(minX, T.px[i]); maxX = Math.max(maxX, T.px[i]);
+    minZ = Math.min(minZ, T.pz[i]); maxZ = Math.max(maxZ, T.pz[i]);
+  }
+  const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+  const span = Math.max(maxX - minX, maxZ - minZ);
+
+  // Sky, sun, clouds and time of day
+  const sky = createSky(scene, theme);
+
+  // Ground
+  const groundTex = canvasTex(256, 256, (c, w, h) => noise(c, w, h, theme.ground, theme.groundSpread, 9000));
+  const G = span + 5200;
+  groundTex.repeat.set(G / 20, G / 20);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(G, G),
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.08, cz);
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // Sea or lake beyond one edge of the circuit
+  if (circuit.waterSide && theme.water) {
+    const waterTex = canvasTex(256, 256, (c, w, h) => {
+      c.fillStyle = hex(theme.water); c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 900; i++) {
+        c.fillStyle = `rgba(255,255,255,${rnd(0.04, 0.16)})`;
+        c.fillRect(Math.random() * w, Math.random() * h, rnd(6, 22), 1.5);
+      }
+    });
+    waterTex.repeat.set(60, 60);
+    const waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.12, metalness: 0.35,
+      polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
+    const gap = WALL + 70, W = 9000;
+    const side = circuit.waterSide;
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(W, W), waterMat);
+    water.rotation.x = -Math.PI / 2;
+    const off = W / 2;
+    if (side === 'south') water.position.set(cx, -0.05, maxZ + gap + off);
+    if (side === 'north') water.position.set(cx, -0.05, minZ - gap - off);
+    if (side === 'east') water.position.set(maxX + gap + off, -0.05, cz);
+    if (side === 'west') water.position.set(minX - gap - off, -0.05, cz);
+    scene.add(water);
+    // a beach or quay strip along the shoreline
+    const shore = new THREE.Mesh(new THREE.PlaneGeometry(side === 'south' || side === 'north' ? W : 26, side === 'south' || side === 'north' ? 26 : W),
+      new THREE.MeshStandardMaterial({ color: theme.street ? 0x8d8f93 : 0xe3cf9a, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
+    shore.rotation.x = -Math.PI / 2;
+    if (side === 'south') shore.position.set(cx, -0.06, maxZ + gap - 13);
+    if (side === 'north') shore.position.set(cx, -0.06, minZ - gap + 13);
+    if (side === 'east') shore.position.set(maxX + gap - 13, -0.06, cz);
+    if (side === 'west') shore.position.set(minX - gap + 13, -0.06, cz);
+    scene.add(shore);
+    updaters.push((dt) => { waterTex.offset.x += dt * 0.004; waterTex.offset.y += dt * 0.0025; });
+  }
+
   // Asphalt with white edge lines
   const asphalt = canvasTex(256, 256, (c, w, h) => {
-    noise(c, w, h, '#3a3c40', 60, 14000);
+    noise(c, w, h, theme.street ? '#34363a' : '#3a3c40', 60, 14000);
     c.fillStyle = '#e9e9e9';
     c.fillRect(0, 0, 9, h); c.fillRect(w - 9, 0, 9, h);
   });
@@ -99,11 +146,17 @@ export function buildWorld(scene, T) {
     new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
   road.receiveShadow = true;
   scene.add(road);
+  // run-off: asphalt on street circuits, gravel-tinted verge elsewhere
+  if (theme.street) {
+    const verge = new THREE.Mesh(ribbon(T, -WALL, WALL, 0.01, 14),
+      new THREE.MeshStandardMaterial({ color: 0x55575c, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
+    verge.receiveShadow = true; scene.add(verge);
+  }
 
-  // Kerbs on corners (red/white)
+  // Kerbs on corners
   const kerbTex = canvasTex(64, 64, (c, w, h) => {
-    c.fillStyle = '#d8202a'; c.fillRect(0, 0, w, h / 2);
-    c.fillStyle = '#f4f4f4'; c.fillRect(0, h / 2, w, h / 2);
+    c.fillStyle = theme.kerb[0]; c.fillRect(0, 0, w, h / 2);
+    c.fillStyle = theme.kerb[1]; c.fillRect(0, h / 2, w, h / 2);
   });
   const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.7 });
   const corner = (k) => Math.abs(T.curvS[k]) > 0.006;
@@ -112,16 +165,28 @@ export function buildWorld(scene, T) {
     m.receiveShadow = true; scene.add(m);
   }
 
-  // Barriers: blue/white panels with a darker tyre band
+  // Barriers (taller concrete walls with a catch fence on street circuits)
+  const wallH = theme.street ? 1.4 : 1.1;
   const barrierTex = canvasTex(128, 64, (c, w, h) => {
-    c.fillStyle = '#f2f4f7'; c.fillRect(0, 0, w, h);
-    c.fillStyle = '#1f4fa3'; c.fillRect(0, 0, w / 2, h);
+    c.fillStyle = theme.barrier[1]; c.fillRect(0, 0, w, h);
+    c.fillStyle = theme.barrier[0]; c.fillRect(0, 0, w / 2, h);
     c.fillStyle = '#1b1d22'; c.fillRect(0, h * 0.78, w, h * 0.22);
   });
   const barrierMat = new THREE.MeshStandardMaterial({ map: barrierTex, side: THREE.DoubleSide, roughness: 0.8 });
   for (const s of [-1, 1]) {
-    const m = new THREE.Mesh(wall(T, s * WALL, 1.1, 8), barrierMat);
+    const m = new THREE.Mesh(wall(T, s * WALL, wallH, 8), barrierMat);
     m.castShadow = true; m.receiveShadow = true; scene.add(m);
+  }
+  if (theme.street) {
+    const fenceTex = canvasTex(64, 64, (c, w, h) => {
+      c.clearRect(0, 0, w, h); c.strokeStyle = 'rgba(200,205,210,0.8)'; c.lineWidth = 1.5;
+      for (let i = -64; i < 128; i += 10) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i + 64, 64); c.stroke(); c.beginPath(); c.moveTo(i + 64, 0); c.lineTo(i, 64); c.stroke(); }
+    });
+    const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, alphaTest: 0.05 });
+    for (const s of [-1, 1]) {
+      const f = new THREE.Mesh(wall(T, s * (WALL + 0.3), 3.2, 3), fenceMat);
+      f.position.y = wallH; scene.add(f);
+    }
   }
 
   // Start / finish line and grid boxes
@@ -167,7 +232,7 @@ export function buildWorld(scene, T) {
   gantry.rotation.y = -T.ang[0];
   scene.add(gantry);
 
-  // Grandstands along the start straight (outside the barrier, both sides)
+  // Grandstands along the start straight
   const crowd = canvasTex(256, 64, (c, w, h) => {
     c.fillStyle = '#5a6070'; c.fillRect(0, 0, w, h);
     const cols = ['#e8463c', '#f2c230', '#2f7de1', '#f4f4f4', '#33b36b', '#ff7a1a', '#9b59d0'];
@@ -179,6 +244,9 @@ export function buildWorld(scene, T) {
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: 0.6 });
   for (const [s0, side] of [[-170, 1], [-70, 1], [40, 1], [-120, -1]]) {
     const i = (Math.round((((s0 % T.L) + T.L) % T.L) / T.ds)) % T.n;
+    const lat = side * (WALL + 5);
+    const px = T.px[i] + T.nx[i] * lat, pz = T.pz[i] + T.nz[i] * lat;
+    if (clearance(T, px + T.nx[i] * side * 12, pz + T.nz[i] * side * 12) < WALL + 4) continue; // would sit on another part of the track
     const stand = new THREE.Group();
     for (let r = 0; r < 5; r++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(80, 1.3, 2.4), standMat);
@@ -186,35 +254,138 @@ export function buildWorld(scene, T) {
     }
     const roof = new THREE.Mesh(new THREE.BoxGeometry(82, 0.4, 14), roofMat);
     roof.position.set(0, 9.5, 4.8); roof.castShadow = true; stand.add(roof);
-    const lat = side * (WALL + 5);
-    stand.position.set(T.px[i] + T.nx[i] * lat, 0, T.pz[i] + T.nz[i] * lat);
+    stand.position.set(px, 0, pz);
     stand.rotation.y = -T.ang[i] + (side > 0 ? 0 : Math.PI);
     scene.add(stand);
   }
 
-  // Trees, kept well clear of the circuit
-  const trunkGeo = new THREE.CylinderGeometry(0.35, 0.5, 3, 6);
-  const leafGeo = new THREE.ConeGeometry(3, 8, 7);
-  const N = 520;
-  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x5a3d22 }), N);
-  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0x2f6b2a, roughness: 0.9 }), N);
+  // Floodlight towers (lit as the light fades)
+  const lampMats = [];
+  if (theme.floodlights || circuit.timeOfDay === 'night') {
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x8a8f98, metalness: 0.5, roughness: 0.5 });
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xfff4d8, emissiveIntensity: 0 });
+    lampMats.push(lampMat);
+    const pole = new THREE.CylinderGeometry(0.25, 0.35, 16, 6), head = new THREE.BoxGeometry(2.6, 1.2, 0.5);
+    const every = Math.round(110 / T.ds);
+    for (let i = 0, k = 0; i < T.n; i += every, k++) {
+      const side = k % 2 ? 1 : -1, lat = side * (WALL + 3);
+      const x = T.px[i] + T.nx[i] * lat, z = T.pz[i] + T.nz[i] * lat;
+      if (clearance(T, x, z) < WALL + 1.5) continue;
+      const p = new THREE.Mesh(pole, poleMat); p.position.set(x, 8, z); scene.add(p);
+      const h = new THREE.Mesh(head, lampMat); h.position.set(x, 16.2, z); h.rotation.y = -T.ang[i]; scene.add(h);
+    }
+  }
+
+  // City skyline (harbour circuit): towers whose windows light up after dark
+  const windowMats = [];
+  if (theme.backdrop.kind === 'skyline') {
+    const winTex = canvasTex(64, 128, (c, w, h) => {
+      c.fillStyle = '#2a2f3a'; c.fillRect(0, 0, w, h);
+      for (let y = 4; y < h; y += 8) for (let x = 4; x < w; x += 8) {
+        c.fillStyle = Math.random() < 0.55 ? '#ffd890' : '#1c2028'; c.fillRect(x, y, 4, 5);
+      }
+    });
+    const tints = [0x9aa3b0, 0x7f8a99, 0xb9c0c9, 0x6b7584, 0xa8b4c4];
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    for (let t = 0; t < 5; t++) {
+      const mat = new THREE.MeshStandardMaterial({ color: tints[t], map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0, roughness: 0.6, metalness: 0.2 });
+      windowMats.push(mat);
+      const N = 60, inst = new THREE.InstancedMesh(geo, mat, N);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+      let n = 0, tries = 0;
+      while (n < N && tries < 4000) {
+        tries++;
+        const a = Math.random() * Math.PI * 2, r = rnd(span * 0.15, span * 0.5 + 900);
+        const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+        if (circuit.waterSide === 'south' && z > maxZ + 20) continue;
+        if (circuit.waterSide === 'north' && z < minZ - 20) continue;
+        if (circuit.waterSide === 'east' && x > maxX + 20) continue;
+        if (circuit.waterSide === 'west' && x < minX - 20) continue;
+        const wdt = rnd(18, 40), dep = rnd(18, 40);
+        if (clearance(T, x, z) < WALL + 8 + Math.max(wdt, dep) * 0.75) continue;
+        const ht = rnd(25, 60) + (r > span * 0.5 ? rnd(40, 160) : 0);
+        s.set(wdt, ht, dep); p.set(x, ht / 2, z);
+        m4.compose(p, q, s); inst.setMatrixAt(n++, m4);
+      }
+      inst.count = n; inst.castShadow = true; scene.add(inst);
+    }
+  }
+
+  // Far backdrop: mountains, dunes, hills or mesas on a ring around the circuit
+  const bd = theme.backdrop;
+  if (bd.kind !== 'skyline') {
+    const R0 = span * 0.5 + 1100;
+    const mat = new THREE.MeshLambertMaterial({ color: bd.color, fog: false });
+    const snowMat = new THREE.MeshLambertMaterial({ color: 0xf4f7fb, fog: false });
+    for (let k = 0; k < 46; k++) {
+      const a = (k / 46) * Math.PI * 2 + rnd(-0.05, 0.05), r = R0 + rnd(0, 700);
+      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      if (circuit.waterSide === 'south' && Math.sin(a) > 0.35) continue;
+      if (circuit.waterSide === 'north' && Math.sin(a) < -0.35) continue;
+      if (circuit.waterSide === 'east' && Math.cos(a) > 0.35) continue;
+      if (circuit.waterSide === 'west' && Math.cos(a) < -0.35) continue;
+      let m;
+      if (bd.kind === 'mountains') {
+        const h = rnd(260, 720), rad = rnd(380, 760);
+        m = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 7), mat); m.position.set(x, h / 2 - 5, z);
+        if (bd.snow && h > 420) {
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.3, h * 0.3, 7), snowMat);
+          cap.position.set(x, h - h * 0.15 - 4, z); scene.add(cap);
+        }
+      } else if (bd.kind === 'mesas') {
+        const h = rnd(70, 200), rad = rnd(150, 420);
+        m = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.8, rad, h, 9), mat); m.position.set(x, h / 2 - 2, z);
+      } else {
+        const h = bd.kind === 'dunes' ? rnd(40, 120) : rnd(80, 260), rad = rnd(300, 700);
+        m = new THREE.Mesh(new THREE.SphereGeometry(rad, 14, 8), mat);
+        m.scale.set(1, h / rad, 1.3); m.position.set(x, -5, z);
+      }
+      m.rotation.y = Math.random() * 6; scene.add(m);
+    }
+  }
+
+  // Trees or palms, kept well clear of the circuit
+  const tr = theme.trees;
+  const N = tr.count;
+  const trunkH = tr.kind === 'palm' ? 8 : tr.kind === 'eucalypt' ? 7 : 3;
+  const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6);
+  let leafGeo, leafY;
+  if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
+  else if (tr.kind === 'palm') { leafGeo = new THREE.ConeGeometry(3.4, 1.6, 7); leafGeo.rotateX(Math.PI); leafY = trunkH + 0.4; }
+  else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
+  else { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafY = trunkH + 2.6; }
+  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
+  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), N);
   leaves.castShadow = true;
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3();
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color();
+  const region = span * 0.5 + 450;
   let placed = 0, tries = 0;
-  while (placed < N && tries < 20000) {
+  while (placed < N && tries < 30000) {
     tries++;
-    const x = -700 + Math.random() * 1500, z = -350 + Math.random() * 1300;
-    const loc = locate(T, x, z);
-    const d = Math.hypot(x - T.px[loc.i], z - T.pz[loc.i]);
-    if (d < WALL + 9) continue;
-    const s = 0.7 + Math.random() * 0.8;
+    const x = cx + rnd(-region, region), z = cz + rnd(-region, region);
+    if (circuit.waterSide === 'south' && z > maxZ + WALL + 50) continue;
+    if (circuit.waterSide === 'north' && z < minZ - WALL - 50) continue;
+    if (circuit.waterSide === 'east' && x > maxX + WALL + 50) continue;
+    if (circuit.waterSide === 'west' && x < minX - WALL - 50) continue;
+    if (clearance(T, x, z) < WALL + 9) continue;
+    const s = rnd(0.7, 1.5);
     sc3.set(s, s, s);
-    m4.compose(p3.set(x, 1.5 * s, z), q, sc3); trunks.setMatrixAt(placed, m4);
-    m4.compose(p3.set(x, (3 + 4) * s, z), q, sc3); leaves.setMatrixAt(placed, m4);
+    q.setFromAxisAngle(p3.set(0, 1, 0), Math.random() * 6);
+    m4.compose(p3.set(x, (trunkH / 2) * s, z), q, sc3); trunks.setMatrixAt(placed, m4);
+    m4.compose(p3.set(x, leafY * s, z), q, sc3); leaves.setMatrixAt(placed, m4);
+    leaves.setColorAt(placed, col.setHex(tr.colors[placed % tr.colors.length]).offsetHSL(0, 0, rnd(-0.04, 0.04)));
     placed++;
   }
   trunks.count = leaves.count = placed;
   scene.add(trunks, leaves);
 
-  return { sun, lights };
+  function update(dt, focus) {
+    sky.update(dt, focus);
+    for (const u of updaters) u(dt);
+    const night = sky.state.night;
+    for (const m of lampMats) m.emissiveIntensity = night * 2.2;
+    for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
+  }
+
+  return { sun: sky.sun, lights, sky, update };
 }
