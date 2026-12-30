@@ -1,0 +1,76 @@
+// Browser smoke test over the Chrome DevTools Protocol (needs Chrome and a local server).
+//   python3 -m http.server 8742 &   then   node tests/browser.mjs [outdir]
+import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const URL = process.env.URL || 'http://localhost:8742/?debug&ts=4';
+const OUT = process.argv[2] || '.';
+const PORT = 9333 + Math.floor(Math.random() * 500);
+const prof = mkdtempSync(join(tmpdir(), 'apex-chrome-'));
+const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
+  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,760',
+  '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
+
+let targets;
+for (let k = 0; k < 50; k++) {
+  try { targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); if (targets.length) break; } catch {}
+  await sleep(200);
+}
+const page = targets.find((t) => t.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0; const pending = new Map(); const errors = [];
+ws.onmessage = (m) => {
+  const d = JSON.parse(m.data);
+  if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
+  if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
+  if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push(d.params.args.map((a) => a.value).join(' '));
+};
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result?.result?.value;
+const shot = async (name) => {
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(OUT, name), Buffer.from(r.result.data, 'base64'));
+};
+const key = (type, code, keyName, keyCode) => send('Input.dispatchKeyEvent', { type, code, key: keyName, windowsVirtualKeyCode: keyCode });
+const waitFor = async (expr, secs) => { for (let t = 0; t < secs * 5; t++) { if (await ev(expr)) return true; await sleep(200); } return false; };
+
+await send('Runtime.enable'); await send('Page.enable');
+await send('Page.navigate', { url: URL });
+check(await waitFor('!!window.__apex', 15), 'game boots and exposes the test hook');
+await shot('t1-menu.png');
+
+// Human driving: hold throttle from the start.
+await ev('__apex.start(1)');
+check(await waitFor(`__apex.state === 'race'`, 20), 'start lights go out and the race begins');
+await key('keyDown', 'ArrowUp', 'ArrowUp', 38);
+check(await waitFor('__apex.player.v > 25', 15), 'holding the throttle accelerates the player car');
+await shot('t2-chase.png');
+await key('keyDown', 'ArrowRight', 'ArrowRight', 39);
+await ev('window.__h0 = __apex.player.h');
+const turned = await waitFor('Math.abs(Math.atan2(Math.sin(__apex.player.h - __h0), Math.cos(__apex.player.h - __h0))) > 0.05', 10);
+check(turned, `steering right changes heading (${(await ev('__apex.player.h - __h0')).toFixed(3)} rad)`);
+await key('keyUp', 'ArrowRight', 'ArrowRight', 39);
+await key('keyUp', 'ArrowUp', 'ArrowUp', 38);
+await ev(`__apex.setCam('cockpit')`); await sleep(800); await shot('t3-cockpit.png');
+await ev(`__apex.setCam('chase')`);
+
+// Hand the car to the computer and let the 1-lap race finish.
+await ev('__apex.setAuto(true)');
+await sleep(4000); await shot('t4-racing.png');
+check(await waitFor(`__apex.state === 'done'`, 240), 'race finishes and the results screen shows');
+const laps = await ev('__apex.cars.map(c => c.laps)');
+check(laps.filter((l) => l >= 1).length >= 4, `cars completed the lap (${laps})`);
+check(await ev(`!document.getElementById('results').classList.contains('hidden')`), 'results table is visible');
+await shot('t5-results.png');
+const fatal = errors.filter((e) => !/AudioContext|GPU stall|PCFSoft/.test(String(e)));
+check(fatal.length === 0, `no page errors${fatal.length ? ': ' + fatal.slice(0, 3).join(' | ') : ''}`);
+
+ws.close(); chrome.kill();
+process.exit(fails ? 1 : 0);

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apex Line: 3D open-wheel racing in your browser</title>
+<meta name="description" content="A free 3D open-wheel racing game that runs in the browser. Built with three.js and Claude Code.">
+<style>
+  :root { --ink: #f6f7f9; --dim: #aab2bf; --panel: rgba(12, 14, 18, 0.72); --hot: #ff6a13; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f12; color: var(--ink);
+    font-family: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+  #app canvas { display: block; }
+  .hidden { display: none !important; }
+
+  /* HUD */
+  #hud .box { position: fixed; background: var(--panel); border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(4px); }
+  #hud .label { font-size: 12px; letter-spacing: .06em; color: var(--dim); }
+  #tl { top: 16px; left: 16px; display: flex; gap: 22px; }
+  #tl .big { font-size: 40px; font-weight: 700; font-style: italic; line-height: 1; }
+  #tl small { font-size: 18px; color: var(--dim); font-weight: 600; }
+  #tr { top: 16px; right: 16px; min-width: 200px; }
+  #tr .row { display: flex; justify-content: space-between; gap: 18px; font-variant-numeric: tabular-nums; font-size: 18px; line-height: 1.5; }
+  #tr .row span:first-child { color: var(--dim); font-size: 14px; }
+  #br { right: 16px; bottom: 16px; text-align: right; min-width: 170px; }
+  #speed { font-size: 64px; font-weight: 800; font-style: italic; line-height: .95; font-variant-numeric: tabular-nums; }
+  #gearbox { display: flex; justify-content: space-between; align-items: baseline; }
+  #gear { font-size: 34px; font-weight: 800; color: var(--hot); font-style: italic; }
+  #bl { left: 16px; bottom: 16px; padding: 6px; }
+  #map { display: block; }
+  #keys { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); font-size: 13px; color: var(--dim);
+    background: var(--panel); padding: 6px 12px; border-radius: 8px; }
+
+  #lights { position: fixed; top: 18%; left: 50%; transform: translateX(-50%); display: flex; gap: 14px;
+    background: #111; padding: 14px 18px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  #lights i { width: 44px; height: 44px; border-radius: 50%; background: #3a0b0b; display: block; }
+  #lights i.on { background: #ff2020; box-shadow: 0 0 18px #ff2a2a; }
+  #msg { position: fixed; top: 34%; width: 100%; text-align: center; font-size: 64px; font-weight: 800; font-style: italic;
+    text-shadow: 0 4px 18px rgba(0,0,0,.6); pointer-events: none; }
+
+  /* Menus */
+  .screen { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(180deg, rgba(8,10,14,.15), rgba(8,10,14,.75)); }
+  .card { background: rgba(12, 14, 18, .86); border-radius: 16px; padding: 28px 34px; width: min(560px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  h1 { margin: 0; font-size: 64px; font-style: italic; font-weight: 800; line-height: 1; }
+  h1 span { color: var(--hot); }
+  .sub { color: var(--dim); margin: 8px 0 20px; font-size: 17px; }
+  .controls { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 15px; margin: 18px 0; }
+  .controls b { color: var(--ink); font-weight: 700; }
+  .controls span { color: var(--dim); }
+  .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; font-size: 20px; font-weight: 700; padding: 10px 26px; border-radius: 10px; border: 0; cursor: pointer;
+    background: var(--hot); color: #111; }
+  button.ghost { background: transparent; color: var(--ink); border: 1px solid #4a505c; }
+  button:focus-visible, select:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  select { font: inherit; font-size: 17px; padding: 8px 10px; border-radius: 8px; background: #1b1f26; color: var(--ink); border: 1px solid #3a404b; }
+  #record { color: var(--dim); font-size: 15px; margin-top: 14px; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 18px; font-variant-numeric: tabular-nums; }
+  td { padding: 7px 6px; border-bottom: 1px solid #262b33; }
+  td:first-child { width: 36px; color: var(--dim); }
+  tr.me td { color: var(--hot); font-weight: 700; }
+  tr.head td { color: var(--dim); font-size: 13px; letter-spacing: .05em; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  .foot { margin-top: 16px; font-size: 13px; color: var(--dim); }
+  .foot a { color: var(--dim); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud" class="hidden">
+  <div class="box" id="tl">
+    <div><div class="label">POSITION</div><div class="big" id="pos">6</div></div>
+    <div><div class="label">LAP</div><div class="big" id="lap">1</div></div>
+  </div>
+  <div class="box" id="tr">
+    <div class="row"><span>Current</span><span id="cur">--:--.---</span></div>
+    <div class="row"><span>Last</span><span id="last">--:--.---</span></div>
+    <div class="row"><span>Best</span><span id="best">--:--.---</span></div>
+  </div>
+  <div class="box" id="br">
+    <div id="speed">0</div>
+    <div id="gearbox"><span class="label">KM/H</span><span><span class="label">GEAR </span><span id="gear">1</span></span></div>
+  </div>
+  <div class="box" id="bl"><canvas id="map" width="220" height="170"></canvas></div>
+  <div id="keys">Arrows / WASD drive · Space brake · C camera · R reset · P pause · M mute</div>
+</div>
+
+<div id="lights" class="hidden"><i></i><i></i><i></i><i></i><i></i></div>
+<div id="msg"></div>
+
+<div id="menu" class="screen">
+  <div class="card">
+    <h1>Apex<span>Line</span></h1>
+    <p class="sub">3D open-wheel racing against five computer drivers. Start from the back of the grid and fight your way to the front.</p>
+    <div class="controls">
+      <b>↑ / W</b><span>Throttle</span>
+      <b>↓ / S / Space</b><span>Brake (hold when stopped to reverse)</span>
+      <b>← → / A D</b><span>Steer</span>
+      <b>C</b><span>Chase or cockpit camera</span>
+      <b>R · P · M</b><span>Reset to track · Pause · Mute engine</span>
+      <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
+    </div>
+    <div class="actions">
+      <button id="start">Start race</button>
+      <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
+      <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option></select></label>
+    </div>
+    <div id="record"></div>
+    <div class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. Press Enter to start.</div>
+  </div>
+</div>
+
+<div id="results" class="screen hidden">
+  <div class="card">
+    <h1>Results</h1>
+    <table><tbody id="results-body"></tbody></table>
+    <div class="actions"><button id="again">Race again</button><button class="ghost" id="to-menu">Menu</button></div>
+  </div>
+</div>
+
+<div id="pause" class="screen hidden">
+  <div class="card"><h1>Paused</h1><p class="sub">Press P to carry on.</p><button id="resume">Resume</button></div>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
