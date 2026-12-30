@@ -209,4 +209,32 @@ function keyboardLap(T) {
 }
 
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll sim checks passed');
+
+// ---- Off track: grass must cost real speed ----
+{
+  // find the straightest 300 m of the circuit, start 50 m into it
+  let straight = 0, bestK = Infinity;
+  const w = Math.round(150 / T.ds);
+  for (let i = 0; i < T.n; i += 5) {
+    let m = 0; for (let k = -w; k <= w; k += 3) m = Math.max(m, Math.abs(T.curvS[(i + k + T.n) % T.n]));
+    if (m < bestK) { bestK = m; straight = (i - Math.round(100 / T.ds) + T.n) % T.n; }
+  }
+  const offTest = (label, inp, secs) => {
+    const c = makeCar(T, straight, 0);
+    // place it on grass beside a straight-ish section, pointing along the track
+    const i = c.idx, lat = T.hw + 3;
+    Object.assign(c, { x: T.px[i] + T.nx[i] * lat, z: T.pz[i] + T.nz[i] * lat, h: T.ang[i], v: 70, vy: 0, yawRate: 0 });
+    let grass = 0;
+    for (let t = 0; t < secs; t += 1 / 120) { stepCar(c, { throttle: 0, brake: 0, steer: 0, ...inp }, 1 / 120, T); if (c.onGrass) grass += 1 / 120; }
+    return { v: c.v, grass };
+  };
+  const coast = offTest('coast', {}, 2);
+  check(coast.grass > 1.5 && coast.v < 70 - 9, `coasting on grass from 252 km/h for 2 s drops to ${(coast.v * 3.6).toFixed(0)} km/h (needs > 32 km/h lost)`);
+  const flat = offTest('flat', { throttle: 1 }, 2);
+  check(flat.v < 70, `full throttle on grass still slows the car (${(flat.v * 3.6).toFixed(0)} km/h after 2 s)`);
+  const brake = offTest('brake', { brake: 1 }, 1);
+  const c2 = makeCar(T, straight, 0); Object.assign(c2, { v: 70, h: T.ang[c2.idx] });
+  for (let t = 0; t < 1; t += 1 / 120) stepCar(c2, { throttle: 0, brake: 1, steer: 0 }, 1 / 120, T);
+  check(brake.v > c2.v + 5, `brakes bite less on grass (${(brake.v * 3.6).toFixed(0)} vs ${(c2.v * 3.6).toFixed(0)} km/h on asphalt after 1 s)`);
+}
 process.exit(fails ? 1 : 0);

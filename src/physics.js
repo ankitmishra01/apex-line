@@ -20,7 +20,10 @@ export const P = {
   ROLL: 0.4,
   BRAKE0: 20, BRAKEDF: 0.0026,
   WB: 3.6,           // wheelbase
-  GRASS_MU: 0.55, GRASS_DRAG: 1.2,
+  // Off track: grass/sand rolls hard, the tyres spin up, brakes lock and the floor loses its seal.
+  GRASS_MU: 0.45, GRASS_DRAG: 0.6, GRASS_DRAGV: 0.09, GRASS_DRIVE: 0.45, GRASS_BRAKE: 0.4, GRASS_DF: 0.35,
+  // Street circuits have dirty tarmac run-off: a smaller penalty.
+  RUNOFF_MU: 0.8, RUNOFF_DRAG: 0.6, RUNOFF_DRIVE: 0.85, RUNOFF_BRAKE: 0.8,
 
   // --- chassis / tyres (slide model) ---
   M: 800,            // kg, car + driver
@@ -158,6 +161,7 @@ function step(c, inp, dt, T) {
     c.vy = 0; c.yawRate = 0;
   }
   c.t = (c.t || 0) + dt;
+  const tarmacRunoff = (T.runoff ?? 11) <= 4;          // street circuit: run-off is tarmac
   // Arcade effects (items): timers in seconds, counted down here. Missing keys mean off.
   const fx = c.fx;
   let spin = false, slick = false, nitro = false, emp = false, boost = false;
@@ -193,28 +197,33 @@ function step(c, inp, dt, T) {
     // driver at full throttle gets a slide, not a doughnut. P.TC = 0 turns it off.
     const slideR = Math.abs(c.slipAngle || 0) / P.ALPHA_PEAK_R - 1;
     if (slideR > 0) drive *= Math.max(0.3, 1 - P.TC * slideR);
+    if (c.onGrass) drive *= tarmacRunoff ? P.RUNOFF_DRIVE : P.GRASS_DRIVE + (1 - P.GRASS_DRIVE) * 0.6 * Math.max(0, 1 - sp / 20); // wheelspin off the track, less when crawling
     a += drive;
   }
   if (brakeIn > 0) {
     if (airborne) { /* no tyre contact */ }
-    else if (v > 0.5) { braking = brakeIn * brakeDecel(v); a -= braking; }
-    else if (throttle <= 0) { reversing = true; if (v > -9) a -= 4 * brakeIn; }
+    else if (v > 0.5) {
+      braking = brakeIn * brakeDecel(v);
+      if (c.onGrass) braking *= tarmacRunoff ? P.RUNOFF_BRAKE : P.GRASS_BRAKE;   // wheels lock on grass
+      a -= braking;
+    }
+    else if (throttle <= 0) { reversing = true; if (v > -9) a -= (c.onGrass ? 7 : 5) * brakeIn; }
   }
   if (throttle > 0 && v < -0.5) a += brakeDecel(0);      // throttle stops a reversing car
   const drag = P.DRAG * (1 - P.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1);
   a -= Math.sign(v) * (drag * v * v + P.ROLL);
-  if (c.onGrass) a -= Math.sign(v) * (P.GRASS_DRAG + 0.03 * sp);
+  if (c.onGrass) a -= Math.sign(v) * (tarmacRunoff ? P.RUNOFF_DRAG : P.GRASS_DRAG + P.GRASS_DRAGV * sp);
 
   // ---- grip ----
   let mu = P.MU;
   if (spin) mu *= 0.3;
   if (slick) mu *= 0.35;
-  if (c.onGrass) mu *= P.GRASS_MU;
+  if (c.onGrass) mu *= tarmacRunoff ? P.RUNOFF_MU : P.GRASS_MU;
   else if (c.kerb) mu *= P.KERB_GRIP;
   mu *= 1 - P.DIRTY_GRIP * (c.dirty || 0);
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - P.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / P.WARM_T);
-  const load = P.G + P.DF * v * v;                       // vertical load per unit mass
+  const load = P.G + P.DF * v * v * (c.onGrass && !tarmacRunoff ? P.GRASS_DF : 1); // vertical load per unit mass
   const dF = clamp((a) * P.TRANSFER, -0.06 * load, 0.06 * load); // + under power: load moves back
   const fzF = load * (P.B / P.WB) - dF, fzR = load * (P.A / P.WB) + dF;
   // Lock-up: hard braking while the front tyres are also asked to turn.

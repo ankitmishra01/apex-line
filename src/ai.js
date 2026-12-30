@@ -62,6 +62,8 @@ export function aiInput(c, T, drv, cars) {
   // ---------- recovery: stuck against a barrier, or facing the wrong way ----------
   if (st.reverseT > 0) {
     st.reverseT -= dt;
+    st.revMoved = Math.max(st.revMoved || 0, Math.abs(c.v));
+    if (st.revFwd) return { throttle: 0.6, brake: 0, steer: -st.revSteer };   // the forward leg of a three-point turn
     return { throttle: 0, brake: 1, steer: st.revSteer };
   }
   if (Math.abs(c.v) < 2) st.slowT += dt; else st.slowT = 0;
@@ -70,6 +72,9 @@ export function aiInput(c, T, drv, cars) {
     // Reverse away: steering while reversing turns the nose back toward the track direction.
     st.reverseT = Math.abs(dh) > 1.2 ? 1.4 : 0.9;
     st.revSteer = Math.abs(dh) > 0.25 ? Math.sign(dh) : -Math.sign(c.lat);
+    // If the last reverse got nowhere (the rear is against the wall), go forward this time.
+    st.revFwd = st.revMoved !== undefined && st.revMoved < 1 ? !st.revFwd : false;
+    st.revMoved = 0;
     st.slowT = 0;
     return { throttle: 0, brake: 1, steer: st.revSteer };
   }
