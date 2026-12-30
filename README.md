@@ -16,7 +16,7 @@ Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com
 | C | Chase or cockpit camera |
 | R | Reset onto the track |
 | P / Esc | Pause |
-| M | Mute the engine |
+| M | Engine sound on/off (silent by default) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 
 Tip: grip rises with speed, as with real downforce. The fast bends can be taken flat out, but the hairpin and the esses need hard braking. Your best lap is saved in the browser.

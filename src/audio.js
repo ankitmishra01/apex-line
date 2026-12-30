@@ -12,7 +12,7 @@ export function gearAndRpm(v) {
 }
 
 export class Engine {
-  constructor() { this.ctx = null; this.muted = false; }
+  constructor() { this.ctx = null; this.muted = true; } // silent unless the player presses M
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
