@@ -406,6 +406,15 @@ function frame(now) {
     updateHud();
   }
   if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE); }
+  {
+    // the crowd jumps for the start lights, the first laps and the finish
+    let e = 0.25;
+    if (state === 'countdown') e = 0.7;
+    else if (state === 'race' && raceT < 6) e = 1;
+    else if (state === 'done' || (player && player.finished)) e = 1;
+    else if (flashT > 0) e = 0.6;
+    world.setExcite(e);
+  }
   world.update(real, player);
   renderer.render(scene, camera);
 }
@@ -427,7 +436,7 @@ if (params.has('debug')) {
 // Test / debug hook
 window.__apex = {
   get state() { return state; }, get cars() { return cars; }, get T() { return T; },
-  get circuit() { return circuit; }, circuits: CIRCUITS.map((c) => c.id),
+  get circuit() { return circuit; }, get fans() { return world.fans; }, circuits: CIRCUITS.map((c) => c.id),
   load: (id) => { el.circuitSel.value = id; loadCircuit(id); },
   setTime: (m) => { el.timeSel.value = m; timeMode = m; applyTime(0); },
   start: (laps) => { if (laps) el.lapsSel.value = String(laps); startCountdown(); },

@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky } from './sky.js';
+import { buildCrowd } from './crowd.js';
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -232,32 +233,77 @@ export function buildWorld(scene, T, circuit, theme) {
   gantry.rotation.y = -T.ang[0];
   scene.add(gantry);
 
-  // Grandstands along the start straight
-  const crowd = canvasTex(256, 64, (c, w, h) => {
-    c.fillStyle = '#5a6070'; c.fillRect(0, 0, w, h);
-    const cols = ['#e8463c', '#f2c230', '#2f7de1', '#f4f4f4', '#33b36b', '#ff7a1a', '#9b59d0'];
-    for (let i = 0; i < 1400; i++) {
-      c.fillStyle = cols[i % cols.length]; c.fillRect(Math.random() * w, Math.random() * h, 3, 3);
-    }
-  });
-  const standMat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
+  // Grandstands: along the start straight and outside the slowest corners, filled with fans
+  const standMat = new THREE.MeshStandardMaterial({ color: 0x9aa0aa, roughness: 0.95 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: theme.barrier ? theme.barrier[0] : '#1f4fa3', roughness: 0.8 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: 0.6 });
-  for (const [s0, side] of [[-170, 1], [-70, 1], [40, 1], [-120, -1]]) {
-    const i = (Math.round((((s0 % T.L) + T.L) % T.L) / T.ds)) % T.n;
+  const fanSpots = [];
+  const idxAt = (s0) => (Math.round((((s0 % T.L) + T.L) % T.L) / T.ds)) % T.n;
+  const standPlan = [[idxAt(-170), 1, 80], [idxAt(-70), 1, 80], [idxAt(40), 1, 80], [idxAt(-120), -1, 80]];
+  // the slowest corners, at least a quarter lap apart and away from the start
+  const corners = [];
+  const order = [...Array(T.n).keys()].filter((i) => i % 4 === 0).sort((a, b) => T.vmax[a] - T.vmax[b]);
+  for (const i of order) {
+    if (corners.length >= 5) break;
+    const s0 = T.s[i];
+    if (Math.min(s0, T.L - s0) < 250) continue;
+    if (corners.some((j) => { const d = Math.abs(T.s[j] - s0); return Math.min(d, T.L - d) < T.L / 7; })) continue;
+    corners.push(i);
+  }
+  corners.slice(0, 3).forEach((i) => standPlan.push([i, -Math.sign(T.curvS[i]) || 1, 44]));
+  const tmp = new THREE.Vector3();
+  for (const [i, side, len] of standPlan) {
     const lat = side * (WALL + 5);
     const px = T.px[i] + T.nx[i] * lat, pz = T.pz[i] + T.nz[i] * lat;
-    if (clearance(T, px + T.nx[i] * side * 12, pz + T.nz[i] * side * 12) < WALL + 4) continue; // would sit on another part of the track
+    // every part of the stand must be clear of the circuit
+    let ok = true;
+    for (const along of [-len / 2, 0, len / 2]) for (const back of [0, 12]) {
+      const x = px + T.tx[i] * along + T.nx[i] * side * back, z = pz + T.tz[i] * along + T.nz[i] * side * back;
+      if (clearance(T, x, z) < WALL + 3) ok = false;
+    }
+    if (!ok) continue;
     const stand = new THREE.Group();
     for (let r = 0; r < 5; r++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(80, 1.3, 2.4), standMat);
-      step.position.set(0, 0.65 + r * 1.3, r * 2.4); step.castShadow = true; stand.add(step);
+      const step = new THREE.Mesh(new THREE.BoxGeometry(len, 1.3, 2.4), standMat);
+      step.position.set(0, 0.65 + r * 1.3, r * 2.4); step.castShadow = true; step.receiveShadow = true; stand.add(step);
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.3), seatMat);
+      lip.position.set(0, 1.36 + r * 1.3, r * 2.4 - 1.05); stand.add(lip);
     }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(82, 0.4, 14), roofMat);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.4, 14), roofMat);
     roof.position.set(0, 9.5, 4.8); roof.castShadow = true; stand.add(roof);
+    for (const x of [-len / 2, len / 2]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9.5, 0.4), roofMat);
+      post.position.set(x, 4.75, 11); stand.add(post);
+    }
     stand.position.set(px, 0, pz);
-    stand.rotation.y = -T.ang[i] + (side > 0 ? 0 : Math.PI);
+    const yaw = -T.ang[i] + (side > 0 ? 0 : Math.PI);
+    stand.rotation.y = yaw;
     scene.add(stand);
+    stand.updateMatrixWorld(true);
+    for (let r = 0; r < 5; r++) {
+      for (let x = -len / 2 + 0.8; x < len / 2 - 0.6; x += rnd(0.75, 1.1)) {
+        if (Math.random() < 0.12) continue;                       // a few empty seats
+        tmp.set(x, 1.3 * (r + 1), r * 2.4 - 0.2).applyMatrix4(stand.matrixWorld);
+        fanSpots.push({ x: tmp.x, y: tmp.y, z: tmp.z, yaw });
+      }
+    }
   }
+  // Fans standing along the fence at more corners
+  for (const i of corners) {
+    const side = -Math.sign(T.curvS[i]) || 1;
+    for (let k = -40; k <= 40; k += 1.6) {
+      const j = (i + Math.round(k / T.ds) + T.n) % T.n;
+      for (const extra of [0, 1.4]) {
+        if (Math.random() < 0.25) continue;
+        const lat = side * (WALL + 2.6 + extra + rnd(0, 0.5));
+        const x = T.px[j] + T.nx[j] * lat + rnd(-0.3, 0.3), z = T.pz[j] + T.nz[j] * lat + rnd(-0.3, 0.3);
+        if (clearance(T, x, z) < WALL + 2) continue;
+        if (circuit.waterSide === 'south' && z > maxZ + WALL + 40) continue;
+        fanSpots.push({ x, y: 0, z, yaw: -T.ang[j] + (side > 0 ? 0 : Math.PI) });
+      }
+    }
+  }
+  const crowd = buildCrowd(scene, fanSpots, [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
 
   // Floodlight towers (lit as the light fades)
   const lampMats = [];
@@ -379,13 +425,15 @@ export function buildWorld(scene, T, circuit, theme) {
   trunks.count = leaves.count = placed;
   scene.add(trunks, leaves);
 
+  let excite = 0.25;
   function update(dt, focus) {
     sky.update(dt, focus);
+    crowd.update(dt, excite);
     for (const u of updaters) u(dt);
     const night = sky.state.night;
     for (const m of lampMats) m.emissiveIntensity = night * 2.2;
     for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
   }
 
-  return { sun: sky.sun, lights, sky, update };
+  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count };
 }
