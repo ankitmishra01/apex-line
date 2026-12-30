@@ -44,4 +44,20 @@ export const THEMES = {
     backdrop: { kind: 'mesas', color: 0x9a4a2a },
     tint: { day: [0x3b86d8, 0xe6d2b8], sunset: [0x3a2f6a, 0xff9152] },
   },
+  'south-asia': {
+    ground: '#a39a5c', groundSpread: 60, water: 0x3f7f86,
+    barrier: ['#ff9933', '#ffffff'], kerb: ['#ff9933', '#f4f4f4'],
+    trees: { kind: 'banyan', colors: [0x3f6b2a, 0x4d7a30, 0x2f5a24, 0x5b7f2f], count: 300 },
+    backdrop: { kind: 'hills', color: 0x9a7b4f },
+    landmarks: 'south-asia',
+    tint: { day: [0x4f8fd0, 0xe8d9b5], sunset: [0x3b2a6b, 0xff8c42] },
+  },
+  'cape-coast': {
+    ground: '#6f7d4a', groundSpread: 55, water: 0x1f5f8b,
+    barrier: ['#007a4d', '#ffb612'], kerb: ['#007a4d', '#f4f4f4'],
+    trees: { kind: 'umbrella', colors: [0x2f5a2a, 0x3a6a30], count: 220 },
+    backdrop: { kind: 'hills', color: 0x6b7058 },
+    landmarks: 'cape',
+    tint: { day: [0x2f86d8, 0xcfe4f2], sunset: [0x2a3470, 0xff9a5c] },
+  },
 };

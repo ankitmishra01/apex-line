@@ -292,15 +292,15 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 let camInit = false;
 function updateCamera(dt) {
   const c = player; if (!c) return;
-  const fx = Math.cos(c.h), fz = Math.sin(c.h);
+  const hx = Math.cos(c.h), fz = Math.sin(c.h);
   const sp = Math.max(0, c.v);
   if (camMode === 'cockpit') {
-    camera.position.set(c.x + fx * 0.62, 1.17, c.z + fz * 0.62);
-    camera.lookAt(c.x + fx * 30, 0.9, c.z + fz * 30);
-    camera.fov = 72 + sp * 0.08;
+    camera.position.set(c.x - hx * 0.15, 0.92, c.z - fz * 0.15);
+    camera.lookAt(c.x + hx * 30, 0.75, c.z + fz * 30);
+    camera.fov = 58 + sp * 0.06;
   } else {
-    const want = new THREE.Vector3(c.x - fx * 8.2, 2.7, c.z - fz * 8.2);
-    const look = new THREE.Vector3(c.x + fx * 6, 1.1, c.z + fz * 6);
+    const want = new THREE.Vector3(c.x - hx * 7, 2.2, c.z - fz * 7);
+    const look = new THREE.Vector3(c.x + hx * 6, 1.0, c.z + fz * 6);
     const k = camInit ? 1 - Math.exp(-dt * 9) : 1;
     camPos.lerp(want, k); camLook.lerp(look, camInit ? 1 - Math.exp(-dt * 14) : 1);
     camInit = true;
@@ -308,7 +308,7 @@ function updateCamera(dt) {
     camera.lookAt(camLook);
     camera.fov = 62 + sp * 0.17;
   }
-  if (fx.shake > 0) {
+  if (fx && fx.shake > 0) {
     const a = fx.shake * 0.12;
     camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; camera.position.z += (Math.random() - 0.5) * a;
   }

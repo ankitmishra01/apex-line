@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky } from './sky.js';
 import { buildCrowd } from './crowd.js';
+import { buildLandmarks } from './landmarks.js';
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -304,6 +305,8 @@ export function buildWorld(scene, T, circuit, theme) {
     }
   }
   const crowd = buildCrowd(scene, fanSpots, [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) }) : null;
+  if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
   // Floodlight towers (lit as the light fades)
   const lampMats = [];
@@ -393,12 +396,14 @@ export function buildWorld(scene, T, circuit, theme) {
   // Trees or palms, kept well clear of the circuit
   const tr = theme.trees;
   const N = tr.count;
-  const trunkH = tr.kind === 'palm' ? 8 : tr.kind === 'eucalypt' ? 7 : 3;
+  const trunkH = tr.kind === 'palm' ? 8 : tr.kind === 'eucalypt' || tr.kind === 'umbrella' ? 7 : tr.kind === 'banyan' ? 3.5 : 3;
   const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6);
   let leafGeo, leafY;
   if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
   else if (tr.kind === 'palm') { leafGeo = new THREE.ConeGeometry(3.4, 1.6, 7); leafGeo.rotateX(Math.PI); leafY = trunkH + 0.4; }
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
+  else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
+  else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
   else { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafY = trunkH + 2.6; }
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
   const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), N);

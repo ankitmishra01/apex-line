@@ -8,11 +8,11 @@ import { CIRCUITS } from '../src/circuits.js';
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
 
-const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback'];
+const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback', 'south-asia', 'cape-coast'];
 const LAPS = 2;
 const summary = [];
 
-check(CIRCUITS.length === 6, `${CIRCUITS.length} circuits`);
+check(CIRCUITS.length === 8, `${CIRCUITS.length} circuits`);
 check(THEMES.every((th) => CIRCUITS.filter((c) => c.theme === th).length === 1), 'each theme used exactly once');
 check(new Set(CIRCUITS.map((c) => c.id)).size === CIRCUITS.length, 'circuit ids are unique');
 
@@ -90,7 +90,7 @@ for (const c of CIRCUITS) {
   const kmh = (T.L / best) * 3.6;
   check(kmh > 100 && kmh < 320, `best lap average ${kmh.toFixed(0)} km/h is plausible`);
   check(worst < best * 1.25, `slowest car's best lap within 25% of the fastest (${worst.toFixed(1)} vs ${best.toFixed(1)} s)`);
-  summary.push(`${c.name.padEnd(14)} ${(T.L / 1000).toFixed(2)} km  best ${best.toFixed(2)} s  avg ${kmh.toFixed(0)} km/h`);
+  summary.push(`${c.name.padEnd(15)} ${(T.L / 1000).toFixed(2)} km  best ${best.toFixed(2)} s  avg ${kmh.toFixed(0)} km/h`);
 }
 
 console.log('\nSummary');
