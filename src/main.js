@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
-import { makeCar, stepCar, collideCars, spinOut, hop } from './physics.js';
+import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
+import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { Arcade, aiItemDecision, aiHazardOffset } from './items.js';
 import { aiInput } from './ai.js';
 import { buildCarMesh, updateCarMesh } from './carMesh.js';
@@ -53,7 +54,7 @@ const el = {
   lights: [...document.querySelectorAll('#lights i')], lightsBox: $('lights'), msg: $('msg'),
   menu: $('menu'), results: $('results'), resultsBody: $('results-body'), pause: $('pause'),
   map: $('map'), lapsSel: $('laps'), diffSel: $('difficulty'), recordLine: $('record'), hud: $('hud'),
-  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), item: $('item'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
+  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), item: $('item'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
 };
 const fmt = (t) => {
   if (!isFinite(t)) return '--:--.---';
@@ -155,16 +156,18 @@ function resetRace() {
   cars = []; meshes = []; finishOrder = [];
   DRIVERS.forEach((d, k) => {
     const i = (T.n - Math.round((10 + k * 8) / T.ds)) % T.n;
-    const c = makeCar(T, i, k % 2 ? 3.5 : -3.5);
+    const kind = el.vehicleSel?.value === 'bike' ? 'bike' : 'car';
+    const c = makeCar(T, i, k % 2 ? 3.5 : -3.5, kind);
     Object.assign(c, {
       drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, player: !!d.player,
       laps: -1, check: true, prevS: c.s, lapStart: 0, lastLap: NaN, best: Infinity,
       finished: false, finishTime: 0, livery: d.livery,
     });
     cars.push(c);
-    const m = buildCarMesh(d.livery);
+    const m = kind === 'bike' ? buildBikeMesh(d.livery) : buildCarMesh(d.livery);
+    c.updMesh = kind === 'bike' ? updateBikeMesh : updateCarMesh;
     scene.add(m); meshes.push(m);
-    updateCarMesh(m, c);
+    c.updMesh(m, c);
   });
   player = cars.find((c) => c.player);
   arcade?.reset(cars);
@@ -267,7 +270,11 @@ function update(dt) {
       if (c.player) fx.shake = Math.min(1.2, fx.shake + (im.strength || 0.3) * 1.4);
     }
     if (c.wingDamage >= 0.9 && !c.wingGone) { c.wingGone = true; fx.parts(c.x + Math.cos(c.h) * 2.8, c.z + Math.sin(c.h) * 2.8, 7, c.livery.main); if (c.player) flash('Front wing gone: expect understeer', 2.5); }
-    fx.tyre(c);
+    if (c.kind === 'bike') {
+      emitBikeFx(fx, c);
+      if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
+      if (!(c.fallen > 0)) c.crashFlashed = false;
+    } else fx.tyre(c);
   }
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) el.msg.textContent = ''; }
   if (player.finished && state === 'race' && raceT - doneT > 4) showResults();
@@ -294,12 +301,20 @@ function updateCamera(dt) {
   const c = player; if (!c) return;
   const hx = Math.cos(c.h), fz = Math.sin(c.h);
   const sp = Math.max(0, c.v);
-  if (camMode === 'cockpit') {
+  const bikeUd = c.kind === 'bike' ? meshes[cars.indexOf(c)]?.userData : null;
+  if (camMode === 'cockpit' && bikeUd) {
+    if (bikeUd.eyeValid) camera.position.copy(bikeUd.eye);
+    else camera.position.set(c.x - hx * 6, 2.5, c.z - fz * 6);
+    camera.lookAt(c.x + hx * 30, 0.8, c.z + fz * 30);
+    camera.rotateZ(-(bikeUd.camLean || 0) * 0.7);
+    camera.fov = 62 + sp * 0.06;
+  } else if (camMode === 'cockpit') {
     camera.position.set(c.x - hx * 0.15, 0.92, c.z - fz * 0.15);
     camera.lookAt(c.x + hx * 30, 0.75, c.z + fz * 30);
     camera.fov = 58 + sp * 0.06;
   } else {
-    const want = new THREE.Vector3(c.x - hx * 7, 2.2, c.z - fz * 7);
+    const back = bikeUd ? 5.5 : 7, up = bikeUd ? 2.0 : 2.2;
+    const want = new THREE.Vector3(c.x - hx * back, up, c.z - fz * back);
     const look = new THREE.Vector3(c.x + hx * 6, 1.0, c.z + fz * 6);
     const k = camInit ? 1 - Math.exp(-dt * 9) : 1;
     camPos.lerp(want, k); camLook.lerp(look, camInit ? 1 - Math.exp(-dt * 14) : 1);
@@ -360,7 +375,7 @@ function handleKeys() {
   }
   if (p.has('KeyR') && state === 'race' && player && !player.finished) {
     const i = player.idx;
-    Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
+    if (player.kind === 'bike') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
   }
 }
 $('start').addEventListener('click', startCountdown);
@@ -376,6 +391,8 @@ const savedCircuit = params.get('circuit') || (() => { try { return localStorage
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
 if (params.get('time')) el.timeSel.value = params.get('time');
 if (params.get('mode')) el.modeSel.value = params.get('mode');
+if (params.get('vehicle')) el.vehicleSel.value = params.get('vehicle');
+el.vehicleSel.addEventListener('change', () => { if (state === 'menu') resetRace(); });
 arcadeOn = el.modeSel.value === 'arcade';
 timeMode = el.timeSel.value;
 loadCircuit(el.circuitSel.value);
@@ -393,7 +410,7 @@ function frame(now) {
     let steps = 0;
     while (acc >= STEP && steps < 240 * TIME_SCALE) { update(STEP); acc -= STEP; steps++; }
   }
-  cars.forEach((c, k) => updateCarMesh(meshes[k], c));
+  cars.forEach((c, k) => c.updMesh(meshes[k], c));
   if (state === 'menu') {
     // slow orbit around the grid as an attract screen
     menuOrbit += real * 0.15;
@@ -446,5 +463,6 @@ window.__apex = {
   fire: () => arcade && player && arcade.use(player),
   give: (id) => { if (player) { player.item = id; player.itemCount = Arcade.ITEMS[id]?.shots || 1; } },
   setMode: (m) => { el.modeSel.value = m; },
+  setVehicle: (v) => { el.vehicleSel.value = v; },
   get player() { return player; },
 };

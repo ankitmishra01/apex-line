@@ -3,10 +3,12 @@
 // braking zone to pass, cover the inside when a car is close behind, leave room for a car alongside,
 // vary their braking points a little, make the odd small mistake (lower skill = more often), manage
 // wheelspin, drive slower when damaged and recover from spins and barrier hits.
-import { P, maxSteerAt, latLimit } from './physics.js';
+// Works for any vehicle spec (c.spec: single-seater or superbike). The track's speed profile T.vmax is
+// built for the car; other specs get their own profile from their grip and brakes (speedProfile).
+import { P, maxSteerAt, latLimit, brakeDecel } from './physics.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-const AI_MARGIN = 0.985; // computer drivers keep a little grip in hand for traffic and slides
+// Computer drivers keep a little grip in hand for traffic and slides: spec.AI_MARGIN (car 0.985).
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Small deterministic generator per car, so races and tests are repeatable.
@@ -27,13 +29,41 @@ function brain(c, drv) {
   return c.ai;
 }
 
+// Speed profile for a vehicle spec on track T: corner speed from its grip, then braking zones from its
+// brakes (same method as track.js uses for T.vmax). The car's spec returns T.vmax itself. Cached per track.
+const profiles = new WeakMap();
+export function speedProfile(T, S = P) {
+  if (S === P) return T.vmax;
+  let m = profiles.get(T);
+  if (!m) { m = new Map(); profiles.set(T, m); }
+  let vm = m.get(S);
+  if (vm) return vm;
+  const n = T.n;
+  vm = new Float64Array(n);
+  const mu = S.MU * 0.96;
+  for (let i = 0; i < n; i++) {
+    const c = Math.abs(T.curvS[i]) * 0.9;
+    const den = c - mu * S.DF;
+    vm[i] = den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G) / den));
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = n - 1; i >= 0; i--) {
+      const j = (i + 1) % n;
+      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * 0.8 * T.ds;
+      if (vm[i] ** 2 > v2) vm[i] = Math.sqrt(v2);
+    }
+  }
+  m.set(S, vm);
+  return vm;
+}
+
 // Upcoming corner within `dist` metres: the curvature sign of the tightest point, and its speed.
-function nextCorner(c, T, dist) {
+function nextCorner(c, T, dist, VM = T.vmax) {
   let minV = Infinity, side = 0, at = 0, j0 = c.idx;
   const steps = Math.round(dist / T.ds);
   for (let k = 0; k <= steps; k += 2) {
     const j = (c.idx + k) % T.n;
-    if (T.vmax[j] < minV) { minV = T.vmax[j]; side = Math.sign(T.curvS[j]); at = k * T.ds; j0 = j; }
+    if (VM[j] < minV) { minV = VM[j]; side = Math.sign(T.curvS[j]); at = k * T.ds; j0 = j; }
   }
   return { minV, side, at, j: j0 };
 }
@@ -47,14 +77,20 @@ function invTyre(u) {
 }
 
 // Cornering speed for path curvature `cv` with grip `mu` (same formula as the track's speed profile).
-function vCorner(cv, mu) {
-  const den = cv - mu * P.DF;
-  return den <= 0 ? P.VTOP : Math.min(P.VTOP, Math.sqrt((mu * P.G) / den));
+function vCorner(cv, mu, S = P) {
+  const den = cv - mu * S.DF;
+  return den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G) / den));
 }
 
 export function aiInput(c, T, drv, cars) {
   const st = brain(c, drv);
   const now = c.t || 0, dt = clamp(now - st.lastT, 0, 0.1); st.lastT = now;
+  const S = c.spec || P, VM = speedProfile(T, S);
+  // A fallen bike: the rider is off, no input until the physics remounts it.
+  if (c.fallen > 0) {
+    st.reverseT = 0; st.slowT = 0; st.mistake = null; st.attack = 0; st.defend = 0; st.ext = 0;
+    return { throttle: 0, brake: 0, steer: 0 };
+  }
   const v = Math.max(0, c.v);
   const skill = drv.skill;
   const dh = wrap(c.h - T.ang[c.idx]);   // heading error vs the track direction
@@ -87,8 +123,8 @@ export function aiInput(c, T, drv, cars) {
   const j = (c.idx + Math.round(look / T.ds)) % T.n;
   const base = T.line[j] + (drv.lane || 0);
   let off = base;
-  const corner = nextCorner(c, T, 40 + v * 2.2);
-  const realCorner = corner.minV < P.VTOP * 0.9;
+  const corner = nextCorner(c, T, 40 + v * 2.2, VM);
+  const realCorner = corner.minV < S.VTOP * 0.9;
   const brakingSoon = realCorner && corner.minV < v - 6;
 
   // ---------- braking-zone bookkeeping: braking point variance and mistakes ----------
@@ -144,7 +180,7 @@ export function aiInput(c, T, drv, cars) {
     // Not past it yet and it is a hazard: brake so we could stop behind it if the gap doesn't open.
     if (hazard && stillInLine) {
       const room = Math.max(0, aheadGap - 9);
-      followCap = Math.min(followCap, Math.sqrt(ahead.v * ahead.v + 2 * 22 * room));
+      followCap = Math.min(followCap, Math.sqrt(ahead.v * ahead.v + 2 * S.AI_FOLLOW_DECEL * room));
     }
   }
   if (st.attack) { st.attackT -= dt; if (st.attackT <= 0 || !ahead) st.attack = 0; }
@@ -192,28 +228,28 @@ export function aiInput(c, T, drv, cars) {
   const side = -dx * sv + dz * cv;
   const alpha = Math.atan2(side, Math.max(0.1, fwd));
   const kappa = (2 * Math.sin(alpha)) / look;           // path curvature pure pursuit asks for
-  let ang = Math.atan(P.WB * kappa);
+  let ang = Math.atan(S.WB * kappa);
   // The tyres need slip angles to corner (front more than rear: understeer). Add them, so the car
   // actually follows the curvature asked for instead of drifting wide near the limit.
-  const use = Math.min(0.98, (v * v * Math.abs(kappa)) / Math.max(1, latLimit(v)));
-  ang += Math.sign(kappa) * (P.ALPHA_PEAK * invTyre(use / P.MU_F) - P.ALPHA_PEAK_R * invTyre(use / P.MU_R));
+  const use = Math.min(0.98, (v * v * Math.abs(kappa)) / Math.max(1, latLimit(v, undefined, S)));
+  ang += Math.sign(kappa) * (S.ALPHA_PEAK * invTyre(use / S.MU_F) - S.ALPHA_PEAK_R * invTyre(use / S.MU_R));
   const saX = Math.abs(c.slipAngle || 0) - 0.08;   // counter-steer only once the rear is really sliding
   if (saX > 0) ang += 0.8 * Math.sign(c.slipAngle) * saX;
-  const steer = clamp(ang / maxSteerAt(v), -1, 1);
+  const steer = clamp(ang / maxSteerAt(v, S), -1, 1);
 
   // ---------- speed ----------
   const k = (c.idx + Math.round((v * 0.35 + 4) / T.ds)) % T.n;
-  let target = Math.min(T.vmax[k], T.vmax[c.idx] * 1.04) * skill * (1 + st.bv) * AI_MARGIN;
+  let target = Math.min(VM[k], VM[c.idx] * 1.04) * skill * (1 + st.bv) * S.AI_MARGIN;
   // The speed profile assumes the racing line and clean air. Off the line (passing, defending, giving
   // room), in dirty air, on cold tyres or with a broken wing, the next corner is slower: scale for it.
-  if (T.vmax[k] < P.VTOP * 0.98 && corner.j !== undefined) {
+  if (VM[k] < S.VTOP * 0.98 && corner.j !== undefined) {
     const cv = Math.abs(T.curvS[corner.j]) * 0.9;
     const offLine = Math.abs(off - T.line[corner.j]);
-    const warm = 1 - P.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / P.WARM_T);
+    const warm = 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
     // Big steering angles tilt the front tyre force backwards, so slow corners give a bit less grip.
-    const steerCost = Math.cos(P.WB * cv + P.ALPHA_PEAK) * 0.985;
-    const mu = P.MU * 0.96 * steerCost * (1 - P.DIRTY_GRIP * (c.dirty || 0)) * warm * (1 - 0.3 * P.WING_GRIP * (c.wingDamage || 0));
-    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu) / vCorner(cv, P.MU * 0.96);
+    const steerCost = Math.cos(S.WB * cv + S.ALPHA_PEAK) * 0.985;
+    const mu = S.MU * 0.96 * steerCost * (1 - S.DIRTY_GRIP * (c.dirty || 0)) * warm * (1 - 0.3 * S.WING_GRIP * (c.wingDamage || 0));
+    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu, S) / vCorner(cv, S.MU * 0.96, S);
     target *= Math.min(1, ratio);
   }
   target *= 1 - 0.05 * (c.damage || 0) - 0.07 * (c.wingDamage || 0);
