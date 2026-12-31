@@ -24,6 +24,7 @@ computer drivers, items and guns ignore it. Next to the lap times the HUD shows 
 or behind (red, +0.42) you are against the ghost at the same point of the lap. Set **Ghost: Off** in the menu
 to hide it. For a quiet run, set **Rivals: None (time trial)** to race alone. Ghosts are compact (about
 12-17 KB a lap); all of them together are kept under about 200 KB, dropping the oldest first.
+It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
 
 ## Vehicles
 
@@ -89,6 +90,9 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | P / Esc | Pause |
 | M | Engine sound on/off (silent by default) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
+| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
+
+The touch controls appear on touch screens and hide again when you use a keyboard or gamepad.
 
 Your best lap on each circuit is saved in the browser, along with a ghost of it.
 
@@ -124,9 +128,10 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
-| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
 | `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
 | `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
+| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
+| `src/input.js` | Keyboard, gamepad and multi-touch controls |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 
