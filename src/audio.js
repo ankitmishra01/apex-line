@@ -19,7 +19,7 @@ export function gearAndRpm(v, kind) {
 }
 
 export class Engine {
-  constructor() { this.ctx = null; this.muted = true; } // silent unless the player presses M
+  constructor() { this.ctx = null; this.muted = true; this.duck = 1; } // silent unless the player presses M; duck < 1 while the commentary speaks
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -42,7 +42,7 @@ export class Engine {
     this.o1.frequency.setTargetAtTime(f, t, 0.03);
     this.o2.frequency.setTargetAtTime(f * 0.5, t, 0.03);
     this.filter.frequency.setTargetAtTime(diesel ? 260 + throttle * 520 : 700 + throttle * 1800 + rpm * 0.08, t, 0.05);
-    const vol = this.muted || !running ? 0 : 0.035 + throttle * 0.05;
+    const vol = this.muted || !running ? 0 : (0.035 + throttle * 0.05) * (this.duck ?? 1);
     this.gain.gain.setTargetAtTime(vol, t, 0.05);
   }
   toggleMute() { this.muted = !this.muted; return this.muted; }

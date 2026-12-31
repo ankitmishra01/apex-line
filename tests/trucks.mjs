@@ -11,6 +11,8 @@ import { CIRCUITS } from '../src/circuits.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from '../src/items.js';
 import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from '../src/truckMesh.js';
 import { gearAndRpm } from '../src/audio.js';
+import { vehicleLod, lodStats } from '../src/lod.js';
+import { ReplayRecorder, ReplayPlayer, makeProxies } from '../src/replay.js';
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
@@ -271,14 +273,20 @@ console.log('\n== Arcade on trucks: items and guns on 5.3 t');
   const T2 = buildTrack(circ.layout, circ);
   const noop = () => {};
   const fx = { impact: noop, parts: noop, sparks: { emit: noop }, smoke: { emit: noop } };
+  // the Arcade draws on Math.random: seed it so this race is reproducible (ARC_SEED=n to try others)
+  const seed0 = +(process.env.ARC_SEED || 7), rnd0 = Math.random;
+  let sd = seed0 >>> 0;
+  Math.random = () => { sd = (sd + 0x6d2b79f5) >>> 0; let t = sd; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const A = new Arcade(new THREE.Scene(), T2, { spinOut, hop, effects: fx });
   const trucks = race(T2, 'truck', 12, 3, { arcade: A, space: 8, recover: true, tMax: 1200 });
+  Math.random = rnd0;
   const hits = Object.values(A.stats.hits).reduce((x, y) => x + y, 0);
   console.log(`  ${circ.name}: 12 trucks, item hits ${hits}, gun hits ${A.stats.gunHits}, shots ${A.stats.shots}, recoveries ${trucks.reduce((x, c) => x + c.rec, 0)}, laps ${trucks.map((c) => c.laps).join(' ')}`);
   const last = Math.max(...trucks.map((c) => c.lapStart));
   check(trucks.every((c) => c.laps >= 3) && last < 650, `every truck finished the Arcade race (last home at ${last.toFixed(0)} s)`);
   check(hits >= 3 && A.stats.gunHits >= 10, `items and guns hit trucks (${hits} item hits, ${A.stats.gunHits} rounds)`);
-  check(trucks.every((c) => c.maxSlowT < 6), 'no truck stuck in Arcade');
+  const worstSlow = Math.max(...trucks.map((c) => c.maxSlowT));
+  check(worstSlow < 6, `no truck stuck in Arcade (longest crawl ${worstSlow.toFixed(1)} s)`);
   check(!trucks.nan, 'no NaN in Arcade');
   A.dispose();
 }
@@ -378,6 +386,32 @@ console.log('\n== Mesh (scene graph only, no renderer) and particles');
   for (let k = 0; k < 120; k++) emitTruckFx(fx, t2);
   check(spray.length > 20, `water spray from the brakes (${spray.length} drops)`);
   check(gearAndRpm(44, 'truck').gear === 10 && gearAndRpm(44, 'truck').rpm < 2700 && gearAndRpm(44).gear === 4, 'truck gearbox: 10 speeds, diesel revs; car gears unchanged');
+}
+
+{
+  // Low-graphics LOD on 12 trucks: only the 4 nearest cast shadows; far trucks keep cab, body and wheels
+  const ms = Array.from({ length: 12 }, (_, k) => { const m = buildTruckMesh({ main: 0x2255cc + k, accent: 0xffffff, helmet: 0xffcc00 }); m.position.set(k * 30, 0, 0); return m; });
+  const cam = { position: new THREE.Vector3(-5, 3, 0) };
+  vehicleLod(ms, cam, 'low');
+  const st = lodStats(ms);
+  let bodyHidden = false;
+  for (const m of ms) { if (!m.userData.sprung.visible || m.userData.wheels.some((w) => !w.pivot.visible)) bodyHidden = true;
+    m.userData.body.traverse((o) => { if (o.isMesh && !o.visible && o.geometry.boundingSphere.radius > 1) bodyHidden = true; }); }
+  console.log(`  LOD on Low, 12 trucks: ${st.shadows} cast shadows, ${st.far} far, ${st.hidden} small parts hidden`);
+  check(st.shadows === 4 && st.far > 0 && !bodyHidden, 'LOD handles truck meshes (4 shadow casters, far trucks keep body and wheels)');
+  vehicleLod(ms, cam, 'full');
+  check(lodStats(ms).hidden === 0 && lodStats(ms).shadows === 12, 'full detail restores every truck part and shadow');
+}
+
+{
+  // Instant replay records truck body roll / pitch and plays it back into the proxies
+  const T = buildTrack();
+  const c = makeCar(T, 40, 0, 'truck');
+  const rec = new ReplayRecorder(1);
+  for (let k = 0; k <= 30; k++) { c.roll = -0.05 * k / 30; c.pitch = 0.02 * k / 30; rec.sample(k / 30, [c], T.L); }
+  const px = makeProxies([c]), pb = new ReplayPlayer(rec, T, [c]);
+  pb.seek(0.5); pb.apply(px);
+  check(Math.abs(px[0].roll + 0.025) < 0.002 && Math.abs(px[0].pitch - 0.01) < 0.002, `replay carries truck roll / pitch (${px[0].roll.toFixed(3)}, ${px[0].pitch.toFixed(3)})`);
 }
 
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll truck checks passed');
