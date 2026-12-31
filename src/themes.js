@@ -1,6 +1,7 @@
 // Look of each region: ground, barriers, vegetation, backdrop and water.
 export const THEMES = {
   alpine: {
+    grade: { lift: [0, 0.005, 0.015], gain: [0.98, 1.0, 1.03], sat: 1.05 },
     ground: '#3f7a2c', groundSpread: 70, water: 0x2f6f8f,
     barrier: ['#1f4fa3', '#f2f4f7'], kerb: ['#d8202a', '#f4f4f4'],
     trees: { kind: 'pine', colors: [0x2f6b2a, 0x285e25, 0x3a7a30], count: 520 },
@@ -8,6 +9,7 @@ export const THEMES = {
     tint: { day: [0x3d8fe0, 0xbad9f2], sunset: [0x2b3f7c, 0xf2a06a] },
   },
   'desert-night': {
+    grade: { lift: [0.01, 0.005, 0], gain: [1.04, 1.0, 0.94], sat: 1.08, bloom: 0.7 },
     ground: '#c9a46a', groundSpread: 50, water: null,
     barrier: ['#c8102e', '#f2f2f2'], kerb: ['#e63946', '#f4f4f4'],
     trees: { kind: 'palm', colors: [0x4f7d2d, 0x5d8a34], count: 140 },
@@ -16,6 +18,7 @@ export const THEMES = {
     tint: { day: [0x4a90d9, 0xe9d7b5], sunset: [0x3a2d6b, 0xff9a4d] },
   },
   'harbour-city': {
+    grade: { lift: [0, 0.008, 0.02], gain: [1.0, 0.99, 1.03], sat: 1.02, bloom: 0.75, vig: 0.34 },
     ground: '#6b6e73', groundSpread: 40, water: 0x23506e,
     barrier: ['#e8e8e8', '#2c66c8'], kerb: ['#d8202a', '#f4f4f4'], street: true,
     trees: { kind: 'round', colors: [0x3d7a35, 0x2f6b2a], count: 90 },
@@ -24,6 +27,7 @@ export const THEMES = {
     tint: { day: [0x5b9be0, 0xd6e3ef], sunset: [0x232a5c, 0xff8a5c] },
   },
   'tropical-coast': {
+    grade: { gain: [1.0, 1.02, 1.0], sat: 1.14 },
     ground: '#4f9a35', groundSpread: 60, water: 0x1d8fb0,
     barrier: ['#ffcc00', '#1b8a3a'], kerb: ['#1b8a3a', '#f4f4f4'],
     trees: { kind: 'palm', colors: [0x3f8f2f, 0x4fa03a], count: 420 },
@@ -31,6 +35,7 @@ export const THEMES = {
     tint: { day: [0x2f8fe8, 0xc5e8f7], sunset: [0x30347a, 0xffa36b] },
   },
   'autumn-forest': {
+    grade: { lift: [0.012, 0.004, 0], gain: [1.04, 1.0, 0.95], sat: 1.1 },
     ground: '#557a2f', groundSpread: 70, water: null,
     barrier: ['#9b2226', '#f2f2f2'], kerb: ['#ca6702', '#f4f4f4'],
     trees: { kind: 'round', colors: [0xd9531e, 0xe8a317, 0xb5261e, 0xc4702a, 0x6b8f2f], count: 560 },
@@ -38,6 +43,7 @@ export const THEMES = {
     tint: { day: [0x4f8fd6, 0xd7e3ee], sunset: [0x34306e, 0xf59a5b] },
   },
   outback: {
+    grade: { lift: [0.012, 0.004, 0], gain: [1.05, 0.99, 0.92], sat: 1.08 },
     ground: '#b4603a', groundSpread: 60, water: null,
     barrier: ['#f2f2f2', '#2b2b2b'], kerb: ['#d8202a', '#f4f4f4'],
     trees: { kind: 'eucalypt', colors: [0x7b8f4a, 0x6b7f3e], count: 220 },
@@ -45,6 +51,7 @@ export const THEMES = {
     tint: { day: [0x3b86d8, 0xe6d2b8], sunset: [0x3a2f6a, 0xff9152] },
   },
   'south-asia': {
+    grade: { lift: [0.012, 0.005, 0], gain: [1.05, 1.0, 0.93], sat: 1.12 },
     ground: '#a39a5c', groundSpread: 60, water: 0x3f7f86,
     barrier: ['#ff9933', '#ffffff'], kerb: ['#ff9933', '#f4f4f4'],
     trees: { kind: 'banyan', colors: [0x3f6b2a, 0x4d7a30, 0x2f5a24, 0x5b7f2f], count: 300 },
@@ -53,6 +60,7 @@ export const THEMES = {
     tint: { day: [0x4f8fd0, 0xe8d9b5], sunset: [0x3b2a6b, 0xff8c42] },
   },
   'cape-coast': {
+    grade: { lift: [0, 0.004, 0.012], gain: [0.99, 1.0, 1.03], sat: 1.06 },
     ground: '#6f7d4a', groundSpread: 55, water: 0x1f5f8b,
     barrier: ['#007a4d', '#ffb612'], kerb: ['#007a4d', '#f4f4f4'],
     trees: { kind: 'umbrella', colors: [0x2f5a2a, 0x3a6a30], count: 220 },

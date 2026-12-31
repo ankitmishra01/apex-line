@@ -2,6 +2,8 @@ import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
+import { Post } from './post.js';
+import { setQuality, quality, detail, autoTick } from './quality.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh } from './carMesh.js';
@@ -29,7 +31,21 @@ const DRIVERS = [
 
 // ---------- renderer, scene, camera ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const post = new Post(renderer);
+// graphics quality: menu select, ?quality=, saved in localStorage; 'auto' steps down if frames run long
+const qSaved = (() => { try { return localStorage.getItem('apex-line-quality'); } catch { return null; } })();
+setQuality(new URLSearchParams(location.search).get('quality') || qSaved || 'auto');
+function applyQuality() {
+  const d = detail();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, d.pixelRatio));
+  renderer.setSize(innerWidth, innerHeight);
+  post.setLevel(d.post);
+  if (world?.sun) {
+    const sh = world.sun.shadow;
+    if (sh.mapSize.x !== d.shadow) { sh.mapSize.set(d.shadow, d.shadow); sh.map?.dispose(); sh.map = null; }
+  }
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, detail().pixelRatio));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -55,7 +71,7 @@ const el = {
   lights: [...document.querySelectorAll('#lights i')], lightsBox: $('lights'), msg: $('msg'),
   menu: $('menu'), results: $('results'), resultsBody: $('results-body'), pause: $('pause'),
   map: $('map'), lapsSel: $('laps'), diffSel: $('difficulty'), recordLine: $('record'), hud: $('hud'),
-  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), item: $('item'), ammo: $('ammo'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
+  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), qualitySel: $('quality'), item: $('item'), ammo: $('ammo'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
 };
 const fmt = (t) => {
   if (!isFinite(t)) return '--:--.---';
@@ -105,6 +121,8 @@ function loadCircuit(id) {
   T = buildTrack(circuit.layout, circuit);
   world = buildWorld(scene, T, circuit, theme);
   fx = new Effects(scene, theme);
+  post.setGrade(theme.grade);
+  applyQuality();
   makeArcade();
   recordKey = circuit.id === CIRCUITS[0].id ? recordKey0 : `${recordKey0}-${circuit.id}`;
   el.blurb.textContent = circuit.blurb;
@@ -151,6 +169,7 @@ function applyTime(dt) {
     else if (state === 'race') timeNow = Math.min(1, timeNow + dt / 240);   // day to night over 4 minutes of racing
   } else timeNow = TIME_PRESET[timeMode];
   world.sky.setTime(timeNow);
+  world.sky.buildEnv?.(renderer);   // reflections follow the sky (rebuilt only when it changes enough)
 }
 
 // ---------- race state ----------
@@ -419,10 +438,18 @@ el.vehicleSel.addEventListener('change', () => { if (state === 'menu') resetRace
 arcadeOn = el.modeSel.value === 'arcade';
 timeMode = el.timeSel.value;
 loadCircuit(el.circuitSel.value);
+if (el.qualitySel) {
+  el.qualitySel.value = quality().setting;
+  el.qualitySel.addEventListener('change', () => {
+    setQuality(el.qualitySel.value);
+    try { localStorage.setItem('apex-line-quality', el.qualitySel.value); } catch {}
+    if (state === 'menu') loadCircuit(circuit.id); else applyQuality();   // scenery detail is rebuilt with the circuit
+  });
+}
 el.circuitSel.addEventListener('change', () => { if (state === 'menu') loadCircuit(el.circuitSel.value); });
 el.timeSel.addEventListener('change', () => { timeMode = el.timeSel.value; applyTime(0); });
 el.hud.classList.add('hidden');
-let last = performance.now(), acc = 0, menuOrbit = 0;
+let last = performance.now(), acc = 0, menuOrbit = 0, frameMs = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const real = Math.min(0.1, (now - last) / 1000);
@@ -456,7 +483,11 @@ function frame(now) {
     world.setExcite(e);
   }
   world.update(real, player);
-  renderer.render(scene, camera);
+  post.night = world.sky.state.night || 0;
+  const kmh = player && state === 'race' ? Math.max(0, player.v) * 3.6 : 0;
+  post.render(scene, camera, { speed: Math.min(1, Math.max(0, (kmh - 190) / 140)), t: now / 1000 });
+  frameMs = frameMs * 0.9 + (performance.now() - now) * 0.1;
+  if (autoTick(real * 1000)) { applyQuality(); el.qualitySel && (el.qualitySel.title = `Auto: ${quality().level}`); }
 }
 requestAnimationFrame(frame);
 
@@ -491,4 +522,7 @@ window.__apex = {
   setMode: (m) => { el.modeSel.value = m; },
   setVehicle: (v) => { el.vehicleSel.value = v; },
   get player() { return player; },
+  get quality() { return { ...quality(), frameMs }; },
+  get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
+  setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
 };

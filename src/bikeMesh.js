@@ -16,9 +16,15 @@
 // race numbers. Rider: one-piece leathers in the livery with contrasting panels, aero hump, shoulder, elbow
 // and knee armour, knee sliders, gloves, boots with toe sliders, full-face helmet with visor and spoiler.
 import * as THREE from '../vendor/three.module.js';
+import { useSkyEnv } from './sky.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+// Clear-coated paint (and carbon): a glossy lacquer over a semi-metallic base that picks up the sky environment.
+// Registered with useSkyEnv so it reflects the sky's environment map (main never sets scene.environment).
+const paint = (color, extra = {}, rough = 0.35, metal = 0.2, env = 1) =>
+  useSkyEnv(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.08, ...extra }), env);
+const shiny = (m, scale = 1) => useSkyEnv(m, scale);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
 const luma = (c) => (((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114) / 255;
@@ -301,13 +307,13 @@ let SM = null;
 function sharedMats() {
   if (SM) return SM;
   SM = {
-    dark: mat(0x15171c, 0.6, 0.2), frame: mat(0x8a9098, 0.35, 0.8), metal: mat(0xb8bcc2, 0.25, 0.9),
-    tyre: mat(0x141414, 0.88, 0), rim: mat(0x1d1f23, 0.35, 0.6), gold: mat(0xc9a24a, 0.3, 0.85),
-    disc: mat(0xffffff, 0.35, 0.8, { map: discTexture(), side: THREE.DoubleSide }), chain: mat(0x3a3a3a, 0.5, 0.7),
-    titanium: mat(0x8d96a2, 0.28, 0.85), carbon: mat(0x1c1e22, 0.4, 0.4), hole: mat(0x050506, 0.9, 0),
-    visor: new THREE.MeshStandardMaterial({ color: 0x0c1418, roughness: 0.08, metalness: 0.7 }),
-    screen: new THREE.MeshStandardMaterial({ color: 0x2c3a46, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
-    lcd: new THREE.MeshStandardMaterial({ color: 0x102018, emissive: 0x7dffb0, emissiveIntensity: 0.5 }),
+    dark: mat(0x15171c, 0.6, 0.2), frame: shiny(mat(0x8a9098, 0.35, 0.8)), metal: shiny(mat(0xb8bcc2, 0.25, 0.9)),
+    tyre: mat(0x141414, 0.88, 0), rim: shiny(mat(0x2a2d32, 0.3, 0.9)), gold: shiny(mat(0xc9a24a, 0.3, 0.85)),
+    disc: shiny(mat(0xffffff, 0.35, 0.8, { map: discTexture(), side: THREE.DoubleSide })), chain: mat(0x3a3a3a, 0.5, 0.7),
+    titanium: shiny(mat(0x8d96a2, 0.28, 0.85)), carbon: paint(0x121418, { clearcoat: 0.7, clearcoatRoughness: 0.12 }, 0.45, 0.35, 0.5), hole: mat(0x050506, 0.9, 0),
+    visor: shiny(new THREE.MeshStandardMaterial({ color: 0x0c1418, roughness: 0.05, metalness: 0.6 })),
+    screen: shiny(new THREE.MeshStandardMaterial({ color: 0x2c3a46, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.6, side: THREE.DoubleSide })),
+    lcd: shiny(new THREE.MeshStandardMaterial({ color: 0x102018, emissive: 0x7dffb0, emissiveIntensity: 0.5, roughness: 0.05, metalness: 0.6 })),
     slider: mat(0xe6e6e2, 0.5, 0.05), glove: mat(0x1e2024, 0.75, 0.05), boot: mat(0x18191c, 0.55, 0.1),
   };
   return SM;
@@ -352,13 +358,13 @@ export function buildBikeMesh(livery) {
   const num = raceNumber(livery);
   const m = {
     ...S,
-    main: mat(livery.main, 0.32, 0.35), accent: mat(livery.accent, 0.4, 0.2),
-    spoke: mat(livery.accent, 0.35, 0.5), helmet: mat(livery.helmet, 0.22, 0.35),
-    flank: mat(0xffffff, 0.3, 0.35, { map: flankTexture(livery) }),
-    nose: mat(0xffffff, 0.3, 0.35, { map: noseTexture(livery) }),
+    main: paint(livery.main), accent: paint(livery.accent, {}, 0.38, 0.2),
+    spoke: paint(livery.accent, {}, 0.3, 0.6), helmet: paint(livery.helmet, {}, 0.3, 0.3),
+    flank: paint(0xffffff, { map: flankTexture(livery) }),
+    nose: paint(0xffffff, { map: noseTexture(livery) }),
     suit: mat(livery.main, 0.55, 0.1), suit2: mat(0x1b1d22, 0.7, 0.05),
     panel: mat(luma(livery.main) > 0.6 ? 0x1b1d22 : (luma(livery.accent) > 0.35 ? livery.accent : 0xf0f0ec), 0.55, 0.1),
-    num: mat(0xffffff, 0.45, 0.1, { map: numberTexture(num, livery), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    num: paint(0xffffff, { map: numberTexture(num, livery), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   };
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6dd, emissive: 0xfff1c4, emissiveIntensity: 1.4 });
   const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });

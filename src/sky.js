@@ -6,6 +6,33 @@ const C = (h) => new THREE.Color(h);
 const lerpC = (a, b, k) => a.clone().lerp(b, k);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// One PMREM generator per renderer (created lazily, kept for the page's lifetime).
+const PMREMS = new WeakMap();
+function pmremFor(renderer) {
+  let p = PMREMS.get(renderer);
+  if (!p) { p = new THREE.PMREMGenerator(renderer); PMREMS.set(renderer, p); }
+  return p;
+}
+// Vehicle reflections. The sky's PMREM is NOT put on scene.environment (that adds a pale ambient to every
+// Standard/Lambert surface in the world); it goes only on materials registered with useSkyEnv(): car and bike
+// paint, carbon, rims, visors and screens. Registered materials are held weakly, so meshes from old races can go.
+const ENV = { tex: null, intensity: 1, mats: new Set(), owner: null };
+export function useSkyEnv(material, scale = 1) {
+  if (!material) return material;
+  material.userData.skyEnvScale = scale;
+  ENV.mats.add(new WeakRef(material));
+  applyEnv(material);
+  return material;
+}
+function applyEnv(m) {
+  const tex = ENV.tex, k = ENV.intensity * (m.userData.skyEnvScale ?? 1);
+  if (m.envMap !== tex) { m.envMap = tex; m.needsUpdate = true; }
+  m.envMapIntensity = k;
+}
+function applyEnvAll() {
+  for (const ref of ENV.mats) { const m = ref.deref(); if (m) applyEnv(m); else ENV.mats.delete(ref); }
+}
+
 export function createSky(scene, theme) {
   const day = theme.tint.day.map(C), sunset = theme.tint.sunset.map(C);
   const night = [C(0x040817), C(0x14203d)];
@@ -35,7 +62,8 @@ export function createSky(scene, theme) {
           float tw = 0.6 + 0.4*sin(time*2.0 + s*40.0);
           col += vec3(step(0.9975, s) * tw * stars);
         }
-        gl_FragColor = vec4(col, 1.0);
+        // alpha 0 marks sky pixels: these colours are already display values, so post.js shows them as-is
+        gl_FragColor = vec4(col, 0.0);
       }`,
   }));
   dome.renderOrder = -1;
@@ -74,6 +102,35 @@ export function createSky(scene, theme) {
 
   const state = { t: 0, night: 0, sunOffset: new THREE.Vector3() };
 
+  // ---- image-based lighting: a small sky-only scene rendered into a PMREM for the vehicles (see useSkyEnv) ----
+  // Same gradient as the dome (shares its uniforms), a big bright sun blob for clear-coat highlights, and a
+  // ground hemisphere in the theme's ground colour, lit to match the time of day. No stars or clouds.
+  const groundBase = new THREE.Color(theme.ground || '#5a6b45').lerp(new THREE.Color(0x55585c), 0.6);   // mostly asphalt grey
+  const envUniforms = {
+    top: uniforms.top, horizon: uniforms.horizon, sunDir: uniforms.sunDir, sunColor: uniforms.sunColor,
+    ground: { value: groundBase.clone() }, sunBoost: { value: 12 },
+  };
+  let envScene = null, envRT = null, envKey = null, envRenderer = null, envIntensity = 1;
+  function makeEnvScene() {
+    const s = new THREE.Scene();
+    s.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, uniforms: envUniforms,
+      vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `
+        uniform vec3 top, horizon, sunColor, sunDir, ground; uniform float sunBoost; varying vec3 vDir;
+        void main(){
+          vec3 d = normalize(vDir); float h = d.y;
+          vec3 col = mix(horizon, top, pow(clamp(h,0.0,1.0), 0.55));
+          col = mix(col, ground, smoothstep(0.0, -0.08, h));                   // ground below the horizon
+          float s = dot(d, normalize(sunDir));
+          col += sunColor * smoothstep(0.985, 0.998, s) * sunBoost;           // sun blob (bigger than the disc)
+          col += sunColor * pow(max(s,0.0), 24.0) * 0.6;                      // glow
+          gl_FragColor = vec4(col, 1.0);
+        }`,
+    })));
+    return s;
+  }
+
   function setTime(t) {
     state.t = t;
     const kSun = smooth(0, 0.5, t), kNight = smooth(0.5, 1, t);
@@ -95,6 +152,11 @@ export function createSky(scene, theme) {
     hemi.color.copy(lerpC(lerpC(C(0xdaeeff), C(0xffc9a0), kSun), C(0x6f7fb0), kNight));
     hemi.groundColor.copy(lerpC(C(0x4a5a3a), C(0x101018), kNight));
     hemi.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.1, 0.75, kSun), 0.55, kNight);
+    // environment: ground lit like the scene; dimmer reflections at sunset and much dimmer at night
+    envUniforms.ground.value.copy(groundBase).multiplyScalar(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.45, 0.3, kSun), 0.08, kNight));
+    envUniforms.sunBoost.value = THREE.MathUtils.lerp(THREE.MathUtils.lerp(12, 7, kSun), 1.5, kNight);
+    envIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.9, 0.75, kSun), 0.3, kNight);
+    if (envRT && ENV.tex === envRT.texture && Math.abs(ENV.intensity - envIntensity) > 0.004) { ENV.intensity = envIntensity; applyEnvAll(); }
     scene.fog.color.copy(horC);
     scene.background = horC.clone();
     scene.fog.near = THREE.MathUtils.lerp(500, 220, kNight);
@@ -119,7 +181,33 @@ export function createSky(scene, theme) {
     sun.target.position.set(focus.x, 0, focus.z);
   }
 
-  return { setTime, update, state, sun };
+  // Build (or refresh) the vehicle environment map from this sky. Cheap to call every frame: it only re-renders
+  // when the time of day moved a step (1/40 of the day-to-night range), the renderer changed, or another sky
+  // took over. Returns true if it rebuilt. Never touches scene.environment.
+  function buildEnv(renderer, force = false) {
+    if (!renderer) return false;
+    const key = Math.round(state.t * 40);
+    if (!force && key === envKey && renderer === envRenderer && envRT && ENV.tex === envRT.texture) return false;
+    if (ENV.owner && ENV.owner !== dispose) ENV.owner();     // a new world's sky: free the previous sky's map
+    ENV.owner = dispose;
+    envScene ||= makeEnvScene();
+    const rt = pmremFor(renderer).fromScene(envScene, 0.04, 0.1, 100);
+    const old = envRT;
+    envRT = rt; envKey = key; envRenderer = renderer;
+    ENV.tex = rt.texture; ENV.intensity = envIntensity;
+    applyEnvAll();
+    if (old) old.dispose();
+    return true;
+  }
+  function dispose() {
+    if (!envRT) return;
+    if (ENV.tex === envRT.texture) { ENV.tex = null; applyEnvAll(); }
+    if (ENV.owner === dispose) ENV.owner = null;
+    envRT.dispose(); envRT = null; envKey = null;
+  }
+
+  return { setTime, update, state, sun, buildEnv, disposeEnv: dispose,
+    get envMap() { return envRT ? envRT.texture : null; }, get envIntensity() { return envIntensity; } };
 }
 
 export const TIME_PRESET = { day: 0.1, sunset: 0.52, night: 1 };

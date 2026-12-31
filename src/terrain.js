@@ -73,7 +73,7 @@ const mixC = (out, a, b, t) => out.copy(a).lerp(b, clamp(t, 0, 1));
 
 // Ring of far terrain around a circuit. kind: mountains | hills | dunes | mesas.
 // waterSide: the side kept open for sea or lake. colour: the theme's backdrop tint.
-export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSide, seed = 7 }) {
+export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSide, seed = 7, seg = 300 }) {
   const N = makeNoise(seed);
   const R0 = span * 0.5 + 900, R1 = R0 + 3200;
   const tint = C(color);
@@ -137,7 +137,6 @@ export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSid
     if (pal.snow && snow) out.lerp(pal.snow, smooth(snowLine + v * 160, snowLine + 120 + v * 160, y) * (1 - smooth(0.35, 0.6, slope)));
     out.multiplyScalar(0.93 + v * 0.18);
   };
-  const seg = 300;
   const mesh = terrainPatch({ x0: cx - R1, z0: cz - R1, x1: cx + R1, z1: cz + R1, nx: seg, nz: seg, height: H, paint, base: -14 });
   mesh.name = 'backdrop';
   scene.add(mesh);

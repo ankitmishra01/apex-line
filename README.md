@@ -91,13 +91,15 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
 | `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
+| `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
+| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`.
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`.
 
 ## Tests
 

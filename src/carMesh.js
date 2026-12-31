@@ -10,9 +10,15 @@
 // rearLight (material). The cockpit camera in main.js sits at (-0.15, 0.92, 0): that point is inside the
 // driver's helmet (all of it closer than the camera's near plane), with the halo and wheel below the eye line.
 import * as THREE from '../vendor/three.module.js';
+import { useSkyEnv } from './sky.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+// Clear-coated paint (and carbon): a glossy lacquer over a semi-metallic base that picks up the sky environment.
+// Registered with useSkyEnv so it reflects the sky's environment map (main never sets scene.environment).
+const paint = (color, extra = {}, rough = 0.35, metal = 0.2, env = 1) =>
+  useSkyEnv(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.08, ...extra }), env);
+const shiny = (m, scale = 1) => useSkyEnv(m, scale);
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
 const luma = (c) => (((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114) / 255;
 
@@ -184,6 +190,26 @@ function wheelTexture() {
   x.fillStyle = '#d23a2a'; x.beginPath(); x.arc(C, C, 9, 0, Math.PI * 2); x.fill();   // wheel nut
   WHEEL_TEX = tex(c);
   return WHEEL_TEX;
+}
+
+// Roughness (green) and metalness (blue) for the wheel face: matte rubber sidewall, smooth metallic rim.
+let WHEEL_PBR = null;
+function wheelPbrTexture() {
+  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  if (WHEEL_PBR) return WHEEL_PBR;
+  const [c, x] = canvas(256, 256), C = 128;
+  x.fillStyle = 'rgb(0,224,0)'; x.fillRect(0, 0, 256, 256);                             // sidewall: rough 0.88, metal 0
+  x.fillStyle = 'rgb(0,77,230)'; x.beginPath(); x.arc(C, C, 84, 0, Math.PI * 2); x.fill(); // rim: rough 0.3, metal 0.9
+  x.fillStyle = 'rgb(0,230,0)'; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill();  // dark holes between spokes
+  x.fillStyle = 'rgb(0,77,230)';
+  for (let k = 0; k < 10; k++) {
+    x.save(); x.translate(C, C); x.rotate((k * Math.PI * 2) / 10);
+    x.beginPath(); x.moveTo(-5, 14); x.lineTo(5, 14); x.lineTo(9, 76); x.lineTo(-9, 76); x.closePath(); x.fill();
+    x.restore();
+  }
+  x.beginPath(); x.arc(C, C, 20, 0, Math.PI * 2); x.fill();
+  WHEEL_PBR = tex(c, false);                          // data texture: stays linear (no sRGB decode)
+  return WHEEL_PBR;
 }
 
 // The race number: derived from the livery, not tied to anyone.
@@ -375,10 +401,14 @@ let M = null;
 function sharedMats() {
   if (M) return M;
   M = {
-    carbon: mat(0x17191d, 0.55, 0.35), carbon2: mat(0x24272c, 0.4, 0.5), tyre: mat(0x141414, 0.88, 0),
-    face: mat(0xffffff, 0.75, 0.15, { map: wheelTexture() }), metal: mat(0xb8bcc2, 0.25, 0.9),
-    hole: mat(0x0a0b0d, 0.9, 0), glass: mat(0x8fa6bb, 0.15, 0.6), visor: mat(0x0b1116, 0.08, 0.7),
-    glove: mat(0x1e2024, 0.75, 0.05), screen: new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x2aff7a, emissiveIntensity: 0.6 }),
+    carbon: paint(0x0f1114, { clearcoat: 0.6, clearcoatRoughness: 0.15 }, 0.5, 0.3, 0.4),
+    carbon2: paint(0x1a1c20, { clearcoat: 0.8, clearcoatRoughness: 0.1 }, 0.4, 0.4, 0.5), tyre: mat(0x141414, 0.88, 0),
+    // wheel face: one texture for sidewall + rim; the rim is metallic and smoother via a metalness/roughness map
+    face: shiny(mat(0xffffff, 1, 1, { map: wheelTexture(), roughnessMap: wheelPbrTexture(), metalnessMap: wheelPbrTexture() })),
+    metal: shiny(mat(0xb8bcc2, 0.25, 0.9)),
+    hole: mat(0x0a0b0d, 0.9, 0), glass: shiny(mat(0x8fa6bb, 0.05, 0.8)), visor: shiny(mat(0x0b1116, 0.05, 0.6)),
+    glove: mat(0x1e2024, 0.75, 0.05),
+    screen: shiny(new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x2aff7a, emissiveIntensity: 0.6, roughness: 0.05, metalness: 0.6 })),
   };
   return M;
 }
@@ -395,13 +425,13 @@ export function buildCarMesh(livery) {
   const g = new THREE.Group();
   const G = shared(), M = sharedMats();
   const num = raceNumber(livery);
-  const body = mat(0xffffff, 0.32, 0.35, { map: bodyTexture(livery, num) });
-  const podM = mat(0xffffff, 0.32, 0.35, { map: podTexture(livery) });
-  const main = mat(livery.main, 0.32, 0.35);
-  const accent = mat(livery.accent, 0.38, 0.25);
+  const body = paint(0xffffff, { map: bodyTexture(livery, num) });
+  const podM = paint(0xffffff, { map: podTexture(livery) });
+  const main = paint(livery.main);
+  const accent = paint(livery.accent, {}, 0.38, 0.2);
   const suit = mat(livery.main, 0.7, 0.05);
   const numTex = numberTexture(num, livery);
-  const decal = mat(0xffffff, 0.45, 0.1, { map: numTex, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const decal = paint(0xffffff, { map: numTex, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
   // ---- chassis ----
   add(g, G.body, body, 0, 0, 0, true);
@@ -489,7 +519,7 @@ export function buildCarMesh(livery) {
   add(driver, G.shoulders, suit, -0.3, 0.66, 0, true);
   add(driver, G.collar, M.carbon, -0.27, 0.74, 0);
   const helmet = new THREE.Group(); helmet.position.set(-0.24, 0.88, 0); driver.add(helmet);
-  add(helmet, G.helmet, mat(livery.helmet, 0.25, 0.35), 0, 0, 0, true);
+  add(helmet, G.helmet, paint(livery.helmet, {}, 0.3, 0.3), 0, 0, 0, true);
   add(helmet, G.visor, M.visor);
   const hs = add(helmet, G.hStripe, accent); hs.rotation.x = 0;
   const hs2 = add(helmet, G.hStripe2, accent, 0, 0, 0.04); const hs3 = add(helmet, G.hStripe2, accent, 0, 0, -0.04);

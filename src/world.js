@@ -6,6 +6,7 @@ import { createSky } from './sky.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
+import { detail } from './quality.js';
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds() {
@@ -425,7 +426,7 @@ export function buildWorld(scene, T, circuit, theme) {
   const bd = theme.backdrop;
   if (bd.kind !== 'skyline') {
     buildBackdrop(scene, { kind: bd.kind, color: bd.color, snow: bd.snow, cx, cz, span, waterSide: circuit.waterSide,
-      seed: Math.round(T.L) ^ 0x5bd1 });
+      seed: Math.round(T.L) ^ 0x5bd1, seg: detail().terrainSeg });
   }
 
   // Trees or palms, kept well clear of the circuit
@@ -484,7 +485,7 @@ export function buildWorld(scene, T, circuit, theme) {
   if (!theme.street) {
     const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5); tuftGeo.translate(0, 0.4, 0);
     const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
-    const NT = 6000, NS = 700;
+    const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
     const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), NT);
     const stones = new THREE.InstancedMesh(stoneGeo, new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.95, flatShading: true }), NS);
     const gcol = new THREE.Color(theme.ground);
