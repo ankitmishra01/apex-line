@@ -76,6 +76,11 @@ for (const N of [6, 12]) {
   const back = loadSeason(st);
   check(back && back.round === 1 && back.drivers.length === 3 && back.order.join() === s.order.join(), 'season reloads with round, drivers and order');
   st.setItem(SEASON_KEY, '{not json'); check(loadSeason(st) === null, 'a corrupt save loads as no season');
+  const bad = (patch) => { const st2 = memStore(); st2.setItem(SEASON_KEY, JSON.stringify({ ...s, ...patch })); return loadSeason(st2, ids); };
+  check(bad({}) !== null, 'a valid save passes the checks');
+  check(bad({ round: 1.5 }) === null && bad({ round: -1 }) === null && bad({ round: 5 }) === null, 'round must be an integer from 0 to the season length');
+  check(bad({ order: [...s.order.slice(0, 3), 'gone-circuit'] }) === null, 'a season naming a circuit that no longer exists is dropped');
+  check(bad({ vehicle: 'truck' }) === null, 'vehicle must be car or bike');
 }
 
 // ---------------- ghost: record a real lap, encode, decode ----------------
@@ -106,6 +111,8 @@ for (const kind of ['car', 'bike']) {
   check(ex <= 0.026 && eh <= 0.0006 && el <= 0.006, `${kind}: round trip within quantisation (pos ${ex.toFixed(3)} m, heading ${eh.toFixed(4)} rad, lean ${el.toFixed(4)})`);
   check(str.length < 40000, `${kind}: stored size ${(str.length / 1024).toFixed(1)} KB for one lap (${(str.length / g.frames.length).toFixed(1)} chars/frame)`);
   check(Math.abs(back.time - t) < 0.001, `${kind}: lap time kept (${back.time})`);
+  const terr = Math.max(...g.frames.map((f, i) => Math.abs(back.frames[i].t - f.t)));
+  check(terr <= 0.0006 && g.frames.every((f, i) => f.t >= i / GHOST_HZ - 1e-6 && f.t < i / GHOST_HZ + 1 / 100), `${kind}: real elapsed time stored per frame (max round-trip error ${terr.toFixed(4)} s)`);
   const mid = sampleGhost(back, t / 2);
   const fm = g.frames[Math.round(t / 2 * GHOST_HZ)];
   check(mid && Math.hypot(mid.x - fm.x, mid.z - fm.z) < 3, 'sampling mid-lap interpolates near the recorded pose');
@@ -123,7 +130,7 @@ for (const kind of ['car', 'bike']) {
 // ---------------- ghost storage: best only, budget, quota ----------------
 {
   const mk = (time, n = 1500) => {
-    const frames = []; for (let i = 0; i < n; i++) frames.push({ x: i * 2.5, z: Math.sin(i / 40) * 30, h: i / 100, s: i * 2.5, v: 50, airY: 0, steer: Math.sin(i / 25) * 0.1, brake: i % 90 < 10 ? 1 : 0 });
+    const frames = []; for (let i = 0; i < n; i++) frames.push({ t: i / GHOST_HZ, x: i * 2.5, z: Math.sin(i / 40) * 30, h: i / 100, s: i * 2.5, v: 50, airY: 0, steer: Math.sin(i / 25) * 0.1, brake: i % 90 < 10 ? 1 : 0 });
     return { v: 1, hz: GHOST_HZ, kind: 'car', time, frames };
   };
   const st = memStore();
@@ -144,7 +151,7 @@ for (const kind of ['car', 'bike']) {
   const r = saveGhostIfBest(none, k, mk(50));
   check(!r.saved && r.error === 'QuotaExceededError', 'no room at all: not saved, no exception');
   check(loadGhost(memStore(), 'nope') === null, 'missing ghost loads as null');
-  const bad = memStore(); bad.setItem(k, '{"v":2,"n":5,"d":"AA"}');
+  const bad = memStore(); bad.setItem(k, '{"v":3,"n":5,"d":"AA"}');
   check(loadGhost(bad, k) === null, 'a corrupt ghost loads as null');
 }
 

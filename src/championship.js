@@ -65,9 +65,14 @@ export function standings(s) {
 export function saveSeason(st, s) {
   try { if (s) st.setItem(SEASON_KEY, JSON.stringify(s)); else st.removeItem(SEASON_KEY); return true; } catch { return false; }
 }
-export function loadSeason(st) {
+// validIds: circuit ids that exist now; a season naming any other circuit is dropped.
+export function loadSeason(st, validIds = null) {
   try {
     const s = JSON.parse(st.getItem(SEASON_KEY) || 'null');
-    return s && s.v === 1 && Array.isArray(s.order) && Array.isArray(s.drivers) ? s : null;
+    if (!s || s.v !== 1 || !Array.isArray(s.order) || !s.order.length || !Array.isArray(s.drivers)) return null;
+    if (!Number.isInteger(s.round) || s.round < 0 || s.round > s.order.length) return null;
+    if (validIds && !s.order.every((id) => validIds.includes(id))) return null;
+    if (s.vehicle !== 'car' && s.vehicle !== 'bike') return null;
+    return s;
   } catch { return null; }
 }

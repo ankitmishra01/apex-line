@@ -11,7 +11,7 @@ export const GHOST_BUDGET = 200 * 1024;      // all stored ghosts together (char
 
 // Channels: [field, scale, order]. order 2 = second differences (positions, heading, distance, speed: smooth,
 // so almost every value fits one byte); order 1 = first differences.
-const CAR_CH = [['x', 20, 2], ['z', 20, 2], ['h', 1000, 2], ['s', 10, 2], ['v', 10, 2], ['airY', 100, 1], ['steer', 300, 1], ['brake', 10, 1]];
+const CAR_CH = [['t', 1000, 2], ['x', 20, 2], ['z', 20, 2], ['h', 1000, 2], ['s', 10, 2], ['v', 10, 2], ['airY', 100, 1], ['steer', 300, 1], ['brake', 10, 1]];
 const BIKE_CH = [...CAR_CH, ['lean', 100, 1], ['wheelie', 50, 1], ['stoppie', 50, 1], ['tuck', 50, 1]];
 export const channelsFor = (kind) => (kind === 'bike' ? BIKE_CH : CAR_CH);
 
@@ -36,7 +36,7 @@ export class Recorder {
     if (this._s === null) { if (s > this.L / 2) s -= this.L; }
     else { while (s - this._s < -this.L / 2) s += this.L; while (s - this._s > this.L / 2) s -= this.L; }
     this._s = s;
-    const f = { h, s, brake: c.input?.brake > 0.1 ? 1 : 0 };
+    const f = { t: elapsed, h, s, brake: c.input?.brake > 0.1 ? 1 : 0 };
     for (const [k] of this.ch) if (!(k in f)) f[k] = +c[k] || 0;
     this.frames.push(f);
     return true;
@@ -96,12 +96,12 @@ export function encodeGhost(g) {
     }
     putAll(out, vals);
   }
-  return JSON.stringify({ v: 2, hz: g.hz, kind: g.kind, time: +g.time.toFixed(3), n, at: g.at || 0, d: toB64(out) });
+  return JSON.stringify({ v: 3, hz: g.hz, kind: g.kind, time: +g.time.toFixed(3), n, at: g.at || 0, d: toB64(out) });
 }
 
 export function decodeGhost(str) {
   const o = typeof str === 'string' ? JSON.parse(str) : str;
-  if (!o || o.v !== 2 || !o.n || typeof o.d !== 'string') throw new Error('bad ghost');
+  if (!o || o.v !== 3 || !o.n || typeof o.d !== 'string') throw new Error('bad ghost');
   const ch = channelsFor(o.kind), bytes = fromB64(o.d), frames = [];
   for (let i = 0; i < o.n; i++) frames.push({});
   let p = 0;
@@ -130,10 +130,17 @@ export function decodeGhost(str) {
 }
 
 // monotonic distance table for the live delta
+// monotonic distance and time tables (frame times are the real elapsed times, not i / hz)
 function prepare(g) {
-  let m = -Infinity;
+  let m = -Infinity, tm = -Infinity;
   g.sMono = g.frames.map((f) => (m = Math.max(m, f.s)));
+  g.tMono = g.frames.map((f, i) => (tm = Math.max(tm, f.t ?? i / g.hz)));
   return g;
+}
+function bracket(A, x) {        // largest lo with A[lo] <= x (A ascending, A[0] <= x)
+  let lo = 0, hi = A.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (A[m] <= x) lo = m; else hi = m; }
+  return lo;
 }
 
 // ---------- playback ----------
@@ -141,8 +148,10 @@ const lerp = (a, b, k) => a + (b - a) * k;
 // Pose at lap time t (seconds), interpolated between frames; null past the end of the lap.
 export function sampleGhost(g, t, into = {}) {
   const n = g.frames.length;
-  if (!n || t < 0 || t > (n - 1) / g.hz + 0.25) return null;
-  const x = Math.min(n - 1, t * g.hz), i = Math.floor(x), j = Math.min(n - 1, i + 1), k = x - i;
+  const Tm = g.tMono || prepare(g).tMono;
+  if (!n || t < 0 || t > Tm[n - 1] + 0.25) return null;
+  const i = t <= Tm[0] ? 0 : bracket(Tm, t), j = Math.min(n - 1, i + 1);
+  const span = Tm[j] - Tm[i], k = span > 1e-6 ? Math.min(1, Math.max(0, (t - Tm[i]) / span)) : 0;
   const a = g.frames[i], b = g.frames[j];
   for (const [key] of channelsFor(g.kind)) into[key] = lerp(a[key], b[key], k);
   into.input = { brake: into.brake > 0.5 ? 1 : 0, throttle: 0 };
@@ -155,10 +164,9 @@ export function sampleGhost(g, t, into = {}) {
 export function ghostTimeAt(g, s) {
   const S = g.sMono || prepare(g).sMono, n = S.length;
   if (n < 2 || s < S[0] || s > S[n - 1]) return NaN;
-  let lo = 0, hi = n - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= s) lo = m; else hi = m; }
+  const lo = bracket(S, s), hi = Math.min(n - 1, lo + 1), Tm = g.tMono;
   const span = S[hi] - S[lo];
-  return (lo + (span > 1e-6 ? (s - S[lo]) / span : 0)) / g.hz;
+  return Tm[lo] + (span > 1e-6 ? (s - S[lo]) / span : 0) * (Tm[hi] - Tm[lo]);
 }
 
 // ---------- storage (localStorage or any {getItem,setItem,removeItem,key,length}) ----------
@@ -220,6 +228,13 @@ export function ghostify(THREE, mesh, opacity = 0.34) {
     o.renderOrder = 10;
     o.userData.ghost = true;
   });
-  mesh.userData.isGhost = true;
+  // no motion-blur wheel discs on the ghost (their visibility is toggled every frame, so swap in a hidden material)
+  const hidden = new THREE.MeshBasicMaterial({ visible: false });
+  const hide = (o) => o?.traverse((x) => { if (x.material) x.material = hidden; });
+  const d = mesh.userData;
+  for (const w of d.wheels || []) hide(w.blur);
+  for (const w of [d.rearSpin, d.frontSpin]) for (const b of w?.userData?.blurs || []) hide(b);
+  d.isGhost = true;
+  d.ghostMats = [...made.values(), hidden];     // owned by the ghost: dispose these (geometry is shared)
   return mesh;
 }

@@ -133,7 +133,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 

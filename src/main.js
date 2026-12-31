@@ -448,26 +448,39 @@ function updateHud() {
 // circuit + vehicle + rules, and plays the best lap back as a see-through copy from each crossing of the line.
 // The ghost is only a mesh: it is never in `cars`, so physics, AI, items and guns ignore it.
 const gEl = { sel: $('ghost'), row: $('gd-row'), delta: $('gdelta') };
-const ghost = { rec: null, best: null, mesh: null, meshKind: '', pose: {}, key: '', kind: 'car', recording: false, saved: 0, lastBytes: 0 };
+const ghost = { rec: null, best: null, mesh: null, shown: true, dText: null, dClass: null, pose: {}, key: '', kind: 'car', recording: false, saved: 0, lastBytes: 0 };
 const ghostStore = (() => { try { return localStorage; } catch { return null; } })();
 try { const g = ghostStore?.getItem('apex-line-ghost-setting'); if (g && gEl.sel) gEl.sel.value = g; } catch {}
 gEl.sel?.addEventListener('change', () => { try { ghostStore?.setItem('apex-line-ghost-setting', gEl.sel.value); } catch {} });
 const ghostWanted = () => gEl.sel?.value !== 'off';
-function ghostReset() {
-  if (ghost.mesh) ghost.mesh.parent?.remove(ghost.mesh);
+function ghostDropMesh() {
+  if (!ghost.mesh) return;
+  ghost.mesh.parent?.remove(ghost.mesh);
+  for (const m of ghost.mesh.userData.ghostMats || []) m.dispose();   // the geometry is shared: leave it
   ghost.mesh = null;
+}
+function ghostBuildMesh() {   // built before the race (not at the line) so the first crossing doesn't hitch
+  if (ghost.mesh || !player) return;
+  ghost.mesh = ghostify(THREE, ghost.kind === 'bike' ? buildBikeMesh(player.livery) : buildCarMesh(player.livery));
+  ghost.mesh.visible = false;
+  scene.add(ghost.mesh);
+}
+function ghostReset() {
+  ghostDropMesh();
   ghost.kind = player?.kind === 'bike' ? 'bike' : 'car';
   ghost.key = ghostKey(circuit.id, ghost.kind, arcadeOn ? 'arcade' : 'gp');
   ghost.rec = new Recorder(ghost.kind, T.L);
   ghost.best = ghostStore ? loadGhost(ghostStore, ghost.key) : null;
   ghost.recording = false;
+  ghost.shown = true; ghost.dText = null; ghost.dClass = null;
+  if (ghost.best && ghostWanted()) ghostBuildMesh();
 }
 function ghostLap(c) {
   if (c.finished) { ghost.recording = false; return; }        // cool-down laps after the flag don't count
-  if (c.laps >= 1 && isFinite(c.lastLap) && ghost.rec.frames.length > 20 && ghostStore) {
+  if (c.laps >= 1 && isFinite(c.lastLap) && ghost.rec.frames.length > 20 && ghostStore && (!AUTO || params.has('ghostauto'))) {   // computer-driven laps aren't yours (?ghostauto: test override)
     const r = saveGhostIfBest(ghostStore, ghost.key, ghost.rec.finish(c.lastLap));
     ghost.lastBytes = r.bytes;
-    if (r.saved) { ghost.best = loadGhost(ghostStore, ghost.key); ghost.saved++; }   // chase the new best from now on
+    if (r.saved) { ghost.best = loadGhost(ghostStore, ghost.key); ghost.saved++; if (ghostWanted()) ghostBuildMesh(); }   // chase the new best from now on
   }
   ghost.rec.reset(); ghost.recording = true;
 }
@@ -477,38 +490,31 @@ function ghostRecord() {
 function ghostFrame() {
   const p = player;
   const live = ghostWanted() && ghost.best && p && state === 'race' && p.laps >= 0 && !p.finished;
-  const elapsed = live ? raceT - p.lapStart : 0;
-  const pose = live ? sampleGhost(ghost.best, elapsed, ghost.pose) : null;
-  if (pose && (!ghost.mesh || ghost.meshKind !== ghost.best.kind)) {
-    if (ghost.mesh) ghost.mesh.parent?.remove(ghost.mesh);
-    ghost.meshKind = ghost.best.kind;
-    ghost.mesh = ghostify(THREE, ghost.meshKind === 'bike' ? buildBikeMesh(p.livery) : buildCarMesh(p.livery));
-    scene.add(ghost.mesh);
+  if (!live) {
+    if (ghost.shown) { ghost.shown = false; if (ghost.mesh) ghost.mesh.visible = false; gEl.row?.classList.add('hidden'); }
+    return;
   }
-  if (ghost.mesh) {
-    ghost.mesh.visible = !!pose;
-    if (pose) { pose.t = raceT; (ghost.meshKind === 'bike' ? updateBikeMesh : updateCarMesh)(ghost.mesh, pose); }
-  }
+  if (!ghost.shown) { ghost.shown = true; gEl.row?.classList.remove('hidden'); }
+  if (!ghost.mesh) ghostBuildMesh();      // only if Ghost was switched on after the race was set up
+  const elapsed = raceT - p.lapStart;
+  const pose = sampleGhost(ghost.best, elapsed, ghost.pose);
+  ghost.mesh.visible = !!pose;
+  if (pose) { pose.t = raceT; (ghost.kind === 'bike' ? updateBikeMesh : updateCarMesh)(ghost.mesh, pose); }
   // live delta: your lap time now minus the ghost's time at the same distance round the lap
-  let d = NaN;
-  if (live) {
-    let s = p.s;
-    if (s > T.L * 0.75 && elapsed < ghost.best.time * 0.3) s -= T.L;
-    const tg = ghostTimeAt(ghost.best, s);
-    if (isFinite(tg)) d = elapsed - tg;
-  }
-  if (gEl.row) {
-    gEl.row.classList.toggle('hidden', !live);
-    gEl.delta.textContent = isFinite(d) ? `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}` : '--';
-    gEl.delta.className = !isFinite(d) ? '' : d <= 0 ? 'ahead' : 'behind';
-  }
+  let s = p.s;
+  if (s > T.L * 0.75 && elapsed < ghost.best.time * 0.3) s -= T.L;
+  const tg = ghostTimeAt(ghost.best, s), d = elapsed - tg;
+  const text = isFinite(d) ? `${d >= 0 ? '+' : '\u2212'}${Math.abs(d).toFixed(2)}` : '--';
+  const cls = !isFinite(d) ? '' : d <= 0 ? 'ahead' : 'behind';
+  if (gEl.delta && text !== ghost.dText) { ghost.dText = text; gEl.delta.textContent = text; }
+  if (gEl.delta && cls !== ghost.dClass) { ghost.dClass = cls; gEl.delta.className = cls; }
 }
 
 // ================= CHAMPIONSHIP: a season of Grand Prix races (src/championship.js) =================
 // Mode "Championship": every circuit in CIRCUITS order (or 4 of them for a short season), Grand Prix rules, points
 // for every finishing position (the table scales with the grid size), saved in localStorage.
 const cEl = { box: $('champ'), status: $('champ-status'), len: $('champ-len'), cont: $('champ-continue'), fresh: $('champ-new'), results: $('champ-results'), next: $('champ-next'), again: $('again') };
-let season = (() => { try { return loadSeason(localStorage); } catch { return null; } })();
+let season = (() => { try { return loadSeason(localStorage, CIRCUITS.map((c) => c.id)); } catch { return null; } })();
 let champRace = false, champApplied = false;
 if (cEl.len?.options[0]) cEl.len.options[0].textContent = `Full season: ${CIRCUITS.length} races`;
 const champOn = () => el.modeSel.value === 'championship';
