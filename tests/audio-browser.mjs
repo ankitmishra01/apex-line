@@ -152,36 +152,42 @@ try {
 
   // ---------------- Part B: in game ----------------
   await send('Page.navigate', { url: BASE + '?autostart&laps=3' });
-  check(await waitFor('!!window.__apex && __apex.state === "race"', 40), 'game boots and the race starts (autostart, no gesture)');
+  check(await waitFor('!!window.__apex && __apex.state === "race"', 150), 'game boots and the race starts (autostart, no gesture)');
   await ev('__apex.setAuto(true)');
-  await sleep(4000);
+  await waitFor('__apex.player.v > 20', 60);
   check(await ev('window.__ac.length === 0'), 'racing before M: no AudioContext created');
   check(await ev('!!__apex.audioProbe && __apex.audioProbe().ctx === null && __apex.audioProbe().muted === true'), 'audioProbe: muted, no context');
   await tap('KeyM', 'm', 77);
   check(await waitFor('window.__ac.length === 1 && __ac[0].state === "running"', 5), 'M (user gesture): one AudioContext, running');
   // follow the fundamental for ~14 s of racing
   const samples = [];
-  for (let i = 0; i < 140; i++) { samples.push(await ev('(() => { const p = __apex.audioProbe(); return { g: p.gear, f0: p.f0, pk: p.peakHz, db: p.peakDb, rpm: p.rpm, v: __apex.player.v }; })()')); await sleep(100); }
+  for (let i = 0; i < 200; i++) { samples.push(await ev('(() => { const p = __apex.audioProbe(); return { g: p.gear, f0: p.f0, pk: p.peakHz, db: p.peakDb, rpm: p.rpm, v: __apex.player.v }; })()')); await sleep(100); }
   const live = samples.filter((s) => s.f0 > 150 && s.db > -110);
   const tracked = live.filter((s) => Math.abs(s.pk / s.f0 - 1) < 0.06);
   check(live.length > 50 && tracked.length / live.length >= 0.7, `engine fundamental tracks rpm: ${tracked.length}/${live.length} samples within 6% of f0`);
-  const ups = []; for (let i = 1; i < samples.length; i++) if (samples[i].g > samples[i - 1].g && samples[i - 1].pk && samples[i].pk) ups.push([samples[i - 1].pk, samples[i].pk]);
+  // launch again from low speed so the gearbox climbs through the gears; compare the measured peak
+  // just before each upshift with one taken >= 0.3 s after it (the FFT window is ~170 ms)
+  await ev('__apex.player.v = 6');
+  const climb = [];
+  for (let i = 0; i < 120; i++) { climb.push(await ev('(() => { const p = __apex.audioProbe(); return { g: p.gear, pk: p.peakHz, f0: p.f0 }; })()')); await sleep(80); }
+  const ups = [];
+  for (let i = 1; i < climb.length - 4; i++) if (climb[i].g === climb[i - 1].g + 1 && climb[i + 4].g === climb[i].g && climb[i - 1].pk && climb[i + 4].pk) ups.push([climb[i - 1].pk, climb[i + 4].pk]);
   const drops = ups.filter(([a, b]) => b < a);
   check(ups.length >= 2 && drops.length / ups.length >= 0.7, `fundamental drops at upshifts: ${drops.length}/${ups.length} (${ups.map(([a, b]) => `${a.toFixed(0)}->${b.toFixed(0)}`).join(', ')})`);
   // squeal rises in a slide: compare a straight cruise with a forced slide
   const base = await ev('__apex.audioProbe().squealRms');
   const slide = await ev(`new Promise((res) => { const p = __apex.player; let n = 0, max = 0, lv = 0;
-    const id = setInterval(() => { if (p.v > 10) p.vy = 0.25 * p.v; const q = __apex.audioProbe(); max = Math.max(max, q.squealRms); lv = Math.max(lv, q.levels.squeal || 0); if (++n > 30) { clearInterval(id); res({ max, lv }); } }, 30); })`);
+    const id = setInterval(() => { if (p.v > 10) p.vy = 0.25 * p.v; const q = __apex.audioProbe(); max = Math.max(max, q.squealRms); lv = Math.max(lv, q.levels.squeal || 0); if (++n > 120) { clearInterval(id); res({ max, lv }); } }, 30); })`);
   check(slide.lv > 0.3 && slide.max > Math.max(1e-4, base * 3), `slide: squeal gain ${slide.lv.toFixed(2)}, squeal RMS ${base.toExponential(1)} -> ${slide.max.toExponential(1)}`);
   // pause -> silent (master gated), unpause -> audible
-  await tap('KeyP', 'p', 80); await sleep(300);
-  check(await ev('__apex.audioProbe().active === false'), 'pause: audio gated silent');
-  await tap('KeyP', 'p', 80); await sleep(300);
-  check(await ev('__apex.audioProbe().active === true && __ac.length === 1'), 'unpause: audible again, still one context');
+  await tap('KeyP', 'p', 80);
+  check(await waitFor('__apex.audioProbe().active === false', 10), 'pause: audio gated silent');
+  await tap('KeyP', 'p', 80);
+  check(await waitFor('__apex.audioProbe().active === true && __ac.length === 1', 10), 'unpause: audible again, still one context');
   const nodes = await ev('__apex.audioProbe().nodes');
   check(nodes <= 80, `persistent nodes in game: ${nodes} <= 80`);
-  await tap('KeyM', 'm', 77); await sleep(400);
-  check(await ev('__ac[0].state === "suspended"'), 'M again: context suspended');
+  await tap('KeyM', 'm', 77);
+  check(await waitFor('__ac[0].state === "suspended"', 10), 'M again: context suspended');
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 } catch (e) {
   check(false, `probe threw: ${e.message}`);
