@@ -65,6 +65,7 @@ vec3 agx(vec3 color) {
   color = REC2020_TO_SRGB * pow(max(vec3(0.0), color), vec3(2.2));
   // contrast (a power curve, like Blender's "Punchy" look) and a little saturation back
   color = pow(clamp(color, 0.0, 1.0), vec3(1.4));
+  color = max(color - 0.008, 0.0) / 0.992;           // set the black point: AgX's toe alone leaves shadows milky
   float l = dot(color, vec3(0.2126, 0.7152, 0.0722));
   return clamp(mix(vec3(l), color, 1.15), 0.0, 1.0);
 }
@@ -323,7 +324,7 @@ export class Post {
     ['tB0', 'tB1', 'tB2', 'tB3', 'tB4'].forEach((k, i) => (u[k].value = (T.bloom[i] || T.bloom[T.bloom.length - 1]).a.texture));
     u.uBloom.value = this.grade.bloom * (1 + 0.4 * this.night);
     // exposure: the eye opens up a little after dark (floodlit scenes keep their contrast)
-    u.uExposure.value = r.toneMappingExposure * (1 + 0.22 * this.night);
+    u.uExposure.value = r.toneMappingExposure * (1 + 0.08 * this.night);
     this.speedBlur += ((this.level === 'high' ? speed : 0) - this.speedBlur) * 0.1;
     u.uBlur.value = this.speedBlur;
     u.uTime.value = t % 100;
