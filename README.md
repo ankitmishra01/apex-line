@@ -25,6 +25,11 @@ Apex Line was built by Ankit Mishra with [Claude Code](https://claude.com/claude
 
 **Being added now** (merging in the next update):
 
+- More circuits on Earth: a Nordic fjord under the aurora, the Patagonian Andes, an East African savanna and a Mediterranean cliff-town street circuit
+- Space circuits on other planets, each with its own gravity
+- Racing trucks as a third vehicle class
+- Live commentary from a two-person booth
+- More realistic people, mountains and sky
 - Touch controls for phones
 - Ghost car of your best lap
 - Championship season across the circuits
@@ -33,7 +38,17 @@ Apex Line was built by Ankit Mishra with [Claude Code](https://claude.com/claude
 - Redesigned menu and HUD
 - Full grids of 12 cars or 12 bikes
 
-<!-- TODO(merge): when the features above are merged, move them into the list above, update "Five computer rivals" for the 12-car grid, and re-run `node tools/capture.mjs` and `node tools/readme-circuits.mjs`. -->
+<!-- TODO(merge): when the features above are merged:
+  1. Move each merged item into the Features list and delete this block.
+  2. Run `node tools/readme-circuits.mjs` (rewrites the circuit count and table from src/circuits.js). Then fix the
+     hand-written circuit wording: "on five continents" + the list of places in the first Features bullet, and add a
+     planet/gravity column or a separate "Space circuits" table if the space circuits carry gravity in src/circuits.js.
+  3. "Two vehicle classes" -> three (trucks); add a Trucks paragraph under Vehicles; add `?vehicle=truck` (check the
+     real value in src/main.js) to URL options.
+  4. "Five computer rivals" -> the real grid size (check src/main.js).
+  5. Add the new circuit ids to the `?circuit=` list under URL options.
+  6. Re-run `node tools/capture.mjs http://localhost:8765/` (consider adding a space-circuit and a truck shot to SHOTS).
+-->
 
 ## Screenshots
 
@@ -50,7 +65,7 @@ Apex Line was built by Ankit Mishra with [Claude Code](https://claude.com/claude
 
 Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: the circuits, how the cars and bikes should handle, what rain should do, what was wrong in each screenshot. The first commit is dated 30 December 2026; the first 11 commits, from an empty repository to <!-- circuits:count -->eight<!-- /circuits:count --> circuits with superbikes, weather and post-processing, span about 9.5 hours (30 Dec 16:45 to 31 Dec 02:11 ET).
 
-**Parallel agents.** Larger changes were split across several Claude Code agents working at the same time on separate parts of the game: one on the track, one on the vehicles, one on the people and scenery, one on the weather. A second round is adding touch controls, the ghost car, the championship, replays, the menu and HUD, and the larger grids. An orchestrating session hands out the work, merges each agent's branch, and runs every check below before anything is committed.
+**Parallel agents.** Larger changes were split across several Claude Code agents working at the same time on separate parts of the game: one on the track, one on the vehicles, one on the people and scenery, one on the weather. A second round is adding new circuits on Earth and in space, racing trucks, commentary, touch controls, the ghost car, the championship, replays, the podium, the menu and HUD, and the larger grids.<!-- TODO(merge): turn this into past tense and give the agent count only if it is recorded somewhere checkable. --> An orchestrating session hands out the work, merges each agent's branch, and runs every check below before anything is committed.
 
 **Quality gates.** Every change has to pass these before it is merged:
 
@@ -135,7 +150,7 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | M | Engine sound on/off (silent by default) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 
-<!-- TODO(merge): add touch controls, replay and ghost keys once merged. -->
+<!-- TODO(merge): add touch controls and any new keys (replay, ghost, commentary on/off) once merged; check src/input.js and src/main.js handleKeys. -->
 
 ## URL options
 
