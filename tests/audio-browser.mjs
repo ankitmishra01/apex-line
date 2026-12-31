@@ -99,7 +99,7 @@ try {
       const vShift = p.gears[3] * p.upAt;          // 3 -> 4
       const r = await render(1.6, (e) => { e.setMuted(false); e.update(0, 1, true); const car = { kind, v: 0, input: { throttle: 1 } };
           e.updateFrom(car, 1 / 60); for (let v = 0; v < vShift - 2; v += 0.05) e.gearbox.update(v, 1, 1 / 240); e.gearbox.drain(); e.events.length = 0; return { car, ev: null }; },
-        (e, t, st) => { st.car.v = vShift - 1.5 + Math.max(0, t - 0.6) * 4; const n0 = e.events.length; e.updateFrom(st.car, 1 / 60); if (e.events.length > n0 && !st.ev) st.ev = { t, ...e.events[e.events.length - 1] }; });
+        (e, t, st) => { st.car.v = vShift - 1.5 + Math.max(0, t - 0.6) * 4; const n0 = e.events.length; e.updateFrom(st.car, 1 / 60); if (e.events.length > n0 && !st.ev) st.ev = { ...e.events[e.events.length - 1], t }; });
       const ev = r.st.ev;
       if (!ev) { out['up_' + kind] = { missing: true }; continue; }
       const ti = Math.round((ev.t) * SR), w = Math.round(p.shift.dipMs / 1000 * SR);
