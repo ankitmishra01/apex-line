@@ -194,6 +194,7 @@ async function prepare({ params, race, hud, setup, cam, title, quality }) {
   if (title) await ev(TITLE_CARD);
   await ev(cam ? `__cap.cam = ${CAMS[cam[0]](cam[1])}` : `__cap.cam = null`);
   await setSize(W, H);
+  await ev('__cap.settle()');   // let the game's resize handler run first: resizing clears the canvas
   await ev('__cap.step(16)'); await ev('__cap.settle()');
 }
 
@@ -227,27 +228,27 @@ try {
     let n = 0;
     for (const clip of GIF.clips) {
       await prepare(clip);
-      await setSize(gw, gh);
-      await ev('__cap.settle()');
+      await ev('__cap.settle()');   // frames are captured at full size so the HUD keeps its proportions, then scaled down
       const count = Math.min(+flag('gif-frames') || Infinity, Math.round(clip.secs * GIF.fps));   // --gif-frames=N: quick smoke test
       for (let k = 0; k < count; k++) {
         await ev(`__cap.step(${1000 / GIF.fps})`);
-        writeFileSync(join(frameDir, `f${String(n++).padStart(4, '0')}.png`), await screenshot('png', undefined, gw, gh));
+        writeFileSync(join(frameDir, `f${String(n++).padStart(4, '0')}.png`), await screenshot('png'));
       }
       log(`gif clip ${clip.params}: ${count} frames`);
     }
     const out = join(OUT, GIF.file);
     if (GIF_ENCODER === 'ffmpeg') {
       const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(GIF.fps), '-i', join(frameDir, 'f%04d.png'),
-        '-filter_complex', '[0:v]split[a][b];[a]palettegen=max_colors=192:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
+        '-filter_complex', '[0:v]scale=' + gw + ':-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=192:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
         '-loop', '0', out], { stdio: 'inherit' });
       if (r.status !== 0) throw new Error('ffmpeg failed');
     } else {
       const frames = [];
-      for (let k = 0; k < n; k++) frames.push(decodePng(readFileSync(join(frameDir, `f${String(k).padStart(4, '0')}.png`))));
+      for (let k = 0; k < n; k++) frames.push(shrink(decodePng(readFileSync(join(frameDir, `f${String(k).padStart(4, '0')}.png`))), W, H, W / gw));
       writeFileSync(out, encodeGif(frames, gw, gh, Math.round(100 / GIF.fps)));
     }
     rmSync(frameDir, { recursive: true, force: true });
+    if (statSync(out).size > 6 * 1048576) log(`WARNING: ${GIF.file} is over 6 MB; lower GIF.width, the clip lengths or max_colors`);
     log(`${GIF.file}  ${n} frames  ${(statSync(out).size / 1048576).toFixed(2)} MB  (${GIF_ENCODER})  ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   }
   const fatal = errors.filter((e) => !/AudioContext|GPU stall|PCFSoft/.test(String(e)));
@@ -255,6 +256,18 @@ try {
 } finally {
   ws.close();
   cleanup();
+}
+
+// box-filter an RGB frame down by an integer factor
+function shrink(px, w, h, f) {
+  if (f === 1) return px;
+  const ow = Math.floor(w / f), oh = Math.floor(h / f), out = new Uint8Array(ow * oh * 3), n = f * f;
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) for (let c = 0; c < 3; c++) {
+    let sum = 0;
+    for (let dy = 0; dy < f; dy++) for (let dx = 0; dx < f; dx++) sum += px[((y * f + dy) * w + x * f + dx) * 3 + c];
+    out[(y * ow + x) * 3 + c] = Math.round(sum / n);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- PNG decode (8-bit RGB/RGBA, non-interlaced)
