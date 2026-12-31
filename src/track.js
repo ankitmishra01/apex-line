@@ -107,6 +107,7 @@ export function buildTrack(layout = DEFAULT_LAYOUT, opts = {}) {
     }
   }
   T.latLimit = latLimit;
+  T.theme = opts.theme ?? null;   // region theme id (impact.js picks barrier types from it)
   return T;
 }
 

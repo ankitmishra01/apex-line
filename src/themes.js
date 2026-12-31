@@ -2,7 +2,7 @@
 export const THEMES = {
   alpine: {
     grade: { lift: [0, 0.005, 0.015], gain: [0.98, 1.0, 1.03], sat: 1.05 },
-    ground: '#3f7a2c', groundSpread: 70, water: 0x2f6f8f,
+    ground: '#467030', groundSpread: 70, water: 0x2f6f8f,
     barrier: ['#1f4fa3', '#f2f4f7'], kerb: ['#d8202a', '#f4f4f4'],
     trees: { kind: 'pine', colors: [0x2f6b2a, 0x285e25, 0x3a7a30], count: 520 },
     backdrop: { kind: 'mountains', color: 0x6d7a88, snow: true },
@@ -28,7 +28,7 @@ export const THEMES = {
   },
   'tropical-coast': {
     grade: { gain: [1.0, 1.02, 1.0], sat: 1.14 },
-    ground: '#4f9a35', groundSpread: 60, water: 0x1d8fb0,
+    ground: '#558a38', groundSpread: 60, water: 0x1d8fb0,
     barrier: ['#ffcc00', '#1b8a3a'], kerb: ['#1b8a3a', '#f4f4f4'],
     trees: { kind: 'palm', colors: [0x3f8f2f, 0x4fa03a], count: 420 },
     backdrop: { kind: 'hills', color: 0x3c7a3a },
@@ -36,7 +36,7 @@ export const THEMES = {
   },
   'autumn-forest': {
     grade: { lift: [0.012, 0.004, 0], gain: [1.04, 1.0, 0.95], sat: 1.1 },
-    ground: '#557a2f', groundSpread: 70, water: null,
+    ground: '#5c7535', groundSpread: 70, water: null,
     barrier: ['#9b2226', '#f2f2f2'], kerb: ['#ca6702', '#f4f4f4'],
     trees: { kind: 'round', colors: [0xd9531e, 0xe8a317, 0xb5261e, 0xc4702a, 0x6b8f2f], count: 560 },
     backdrop: { kind: 'hills', color: 0x7b6a3a },
@@ -95,13 +95,13 @@ export const THEMES = {
   // East African savanna: golden grass, flat-topped acacias, red-earth run-off, termite mounds, herds on the
   // plain and a lone snow-capped volcano on the horizon. Golden hour by default. Scenery: landmarks.js savanna().
   savanna: {
-    grade: { lift: [0.014, 0.006, 0], gain: [1.06, 1.0, 0.9], sat: 1.1, bloom: 0.62 },
+    grade: { lift: [0.006, 0.003, 0], gain: [1.03, 1.0, 0.95], sat: 1.0, bloom: 0.62 },
     ground: '#b69a52', groundSpread: 55, water: null,
     barrier: ['#d2691e', '#f2f2f2'], kerb: ['#b5402a', '#f4f4f4'],
     trees: { kind: 'umbrella', colors: [0x5f6e2e, 0x6b7a34, 0x55652a], count: 160 },
     backdrop: { kind: 'savanna', color: 0xa88a4a },
     landmarks: 'savanna',
-    tint: { day: [0x3f8ad6, 0xe6dcc0], sunset: [0x3a2f6a, 0xffa24c] },
+    tint: { day: [0x3f8ad6, 0xe6dcc0], sunset: [0x6a84ac, 0xf4c27c] },   // golden hour: dusty blue overhead, warm gold low
   },
   // Aegean hill town: whitewashed houses with blue doors stacked up the hill, narrow walled streets, a covered
   // section under the old town, a harbour with a lighthouse, cypresses and a bright midday sea. Street circuit.

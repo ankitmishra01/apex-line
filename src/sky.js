@@ -173,6 +173,7 @@ export function createSky(scene, theme) {
     rangeOpen: { value: new THREE.Vector3(0, 0, 0) },       // x, z: direction of the open (sea) side; y: 1 if any
     rangeSnow: { value: 0 }, rangeFar: { value: 0.8 }, rangeSeed: { value: sr(3) * 50 },
   };
+  SKY_SHARED.skyU = uniforms;   // live dome uniforms: water reflections and the sun glare (post.js) read these
   const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 48, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms,
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
@@ -562,6 +563,11 @@ export function createSky(scene, theme) {
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 600;
   sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
+  // shadow box: tighter on High (sharper near the car), and pushed ahead of the car in update() so the
+  // texels go where the camera looks instead of half of them landing behind it
+  const half = lvl === 'high' ? 55 : lvl === 'low' ? 70 : 62;
+  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
   scene.add(hemi, sun, sun.target);
   scene.fog = new THREE.Fog(day[1].getHex(), 500, 2600);
   scene.background = new THREE.Color();
@@ -784,8 +790,10 @@ export function createSky(scene, theme) {
     if (fl > 0 && lastFlash === 0) { uniforms.flashAz.value = SKY_SHARED.flashAz ?? Math.random() * 6.283; uniforms.bolt.value = SKY_SHARED.bolt ? 1 : 0; uniforms.boltSeed.value = Math.random() * 100; }
     if (fl !== lastFlash) hemi.intensity = (state.hemiBase ?? hemi.intensity) * (1 + 2.2 * fl);
     lastFlash = fl;
-    sun.position.set(focus.x + state.sunOffset.x, state.sunOffset.y, focus.z + state.sunOffset.z);
-    sun.target.position.set(focus.x, 0, focus.z);
+    const ah = lvl === 'low' || !Number.isFinite(focus.h) ? 0 : half * 0.55;
+    const fx = focus.x + Math.cos(focus.h || 0) * ah, fz = focus.z + Math.sin(focus.h || 0) * ah;
+    sun.position.set(fx + state.sunOffset.x, state.sunOffset.y, fz + state.sunOffset.z);
+    sun.target.position.set(fx, 0, fz);
   }
 
   // Build (or refresh) the vehicle environment map from this sky. Cheap to call every frame: it only re-renders

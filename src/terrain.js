@@ -860,19 +860,24 @@ export function buildFjordWalls(scene, b, { seed = 31, seg } = {}) {
     if (z > shoreZ - 25 && dN < 0) return dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12;
     return Math.max(wallH(dN, x, z), dEnd > 0 ? wallH(dEnd * 1.6, x, z) : 0);
   };
-  const rock = C(0x5d6166), rockDark = C(0x45494e), moss = C(0x4a6638), spruce = C(0x2a4430), heath = C(0x6e6846), snow = C(0xeef3f8), wet = C(0x34383c);
+  const rock = C(0x666a6e), rockWarm = C(0x72675a), rockDark = C(0x45494e), moss = C(0x4a6638), spruce = C(0x2a4430),
+    lichen = C(0x6f6b62), snow = C(0xeef3f8), wet = C(0x34383c), tmp = C(0);
   const paint = (x, y, z, slope, out) => {
     const v = N.fbm(x * 0.005, z * 0.005, 3);
-    mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss and heath higher
-    out.lerp(heath, smooth(380, 640, y) * 0.7);
-    out.lerp(rock, smooth(0.2, 0.42, slope));                               // steep: bare rock
-    out.lerp(rockDark, smooth(0.5, 0.8, slope) * (0.5 + 0.5 * N.n2(x * 0.02, z * 0.01)));
-    out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.7);   // wet streaks
+    mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss on the lower ledges
+    out.lerp(lichen, smooth(300, 480, y));                                  // grey lichen and bare rock on the high plateau
+    // rock: warm and cool slabs side by side, darker water-stained streaks running down the faces
+    mixC(tmp, rock, rockWarm, smooth(-0.25, 0.3, N.n2(x * 0.004 + 2, z * 0.004)));
+    tmp.multiplyScalar(0.8 + 0.3 * smooth(-0.4, 0.5, N.n2(x * 0.045 + z * 0.01, y * 0.0035)));
+    out.lerp(tmp, smooth(0.2, 0.42, slope));                                // steep: bare rock
+    out.lerp(rockDark, smooth(0.55, 0.85, slope) * (0.3 + 0.4 * N.n2(x * 0.02, z * 0.01)));
+    out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.6);   // wet streaks
+    // striation: tilted sedimentary-looking bands across the steep faces
+    const band = 0.5 + 0.5 * Math.sin(y * 0.11 + x * 0.004 + N.n2(x * 0.008, z * 0.008) * 2.5);
+    out.multiplyScalar(lerp(1, 0.78 + 0.34 * band * band, smooth(0.35, 0.65, slope)));
     const sl = 900 + v * 220;                                               // snow on the summits, patches on the plateau
     out.lerp(snow, smooth(sl, sl + 80, y) * (1 - smooth(0.3, 0.5, slope)));
     out.lerp(snow, smooth(0.12, 0.3, N.fbm(x * 0.003 + 5, z * 0.003, 4)) * smooth(620, 760, y) * (1 - smooth(0.2, 0.4, slope)) * 0.85);
-    // horizontal rock bands and moss on ledges break up the faces
-    out.multiplyScalar(lerp(1, 0.86 + 0.24 * (0.5 + 0.5 * Math.sin(y * 0.09 + N.n2(x * 0.01, z * 0.01) * 2)), smooth(0.4, 0.7, slope)));
     if (y < 1) out.copy(rockDark);
     out.multiplyScalar(0.9 + v * 0.16);
   };
@@ -979,21 +984,28 @@ export function buildVolcano(scene, vx, vz, H = 1500, r = 2700, { seed = 59, seg
     let h = H * (0.62 * Math.pow(k, 2.4) + 0.38 * Math.pow(k, 0.9) * k);
     h += N.ridged(x * 0.002, z * 0.002, 4) * 90 * k * (1 - k);          // gullies on the flanks
     // radial ribs and ravines running down from the summit (seam-free: noise sampled on the unit circle)
-    const rib = N.ridged(Math.cos(a) * 5 + 7, Math.sin(a) * 5 + d * 0.0004, 3);
-    h += (rib - 0.45) * H * 0.11 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+    const rib = N.ridged(Math.cos(a) * 9 + 7, Math.sin(a) * 9 + d * 0.0004, 3);
+    h += (rib - 0.45) * H * 0.2 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+    // a few deep erosion barrancos and a parasitic shoulder break the perfect cone
+    const bar = N.ridged(Math.cos(a) * 2.2 - 3, Math.sin(a) * 2.2 + 5, 2);
+    h -= smooth(0.55, 0.9, bar) * H * 0.07 * Math.sin(Math.PI * k);
+    h += H * 0.12 * Math.pow(Math.max(0, 1 - Math.hypot(x - vx - r * 0.42, z - vz + r * 0.18) / (r * 0.3)), 2);
     h -= (1 - smooth(0, 340, d)) * 70;                                     // a shallow summit crater
     return Math.max(0, h);
   };
-  const lava = C(0x5a5048), scrub = C(0x6b6a3c), forest = C(0x3f5a2e), snow = C(0xf2f5f8), ash = C(0x76695c);
+  const lavaBand = C(0x3a332e), lava = C(0x5a5048), scrub = C(0x6b6a3c), forest = C(0x3f5a2e), snow = C(0xf2f5f8), ash = C(0x76695c);
   const paint = (x, y, z, slope, out) => {
     const v = N.fbm(x * 0.004, z * 0.004, 3);
     mixC(out, scrub, forest, smooth(150, 450, y) * (1 - smooth(700, 900, y)));   // a forest belt part-way up
     out.lerp(ash, smooth(800, 1050, y));
     out.lerp(lava, smooth(0.3, 0.6, slope) * 0.6);
-    const rib = N.ridged(Math.cos(Math.atan2(z - vz, x - vx)) * 5 + 7, Math.sin(Math.atan2(z - vz, x - vx)) * 5 + Math.hypot(x - vx, z - vz) * 0.0004, 3);
-    out.multiplyScalar(0.8 + 0.35 * smooth(0.25, 0.75, rib));                   // ravines in shade, ribs catching the light
+    const rib = N.ridged(Math.cos(Math.atan2(z - vz, x - vx)) * 9 + 7, Math.sin(Math.atan2(z - vz, x - vx)) * 9 + Math.hypot(x - vx, z - vz) * 0.0004, 3);
+    out.multiplyScalar(0.5 + 0.65 * smooth(0.2, 0.8, rib));                  // strong light/shade so the ribs read through the haze                   // ravines in shade, ribs catching the light
     const a = Math.atan2(z - vz, x - vx);
     const line = H * 0.8 + 70 * N.n2(a * 9, 3.3) + 40 * N.n2(a * 23, 5.1);           // ragged edge of the ice cap
+    // dark lava-rock bands on the upper cone, just under the ice cap
+    const lb = smooth(0.35, 0.8, 0.5 + 0.5 * Math.sin(y * 0.045 + N.n2(a * 4, y * 0.004) * 2.2));
+    out.lerp(lavaBand, lb * smooth(H * 0.45, H * 0.58, y) * 0.9);
     out.lerp(snow, smooth(line, line + 25, y));
     out.multiplyScalar(0.92 + v * 0.14);
   };

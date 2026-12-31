@@ -1,6 +1,7 @@
 // Open-wheel car physics. Units: metres, seconds, radians, kilograms.
 //
-// Two vehicle kinds share this model: the single-seater ('car') and a superbike ('bike'). Every
+// Three vehicle kinds share this model: the single-seater ('car'), a superbike ('bike') and a race truck
+// ('truck', TRUCK block below: speed limiter, brake fade, body roll; trucks race only trucks). Every
 // vehicle-specific number lives in a spec (SPECS.car === P, SPECS.bike); each vehicle carries its own
 // spec in c.spec, so cars and bikes can share a race. Bikes also get lean, wheelie, stoppie and tuck
 // values for the visuals, and they crash: a big hit throws the rider off (c.fallen), the bike slides on
@@ -14,6 +15,11 @@
 // Impacts with barriers and other cars are momentum impulses at the contact point, which can spin a car
 // and damage it. Slipstream, dirty air, kerbs and cold tyres change drag and grip.
 import { locate, wrapAngle } from './track.js';
+// IMPACT: severity bands, barrier types, part breakage, bike crash types, rider ragdoll-lite (src/impact.js)
+import { applyImpact, classOf, barrierAt, wallCoeffs, pairCoeffs, capYaw, kinetic, wingFromParts, fixParts,
+  decayKick, breakParts, classifyBikeCrash, hashRand, launchRider, riderStep, RIDER } from './impact.js';
+const TAP_GRIP = 0.5;   // IMPACT: rear grip lost while a rear-quarter tap spins the car
+const NOFX = Object.freeze({ front: 0, rear: 0, df: 0, pull: 0, eng: 0, drag: 0 });
 
 export const P = {
   G: 9.81,
@@ -62,6 +68,7 @@ export const P = {
   WARM_T: 10, WARM_GRIP: 0.04, // tyres reach full grip over the first ~10 s of running
 
   // --- impacts / damage ---
+  // Touch-band (< 4 m/s) contact numbers; harder hits blend to impact.js (BARRIERS, IMPACT_CLASS)
   E_CAR: 0.3, E_WALL: 0.2,     // restitution
   FR_CAR: 0.25, FR_WALL: 0.45, // contact friction
   DMG_V0: 4,                   // m/s normal speed before anything breaks
@@ -114,7 +121,58 @@ const BIKE = {
   REMOUNT_GRACE: 1.5, // seconds after remounting before another crash can happen
   LEAN_MAX: 1.05,    // ~60 degrees
 };
-export const SPECS = { car: P, bike: { ...P, ...BIKE } };
+// ---- TRUCK class (race truck) ----
+// Cab-over race truck (tractor unit, no trailer): ~5,300 kg, ~1,100 kW of diesel torque, 160 km/h speed
+// limiter, 0-100 km/h in ~5 s, almost no downforce, ~1.1 g on its tyres, water-cooled brakes (~1 g, fade
+// when they get hot), 3.7 m wheelbase. Much more yaw inertia and slower steering than a car, and a high
+// centre of mass: the body rolls and pitches visibly (c.roll, c.pitch, see truckAttitude) and loaded-up
+// outer tyres cost a little grip (LLT_MU). The big frontal area means a strong slipstream.
+const TRUCK = {
+  KIND: 'truck',
+  MU: 1.2, DF: 0.00003,
+  VTOP: 44.45,        // the speed limiter: 160 km/h
+  LIMIT: 44.45,       // drive is cut above this (nitro in Arcade lifts it by 10%)
+  ENG0: 6.6,          // big torque off the line, traction-limited
+  ENGK: 0.33,
+  DRAG: 0.00058, ROLL: 0.3,   // 0.5 * rho * CdA / M with CdA ~5 m^2
+  BRAKE0: 9.6, BRAKEDF: 0,    // ~1 g from cold brakes
+  FADE: 0.15,         // up to 15% less braking once the brakes are hot (heat 0.5 -> 1)
+  HEAT_IN: 0.0021,    // brake heat per (m/s of speed x m/s^2 of braking) per second
+  HEAT_OUT: 0.18,     // cooling per second (the water spray roughly doubles it while braking)
+  WB: 3.7,
+  STEER0: 0.5, STEER1: 0.32, STEERV: 32,
+  STEER_RATE: 1.25,   // slow, heavy steering
+  HZ: 119,
+  WHEEL_R: 0.52,
+  M: 5300, A: 1.55, B: 2.15, // engine under the cab: ~58% of the weight on the front axle
+  KZ2: 4.0,           // yaw radius of gyration^2: much more inertia than a car (2.4)
+  MU_F: 1.0, MU_R: 1.12,
+  ALPHA_PEAK: 0.12, ALPHA_PEAK_R: 0.1,
+  FALL_F: 0.06, FALL_R: 0.08,
+  TRANSFER: 0.05, TRANSFER_CAP: 0.12,
+  BRAKE_LAT: 0.35,
+  TRACTION: 2.0, TC: 0.6, // no TC or ABS in the series; this light cut stands in for the driver feathering 5,500 Nm (keyboard / AI)
+  ASSIST: 3,
+  LLT_MU: 0.05,       // grip lost at full body roll (load piled onto the outside tyres)
+  ROLL_K: 0.0072,     // rad of body roll per m/s^2 of lateral acceleration (~4.5 deg at 1.1 g; target 3-5)
+  ROLL_MAX: 0.09,
+  ROLL_W: 11, ROLL_Z: 0.45,   // chassis roll / pitch ~1.75 Hz (target 1.5-2 Hz), damping ratio; the cab lags on its own
+                              // ~1.2 Hz spring in truckMesh.js. Rollover only if tripped: none in steady cornering
+  PITCH_K: 0.0045, PITCH_MAX: 0.05,
+  TOW_RANGE: 55, TOW_WIDTH: 3.5, TOW_DRAG: 0.42,  // a big hole in the air
+  DIRTY_GRIP: 0.02,
+  WET_MU: 0.28,
+  GRASS_MU: 0.45, GRASS_DF: 1, GRASS_DRIVE: 0.6,
+  DMG_V0: 5, DMG_V1: 60, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0, DMG_ENGINE: 0.15,
+  E_CAR: 0.1, E_WALL: 0.12, FR_CAR: 0.6,   // trucks lean on each other and push, they don't bounce
+  COLL_R: 1.3, COLL_OFF: 1.6,
+  CORNERS: [[2.95, 1.25], [2.95, -1.25], [-2.95, 1.25], [-2.95, -1.25], [0, 1.28], [0, -1.28]],
+  AI_MARGIN: 0.97, AI_FOLLOW_DECEL: 7,
+  AI_LOOK: 1.3, AI_GAP: 3.4, AI_ALONG: 7.5, AI_UNSTICK: 2.2,   // AI_UNSTICK: s crawling before it reverses (slow to get going)   // AI: look further ahead, leave wider gaps
+  AI_BRAKE: 0.7,      // the AI plans its braking zones on 70% of the brakes (car / bike 80%): brake early
+  SPIN_YAW: 1.5, SPIN_SLOW: 0.45, SPIN_T: 0.9, HOP_H: 0.5, // Arcade hits on 5.3 t: yaw capped at 1.5 rad/s per hit, still a big loss
+};
+export const SPECS = { car: P, bike: { ...P, ...BIKE }, truck: { ...P, ...TRUCK } };
 P.KIND = 'car';
 const specOf = (c) => c.spec || P;
 
@@ -137,7 +195,7 @@ function tyreCurve(x, fall) {
   return Math.sign(x) * (1 - fall * Math.min(1, (ax - 1) / 3));
 }
 
-// kind: 'car' (single-seater) or 'bike' (superbike).
+// kind: 'car' (single-seater), 'bike' (superbike) or 'truck' (race truck).
 export function makeCar(T, i, lat, kind = 'car') {
   const spec = SPECS[kind] || P;
   const c = {
@@ -148,24 +206,37 @@ export function makeCar(T, i, lat, kind = 'car') {
     tyreT: 0, t: 0, pullDir: i % 2 ? 1 : -1,
     fx: {}, air: 0, airY: 0,
     kind: spec.KIND, spec,
+    // IMPACT: contract fields (see impact.js)
+    kick: { pitch: 0, roll: 0, head: 0 }, kickSeq: 0, partsLost: {}, partsFx: null, crashType: null,
   };
   if (spec.KIND === 'bike') {
     Object.assign(c, { lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallenT: 0, fallSide: 1,
       rider: null, crashes: 0, grace: 0, ay: 0 });
   }
+  if (spec.KIND === 'truck') {   // TRUCK: body roll / pitch (rad, + = leaning right / nose up) and brake heat 0..1
+    Object.assign(c, { roll: 0, rollV: 0, pitch: 0, pitchV: 0, ay: 0, ax: 0, brakeHeat: 0, water: 0 });
+  }
   return c;
 }
 
 // Bike: throw the rider off. The bike slides on its side for spec.FALL_T seconds, then remounts.
-export function crashBike(c) {
+// impactVn: closing speed of the hit from another vehicle that caused it (0 if none).
+export function crashBike(c, impactVn = 0) {
   const S = specOf(c);
   if (S.KIND !== 'bike' || c.fallen > 0 || c.grace > 0) return false;
   const [vx, vz] = worldVel(c);
   c.fallen = S.FALL_T; c.fallenT = 0;
   c.fallSide = Math.sign(c.lean || 0) || Math.sign(c.vy || 0) || (c.pullDir || 1);
-  c.rider = { x: c.x, z: c.z, y: 0.9, vx: vx * 0.95, vz: vz * 0.95, vy: 2.5, rot: 0,
-    spin: 5 + Math.min(8, Math.hypot(vx, vz) * 0.25) };
+  // IMPACT: lowside / highside from the state at the moment the rider came off; the rider gets
+  // the matching launch (slide beside the bike, or thrown up and toward the outside).
   c.crashes = (c.crashes || 0) + 1;
+  c.crashType = classifyBikeCrash({ brake: c._brk || 0, lean: c.lean || 0, leanMax: S.LEAN_MAX, frontSlide: c._exF || 0,
+    rearSlideT: c.rSlideT || 0, rearGrip: !!c.rearGrip, impactVn, wet: c._wetK || 0 },
+  hashRand(c.crashes, Math.round((c.t || 0) * 240), Math.round((c.s || 0) * 10)));
+  const ch = Math.cos(c.h), sh = Math.sin(c.h), out = c.crashType === 'highside' ? -c.fallSide : c.fallSide;
+  if (c.crashType === 'highside') c.fallSide = -c.fallSide;     // the bike flicks over toward the outside
+  c.rider = launchRider(c._rd || (c._rd = {}), c.crashType, c.x, c.z, vx, vz, -sh * out, ch * out, Math.hypot(vx, vz));
+  if (c.crashType === 'highside') breakParts(c, classOf(c), 'side', 0, true);   // fairing pieces fly
   c.wheelie = 0; c.stoppie = 0; c.tuck = 0; c.lockup = 0; c.slipAngle = 0;
   if (c.fx) c.fx.spin = 0;
   return true;
@@ -183,13 +254,16 @@ export function remount(c, T) {
   c.v = Math.min(Math.max(0, Math.hypot(c.v, c.vy)), S.REMOUNT_V ?? 6);
   c.vy = 0; c.yawRate = 0; c.steer = 0; c.slipAngle = 0; c.lockup = 0;
   c.fallen = 0; c.rider = null; c.grace = S.REMOUNT_GRACE ?? 1.5;
+  c.crashType = null; c.rSlideT = 0;   // IMPACT
   c.lean = 0; c.wheelie = 0; c.stoppie = 0; c.tuck = 0;
+  if (S.KIND === 'truck') { c.roll = 0; c.rollV = 0; c.pitch = 0; c.pitchV = 0; }
   c.onGrass = false; c.kerb = false; c.air = c.airT = 0; c.airY = 0;   // back on the ground, not mid-jump
   c._lx = c.x; c._lz = c.z;
 }
 
 export function repairCar(c) {
   c.damage = 0; c.wingDamage = 0; c.impact = null;
+  fixParts(c);   // IMPACT
 }
 
 // Arcade: knock the car into a spin. strength 0..1.
@@ -203,17 +277,18 @@ export function spinOut(c, s = 1) {
     return;
   }
   if (!c.fx) c.fx = {};
-  c.fx.spin = Math.max(c.fx.spin || 0, 1.2);
+  const S = specOf(c);   // TRUCK: a 5.3 t truck rotates less (SPIN_YAW) but still loses a lot of speed
+  c.fx.spin = Math.max(c.fx.spin || 0, S.SPIN_T ?? 1.2);
   const dir = Math.sign(c.yawRate || 0) || (Math.sign(c.vy || 0) || (c.pullDir || 1));
-  c.yawRate = (c.yawRate || 0) + dir * 6 * s;
-  c.v *= 1 - 0.6 * s;
+  c.yawRate = (c.yawRate || 0) + dir * (S.SPIN_YAW ?? 6) * s;
+  c.v *= 1 - (S.SPIN_SLOW ?? 0.6) * s;
 }
 
 // Arcade: a hop over a hazard: s * 0.6 s of airtime with no grip or steering. main reads c.airY.
 export function hop(c, s = 1) {
   s = clamp(s, 0, 1.5);
   c.airT = c.air = s * 0.6;
-  c.airH = 0.35 + 0.9 * s; c.crestAir = false;
+  c.airH = (0.35 + 0.9 * s) * (specOf(c).HOP_H ?? 1); c.crestAir = false;   // TRUCK: 5.3 t barely leaves the ground
 }
 
 // Speed along the car's direction of travel in the world frame.
@@ -236,26 +311,20 @@ function applyImpulse(c, jx, jz, rx, rz) {
 }
 
 // Damage from a hit with normal closing speed vn (m/s). front: the hit landed on the nose.
-function addDamage(c, vn, front) {
+// fromVehicle: the hit came from another vehicle (a hard one launches a bike rider: highside).
+function addDamage(c, vn, front, fromVehicle = false) {
   const S = specOf(c);
-  if (S.KIND === 'bike' && vn > S.CRASH_V) crashBike(c);
+  if (S.KIND === 'bike' && vn > S.CRASH_V) crashBike(c, fromVehicle ? vn : 0);
   if (vn <= S.DMG_V0) return;
   const k = (vn - S.DMG_V0) / (S.DMG_V1 - S.DMG_V0);
   c.damage = Math.min(1, c.damage + Math.pow(k, 1.5));
+  let partial = c.wingDamage || 0;
   if (front) {
     const w = (vn - S.DMG_V0) / (S.WING_V1 - S.DMG_V0);
-    c.wingDamage = Math.min(1, c.wingDamage + Math.pow(Math.min(1, w), 1.3));
+    partial = Math.min(1, partial + Math.pow(Math.min(1, w), 1.3));
   }
-}
-
-function reportImpact(c, vn, x, z, kind) {
-  const strength = clamp(vn / 30, 0, 1);
-  if (vn < 1.5) return;
-  if (c.hitCool > 0 && c.impact && strength <= c.impact.strength + 0.1) return;
-  if (c.hitCool > 0 && !c.impact && vn < 6) return;
-  c.impact = { strength, x, z, kind };
-  c.hitCool = 0.25;
-  c.lastHit = vn;
+  // IMPACT: the wing only comes off at its break speed (impact.js parts); below that it chips.
+  c.wingDamage = wingFromParts(c, partial);
 }
 
 export function stepCar(c, inp, dt, T) {
@@ -288,16 +357,18 @@ function step(c, inp, dt, T) {
     const k = 1 - c.air / (c.airT || 1);
     c.airY = c.air > 0 ? 4 * (c.airH || 1) * k * (1 - k) : 0;
   } else c.airY = 0;
+  decayKick(c, dt);   // IMPACT
   if (S.KIND === 'bike') {
     if (c.grace > 0) c.grace = Math.max(0, c.grace - dt);
     if (c.fallen > 0) { fallenStep(c, dt, T, S); return; }
   }
+  const PF = c.partsFx || NOFX;   // IMPACT: handling cost of broken parts (all zero when intact)
   const v = c.v, sp = Math.abs(v);
   const gF = T.gravity ?? 1;                            // circuit gravity (space circuits), 1 = Earth
   const throttle = spin ? 0 : clamp(inp.throttle || 0, 0, 1), brakeIn = clamp(inp.brake || 0, 0, 1);
 
   // Steering: the wheels follow the input at a finite rate; a broken wing pulls to one side.
-  const pull = (c.wingDamage || 0) * S.WING_PULL * (c.pullDir || 1);
+  const pull = (c.wingDamage || 0) * S.WING_PULL * (c.pullDir || 1) + PF.pull;
   const target = clamp(inp.steer, -1, 1) * maxSteerAt(v, S) + pull;
   if (!airborne) c.steer += clamp(target - c.steer, -dt * S.STEER_RATE, dt * S.STEER_RATE);
   const d = c.steer, cd = Math.cos(d), sd = Math.sin(d);
@@ -312,7 +383,7 @@ function step(c, inp, dt, T) {
   const WM = S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27);
 
   // ---- longitudinal command ----
-  const dmgEng = 1 - S.DMG_ENGINE * (c.damage || 0);
+  const dmgEng = (1 - S.DMG_ENGINE * (c.damage || 0)) * (1 - PF.eng);
   let a = 0, reversing = false, drive = 0, braking = 0;
   if (throttle > 0 && v > -0.5 && !emp && !airborne) {
     drive = throttle * dmgEng * (nitro
@@ -324,6 +395,7 @@ function step(c, inp, dt, T) {
     if (slideR > 0) drive *= Math.max(0.3, 1 - S.TC * slideR);
     if (c.onGrass) drive *= tarmacRunoff ? S.RUNOFF_DRIVE : S.GRASS_DRIVE + (1 - S.GRASS_DRIVE) * 0.6 * Math.max(0, 1 - sp / 20); // wheelspin off the track, less when crawling
     if (gF < 1) drive = Math.min(drive, lowGTraction(c, S, gF, sp, T));   // low gravity: the rear tyres spin up
+    if (S.LIMIT) drive *= clamp((S.LIMIT * (nitro ? 1.1 : 1) - sp) / 0.6, 0, 1);   // TRUCK: speed limiter
     a += drive;
   }
   if (brakeIn > 0) {
@@ -331,13 +403,14 @@ function step(c, inp, dt, T) {
     else if (v > 0.5) {
       braking = brakeIn * brakeDecel(v, S, gF) * (1 - 0.85 * WM * wetK);
       if (T.mu) braking *= T.mu[c.idx];                 // polished ice (space circuits): less bite
+      if (S.FADE) braking *= 1 - S.FADE * clamp(((c.brakeHeat || 0) - 0.5) / 0.5, 0, 1);   // TRUCK: brake fade
       if (c.onGrass) braking *= tarmacRunoff ? S.RUNOFF_BRAKE : S.GRASS_BRAKE;   // wheels lock on grass
       a -= braking;
     }
     else if (throttle <= 0) { reversing = true; if (v > -9) a -= (c.onGrass ? 7 : 5) * brakeIn; }
   }
   if (throttle > 0 && v < -0.5) a += brakeDecel(0, S);      // throttle stops a reversing car
-  const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1);
+  const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag);
   a -= Math.sign(v) * (drag * v * v + S.ROLL);
   if (c.onGrass) a -= Math.sign(v) * (tarmacRunoff ? S.RUNOFF_DRAG : S.GRASS_DRAG + S.GRASS_DRAGV * sp);
 
@@ -352,15 +425,18 @@ function step(c, inp, dt, T) {
   if (T.mu) mu *= T.mu[c.idx];                          // per-sample surface grip (polished ice sectors)
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
-  const load = S.G * gF + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1); // vertical load per unit mass
+  if (S.LLT_MU) mu *= 1 - S.LLT_MU * Math.min(1, Math.abs(c.roll || 0) / S.ROLL_MAX);   // TRUCK: rolled onto the outside tyres
+  const load = S.G * gF + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1) * (1 - PF.df); // vertical load per unit mass
   const dF = clamp((a) * S.TRANSFER, -S.TRANSFER_CAP * load, S.TRANSFER_CAP * load); // + under power: load moves back
   const fzF = load * (S.B / S.WB) - dF, fzR = load * (S.A / S.WB) + dF;
   // Lock-up: hard braking while the front tyres are also asked to turn.
   const lockDemand = brakeIn * (0.55 + Math.min(1.2, Math.abs(d) * 4)) * (braking > 0 ? 1 : 0);
   c.lockup = clamp((lockDemand - 0.85) * 2.5, 0, 1);
   const capF = mu * S.MU_F * fzF * (1 - S.BRAKE_LAT * brakeIn) * (1 - 0.3 * c.lockup)
-    * (1 - S.WING_GRIP * (c.wingDamage || 0));
-  const capR0 = mu * S.MU_R * fzR;
+    * (1 - S.WING_GRIP * (c.wingDamage || 0)) * (1 - PF.front);
+  // IMPACT: a rear-quarter tap knocks the rear loose for a moment (c.tapSpin s, set by impact.js)
+  const tapK = c.tapSpin > 0 ? (c.tapSpin = Math.max(0, c.tapSpin - dt), TAP_GRIP) : 0;
+  const capR0 = mu * S.MU_R * fzR * (1 - PF.rear) * (1 - tapK);
   const tr = drive / (capR0 * S.TRACTION);
   const capR = capR0 * Math.sqrt(Math.max(0.25, 1 - tr * tr));
 
@@ -393,7 +469,7 @@ function step(c, inp, dt, T) {
   // Stability assist (keeps keyboard driving fun): when the car rotates faster than the steering asks
   // for (oversteer, snap on a direction change), gently pull the yaw rate back. Off during item spins
   // and in the air, and it never adds rotation.
-  if (S.ASSIST > 0 && !spin && !airborne && sp > 8) {
+  if (S.ASSIST > 0 && !spin && !airborne && sp > 8 && !tapK) {
     const rMax = (latLimit(sp, mu, S, gF) / sp) * 1.05;
     const rRef = clamp((v * Math.tan(d)) / S.WB, -rMax, rMax);
     const over = Math.sign(c.yawRate) !== Math.sign(rRef) ? c.yawRate : c.yawRate - rRef;
@@ -412,7 +488,13 @@ function step(c, inp, dt, T) {
   c.wheelRot += (c.v * dt) / S.WHEEL_R;
   c.slipAngle = Math.abs(c.v) > 2 || Math.abs(c.vy) > 2 ? aR : 0;
   c.slip = clamp(Math.max(exF * 0.8, exR * 1.2, c.lockup), 0, 1);
-  if (S.KIND === 'bike') bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp, gF);
+  if (S.KIND === 'bike') {
+    bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp, gF);
+    // IMPACT: state for the crash classifier (lowside / highside)
+    c._brk = brakeIn; c._exF = exF; c._wetK = wetK; c.rearGrip = exR < 0.2;
+    c.rSlideT = exR > 0.5 ? 0.35 : Math.max(0, (c.rSlideT || 0) - dt);
+  }
+  if (S.KIND === 'truck') truckAttitude(c, S, dt, ay, airborne ? 0 : drive - braking, braking, sp);
 
   const s0 = c.s;
   const loc = locate(T, c.x, c.z, c.idx);
@@ -430,9 +512,13 @@ function step(c, inp, dt, T) {
 // ---- space circuits (see circuits.js: gravity, crests) ----
 // Low gravity: the drive the rear tyres can put down before they spin (weight on the rear axle plus
 // downforce, times grip and the traction circle). Only called when gF < 1, so Earth circuits are unchanged.
+// Launch control on soft space tyres: at low speed on grippy ground the cap grows as gravity falls (up to
+// 1/sqrt(g)), fading out by 24 m/s and on ice, so a 0.25 g launch reaches 90 km/h in about 4 s (Earth 2.3 s)
+// instead of 8 while corner exits on ice keep their wheelspin.
 function lowGTraction(c, S, gF, sp, T) {
-  const load = S.G * gF + S.DF * sp * sp;
-  return S.MU * S.MU_R * load * (S.A / S.WB) * 1.3 * (T.mu ? T.mu[c.idx] : 1);
+  const load = S.G * gF + S.DF * sp * sp, mu = T.mu ? T.mu[c.idx] : 1;
+  const launch = 1 + (1 / Math.sqrt(gF) - 1) * Math.max(0, 1 - sp / 24) * clamp((mu - 0.8) / 0.2, 0, 1);
+  return S.MU * S.MU_R * load * (S.A / S.WB) * 1.3 * launch * mu;
 }
 // Crests (T.crests: [{ s, angle }], arc length in metres): a car that crosses one fast enough to leave the
 // ground flies a ballistic arc. Take-off happens when v^2 / R > g (R = crest radius); the airtime
@@ -444,10 +530,11 @@ function crestLaunch(c, T, s0, gF) {
     const v = Math.max(0, c.v), R = cr.radius ?? 60;
     if (v * v < g * R) return;
     const vy = v * Math.sin(cr.angle ?? 0.06);
-    const air = Math.min(cr.maxAir ?? 2.4, (2 * vy) / g);
+    const soak = specOf(c).HOP_H ?? 1;               // TRUCK: long-travel suspension soaks up most of the crest
+    const air = Math.min(cr.maxAir ?? 2.4, (2 * vy) / g) * soak;
     if (air < 0.15) return;
     c.air = c.airT = air;
-    c.airH = Math.min(6, (vy * vy) / (2 * g)); c.crestAir = true;
+    c.airH = Math.min(6, (vy * vy) / (2 * g)) * soak * soak; c.crestAir = true;
     c.jumps = (c.jumps || 0) + 1;
     return;
   }
@@ -468,6 +555,25 @@ function bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp, gF = 
   c.stoppie = clamp(ease(c.stoppie, so, 4, 5), 0, 1);
   const tk = clamp((sp - 30) / 25, 0, 1) * clamp(1 - Math.abs(c.lean) / 0.35, 0, 1) * (throttle > 0.5 ? 1 : 0.4);
   c.tuck = clamp(ease(c.tuck, tk, 2, 3), 0, 1);
+}
+
+// ---- TRUCK: body roll and pitch on the suspension, brake heat and the water spray ----
+// Roll and pitch are damped springs driven by the lateral / longitudinal acceleration, so the body leans
+// out of a corner, overshoots a little on a quick direction change and settles; c.roll + = leaning right.
+// Brake heat rises with braking power and falls by itself; the water spray (c.water 0..1, an effect) runs
+// while the brakes are working hot and speeds up the cooling.
+function truckAttitude(c, S, dt, ay, ax, braking, sp) {
+  c.ay = ay; c.ax = ax;
+  const w = S.ROLL_W, z = S.ROLL_Z;
+  const rT = clamp(-S.ROLL_K * ay, -S.ROLL_MAX, S.ROLL_MAX);
+  c.rollV += (w * w * (rT - c.roll) - 2 * z * w * c.rollV) * dt;
+  c.roll = clamp(c.roll + c.rollV * dt, -S.ROLL_MAX * 1.25, S.ROLL_MAX * 1.25);
+  const pT = clamp(S.PITCH_K * ax, -S.PITCH_MAX, S.PITCH_MAX);
+  c.pitchV += (w * w * 1.4 * (pT - c.pitch) - 2 * z * w * 1.2 * c.pitchV) * dt;
+  c.pitch = clamp(c.pitch + c.pitchV * dt, -S.PITCH_MAX * 1.3, S.PITCH_MAX * 1.3);
+  const want = braking > 2 && sp > 16.7 && c.brakeHeat > 0.25 ? 1 : 0;   // spray works above ~60 km/h
+  c.water += (want - c.water) * Math.min(1, dt * (want ? 6 : 2.5));
+  c.brakeHeat = clamp(c.brakeHeat + (S.HEAT_IN * braking * sp - S.HEAT_OUT * (1 + c.water) * c.brakeHeat) * dt, 0, 1);
 }
 
 // A fallen bike: no rider input, it slides on its side and slows (harder on grass/gravel), still hits
@@ -494,21 +600,14 @@ function fallenStep(c, dt, T, S) {
   c.onGrass = !c.kerb && alat > T.hw + 0.7;
   c.hitCool = Math.max(0, c.hitCool - dt);
   wallContact(c, T, loc);
-  // The rider: thrown up and along, then rolls and slides to a stop (a little more friction than the bike).
+  // The rider (IMPACT: ragdoll-lite in impact.js): flies and slides on its own friction, beside the bike.
   const r = c.rider;
+  let riderRest = true;
   if (r) {
-    r.vy -= S.G * (T.gravity ?? 1) * dt; r.y += r.vy * dt;
-    const onGround = r.y <= 0.25;
-    if (onGround) { r.y = 0.25; if (r.vy < 0) r.vy = -r.vy * 0.3; if (r.vy < 0.8) r.vy = 0; }
-    const rs = Math.hypot(r.vx, r.vz);
-    if (onGround && rs > 0) {
-      const kk = Math.max(0, rs - 0.75 * S.G * dt) / rs;
-      r.vx *= kk; r.vz *= kk;
-    }
-    r.x += r.vx * dt; r.z += r.vz * dt;
-    r.spin *= onGround ? Math.exp(-1.2 * dt) : 1;
-    r.rot += r.spin * dt;
-    const rl = locate(T, r.x, r.z, c.idx);
+    const rl0 = locate(T, r.x, r.z, c.idx);
+    const onTrack = Math.abs(rl0.lat) <= T.hw + 0.7;
+    riderStep(r, dt, onTrack || (T.runoff ?? 11) <= 4 ? RIDER.MU : RIDER.MU_GRASS, T.gravity ?? 1);   // space: the rider falls slower
+    const rl = locate(T, r.x, r.z, rl0.i);
     const lim = T.wall - 0.6;
     if (Math.abs(rl.lat) > lim) {
       const push = Math.abs(rl.lat) - lim, sd = Math.sign(rl.lat);
@@ -516,24 +615,27 @@ function fallenStep(c, dt, T, S) {
       const vn = (r.vx * T.nx[rl.i] + r.vz * T.nz[rl.i]) * sd;
       if (vn > 0) { r.vx -= T.nx[rl.i] * sd * vn * 1.3; r.vz -= T.nz[rl.i] * sd * vn * 1.3; }
     }
+    riderRest = r.y <= RIDER.GROUND_Y + 0.01 && Math.hypot(r.vx, r.vz) < RIDER.REST_V;
   }
+  // IMPACT: never put the rider back on mid-slide: wait for them to stop (at most 3.5 s more).
+  if (c.fallen <= 0 && !riderRest && c.fallenT < S.FALL_T + 3.5) c.fallen = 1e-3;
   c._lx = c.x; c._lz = c.z;
   if (c.fallen <= 0) remount(c, T);
 }
 
 // Barrier: find the deepest body corner past the barrier face, push the car out and apply an impulse
 // there (restitution + friction), which scrubs the normal speed and yaws the car.
-function wallContact(c, T, loc) {
+export function wallContact(c, T, loc) {   // exported for tests/impact.mjs
   const S = specOf(c);
   const i = loc.i, nx = T.nx[i], nz = T.nz[i];
   const face = T.wall - 0.15;
   const ch = Math.cos(c.h), sh = Math.sin(c.h);
-  let best = 0, brx = 0, brz = 0, side = 0, bf = 0;
+  let best = 0, brx = 0, brz = 0, side = 0, bf = 0, bl = 0;
   for (const [f, l] of S.CORNERS) {
     const rx = ch * f - sh * l, rz = sh * f + ch * l;
     const lat = loc.lat + rx * nx + rz * nz;
     const pen = Math.abs(lat) - face;
-    if (pen > best) { best = pen; brx = rx; brz = rz; side = Math.sign(lat); bf = f; }
+    if (pen > best) { best = pen; brx = rx; brz = rz; side = Math.sign(lat); bf = f; bl = l; }
   }
   if (best <= 0) return;
   // Wall normal, pointing out of the track into the barrier.
@@ -544,8 +646,11 @@ function wallContact(c, T, loc) {
   const pvx = vx - c.yawRate * brz, pvz = vz + c.yawRate * brx;
   const vn = pvx * Nx + pvz * Nz;
   if (vn <= 0) return;
+  // IMPACT: barrier type here sets restitution and friction (Touch-band contacts keep the old numbers)
+  const cls = classOf(c), barrier = barrierAt(T, i, side), W = wallCoeffs(vn, barrier, cls);
+  const r0 = c.yawRate, ke0 = kinetic(S.M, IZ(c), vx, vz, r0);
   const rn = brx * Nz - brz * Nx;
-  const jn = ((1 + S.E_WALL) * vn) / (1 / S.M + (rn * rn) / IZ(c));
+  const jn = ((1 + W.e) * vn) / (1 / S.M + (rn * rn) / IZ(c));
   applyImpulse(c, -Nx * jn, -Nz * jn, brx, brz);
   // Tangential friction along the barrier.
   const tx = -Nz, tz = Nx;
@@ -553,10 +658,32 @@ function wallContact(c, T, loc) {
   const vt = (vx2 - c.yawRate * brz) * tx + (vz2 + c.yawRate * brx) * tz;
   const rt = brx * tz - brz * tx;
   let jt = -vt / (1 / S.M + (rt * rt) / IZ(c));
-  jt = clamp(jt, -S.FR_WALL * jn, S.FR_WALL * jn);
+  jt = clamp(jt, -W.mu * jn, W.mu * jn);
   applyImpulse(c, tx * jt, tz * jt, brx, brz);
+  // IMPACT: cap the spin one hit can add, never gain energy, then parts / kick / report
+  capYaw(c, r0, cls);
+  energyGuard(c, null, ke0);
+  applyImpact(c, { vn, vt: Math.abs(vt), nx: Nx, nz: Nz, x: c.x + brx, z: c.z + brz, f: bf, l: bl, kind: 'wall', barrier }, cls);
   addDamage(c, vn, bf > 1);
-  reportImpact(c, vn, c.x + brx, c.z + brz, 'wall');
+}
+
+// IMPACT: total kinetic energy (linear + yaw) of `cars` must not exceed ke0 after a contact.
+// Only the yaw capping can break that; if it did, take the excess out of the yaw.
+const keOf = (q) => {
+  const ch = Math.cos(q.h), sh = Math.sin(q.h), vx = ch * q.v - sh * q.vy, vz = sh * q.v + ch * q.vy;
+  return kinetic(specOf(q).M, IZ(q), vx, vz, q.yawRate);
+};
+function energyGuard(a, b, ke0) {   // b may be null (barrier contact)
+  let ke = keOf(a) + (b ? keOf(b) : 0);
+  for (let k = 0; k < 2 && ke > ke0; k++) {
+    const q = k === 0 ? a : b;
+    if (!q) break;
+    const rot = 0.5 * IZ(q) * q.yawRate * q.yawRate;
+    if (rot <= 0) continue;
+    const cut = Math.min(rot, ke - ke0);
+    q.yawRate *= Math.sqrt((rot - cut) / rot);
+    ke -= cut;
+  }
 }
 
 // Car-to-car: two circles per car. Overlaps are pushed apart and resolved with an impulse along the
@@ -571,7 +698,8 @@ export function collideCars(cars, dt = 1 / 120) {
       const RR = SA.COLL_R + SB.COLL_R;   // contact distance (2R for two of a kind)
       if ((A.crestAir && A.airY > 1) || (B.crestAir && B.airY > 1)) continue;   // one is flying off a crest: no contact, no tow
       const ddx = B.x - A.x, ddz = B.z - A.z, d2 = ddx * ddx + ddz * ddz;
-      if (d2 < P.TOW_RANGE * P.TOW_RANGE) { aero(A, B, ddx, ddz); aero(B, A, -ddx, -ddz); }
+      const TR = Math.max(SA.TOW_RANGE, SB.TOW_RANGE);
+      if (d2 < TR * TR) { aero(A, B, ddx, ddz); aero(B, A, -ddx, -ddz); }
       if (d2 > 64) continue;
       // A fallen bike's rider is off: the sliding bike is a low obstacle; still collide with it.
       for (const ka of [-SA.COLL_OFF, SA.COLL_OFF]) for (const kb of [-SB.COLL_OFF, SB.COLL_OFF]) {
@@ -595,10 +723,14 @@ export function collideCars(cars, dt = 1 / 120) {
         const vn = rvx * ux + rvz * uz;          // < 0: closing
         A.bump = B.bump = 0.2;
         if (vn >= 0) continue;
+        // IMPACT: class-pair coefficients (Touch-band car contacts keep the old numbers), energy, yaw
+        const clsA = classOf(A), clsB = classOf(B), PC = pairCoeffs(-vn, clsA, clsB);
+        const ra0 = A.yawRate, rb0 = B.yawRate;
+        const ke0 = kinetic(SA.M, IZ(A), avx, avz, ra0) + kinetic(SB.M, IZ(B), bvx, bvz, rb0);
         const ran = rax * uz - raz * ux, rbn = rbx * uz - rbz * ux;
         const K = same ? 2 / SA.M + (ran * ran + rbn * rbn) / IZ(A)
           : 1 / SA.M + 1 / SB.M + (ran * ran) / IZ(A) + (rbn * rbn) / IZ(B);
-        const jn = (-(1 + P.E_CAR) * vn) / K;
+        const jn = (-(1 + PC.e) * vn) / K;
         applyImpulse(A, -ux * jn, -uz * jn, rax, raz);
         applyImpulse(B, ux * jn, uz * jn, rbx, rbz);
         // friction
@@ -607,15 +739,21 @@ export function collideCars(cars, dt = 1 / 120) {
         const rat = rax * tz - raz * tx, rbt = rbx * tz - rbz * tx;
         let jt = -vt / (same ? 2 / SA.M + (rat * rat + rbt * rbt) / IZ(A)
           : 1 / SA.M + 1 / SB.M + (rat * rat) / IZ(A) + (rbt * rbt) / IZ(B));
-        jt = clamp(jt, -P.FR_CAR * jn, P.FR_CAR * jn);
+        jt = clamp(jt, -PC.mu * jn, PC.mu * jn);
         applyImpulse(A, -tx * jt, -tz * jt, rax, raz);
         applyImpulse(B, tx * jt, tz * jt, rbx, rbz);
+        capYaw(A, ra0, clsA); capYaw(B, rb0, clsB);
+        energyGuard(A, B, ke0);
         const closing = -vn;
         // The nose took the hit if the contact is on its front circle and ahead of it.
         const aFront = ka > 0 && ux * cha + uz * sha > 0.35;
         const bFront = kb > 0 && -(ux * chb + uz * shb) > 0.35;
-        addDamage(A, closing, aFront); addDamage(B, closing, bFront);
-        reportImpact(A, closing, px, pz, 'car'); reportImpact(B, closing, px, pz, 'car');
+        // IMPACT: contact point in each car's frame, then parts / kick / report, then damage
+        applyImpact(A, { vn: closing, vt: Math.abs(vt), nx: ux, nz: uz, x: px, z: pz, f: rax * cha + raz * sha,
+          l: -rax * sha + raz * cha, kind: 'car', other: B }, clsA);
+        applyImpact(B, { vn: closing, vt: Math.abs(vt), nx: -ux, nz: -uz, x: px, z: pz, f: rbx * chb + rbz * shb,
+          l: -rbx * shb + rbz * chb, kind: 'car', other: A }, clsB);
+        addDamage(A, closing, aFront, true); addDamage(B, closing, bFront, true);
       }
     }
   }
@@ -623,14 +761,15 @@ export function collideCars(cars, dt = 1 / 120) {
 
 // Slipstream and dirty air on `c` from a car `o` at offset (dx, dz).
 function aero(c, o, dx, dz) {
+  const S = specOf(c);   // car and bike: P's values; TRUCK: longer, wider tow
   const ch = Math.cos(c.h), sh = Math.sin(c.h);
   const fwd = dx * ch + dz * sh, side = Math.abs(-dx * sh + dz * ch);
-  if (fwd < 3 || side > P.TOW_WIDTH) return;
-  const lat = 1 - 0.5 * (side / P.TOW_WIDTH);
-  const tow = clamp(1 - (fwd - 3) / (P.TOW_RANGE - 3), 0, 1) * lat;
+  if (fwd < 3 || side > S.TOW_WIDTH) return;
+  const lat = 1 - 0.5 * (side / S.TOW_WIDTH);
+  const tow = clamp(1 - (fwd - 3) / (S.TOW_RANGE - 3), 0, 1) * lat;
   if (tow > c.tow) c.tow = tow;
-  if (fwd < P.DIRTY_RANGE) {
-    const dirty = (1 - fwd / P.DIRTY_RANGE) * lat;
+  if (fwd < S.DIRTY_RANGE) {
+    const dirty = (1 - fwd / S.DIRTY_RANGE) * lat;
     if (dirty > c.dirty) c.dirty = dirty;
   }
 }
