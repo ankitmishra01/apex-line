@@ -146,6 +146,16 @@ export class Arcade {
       return -1;
     };
     const claim = (lo, hi) => claimed.push([lo, hi]);
+    // space circuits: nothing on a crest (take-off to landing) or on polished ice
+    for (const c of T.crests || []) claim(c.s - 40, c.s + 160);
+    if (T.mu) {
+      let i0 = -1;
+      for (let i = 0; i <= T.n; i++) {
+        const ice = i < T.n && T.mu[i] < 0.9;
+        if (ice && i0 < 0) i0 = i;
+        if (!ice && i0 >= 0) { claim(T.s[i0] - 20, T.s[i - 1] + 20); i0 = -1; }
+      }
+    }
     const latOk = (i, lat, r = 0) => Math.abs(lat) + r < T.hw - 1 &&
       (Math.abs(T.curvS[i]) < 0.003 || Math.abs(lat - T.line[i]) > 3 + r);
 

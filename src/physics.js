@@ -184,7 +184,7 @@ export function remount(c, T) {
   c.vy = 0; c.yawRate = 0; c.steer = 0; c.slipAngle = 0; c.lockup = 0;
   c.fallen = 0; c.rider = null; c.grace = S.REMOUNT_GRACE ?? 1.5;
   c.lean = 0; c.wheelie = 0; c.stoppie = 0; c.tuck = 0;
-  c.onGrass = false; c.kerb = false;
+  c.onGrass = false; c.kerb = false; c.air = c.airT = 0; c.airY = 0;   // back on the ground, not mid-jump
   c._lx = c.x; c._lz = c.z;
 }
 
@@ -213,7 +213,7 @@ export function spinOut(c, s = 1) {
 export function hop(c, s = 1) {
   s = clamp(s, 0, 1.5);
   c.airT = c.air = s * 0.6;
-  c.airH = 0.35 + 0.9 * s;
+  c.airH = 0.35 + 0.9 * s; c.crestAir = false;
 }
 
 // Speed along the car's direction of travel in the world frame.
@@ -447,7 +447,7 @@ function crestLaunch(c, T, s0, gF) {
     const air = Math.min(cr.maxAir ?? 2.4, (2 * vy) / g);
     if (air < 0.15) return;
     c.air = c.airT = air;
-    c.airH = Math.min(6, (vy * vy) / (2 * g));
+    c.airH = Math.min(6, (vy * vy) / (2 * g)); c.crestAir = true;
     c.jumps = (c.jumps || 0) + 1;
     return;
   }
@@ -569,6 +569,7 @@ export function collideCars(cars, dt = 1 / 120) {
       const A = cars[a], B = cars[b];
       const SA = specOf(A), SB = specOf(B), same = SA === SB;
       const RR = SA.COLL_R + SB.COLL_R;   // contact distance (2R for two of a kind)
+      if ((A.crestAir && A.airY > 1) || (B.crestAir && B.airY > 1)) continue;   // one is flying off a crest: no contact, no tow
       const ddx = B.x - A.x, ddz = B.z - A.z, d2 = ddx * ddx + ddz * ddz;
       if (d2 < P.TOW_RANGE * P.TOW_RANGE) { aero(A, B, ddx, ddz); aero(B, A, -ddx, -ddz); }
       if (d2 > 64) continue;

@@ -1,4 +1,4 @@
-// Eight original circuits, one per world-region theme. Layouts are closed lists of [x, z]
+// Twelve original circuits, one per world-region theme. Layouts are closed lists of [x, z]
 // control points in metres for buildTrack (x = east, z = south). The start point sits mid-way
 // along each circuit's main straight. waterSide says which edge of the map the sea or lake is on.
 import { DEFAULT_LAYOUT } from './track.js';
@@ -148,6 +148,81 @@ export const CIRCUITS = [
       [-841, -601], [-841, -476], [-841, -326],
     ],
   },
+  // ---- four more regions (added with the fjord, Andes, savanna and Aegean themes) ----
+  {
+    id: 'ravnfjord-ring', name: 'Ravnfjord Ring', venue: 'Ravnfjord Ring Circuit', region: 'Fjord country, Norway',
+    theme: 'nordic-fjord', start: [-479, 346], width: 13, runoff: 9,
+    waterSide: 'south', timeOfDay: 'dusk',
+    blurb: 'A fjord-side road under dark cliffs and waterfalls: fast sweepers along the still water, a climb to a tight hairpin up the valley side, and a quick run back along the foot of the cliffs. Races start at dusk, with the northern lights overhead.',
+    layout: [
+      [-479, 346], [-454, 346], [-304, 346], [-154, 346], [-54, 346], [-29, 346], [-3, 345], [23, 343],
+      [49, 338], [75, 332], [104, 326], [133, 321], [163, 319], [193, 319], [223, 321], [252, 326],
+      [282, 332], [307, 338], [333, 343], [359, 345], [385, 346], [410, 346], [510, 346], [535, 346],
+      [564, 343], [593, 335], [618, 321], [641, 302], [660, 279], [674, 253], [682, 225], [685, 196],
+      [685, 171], [685, 21], [685, -79], [685, -104], [686, -127], [691, -150], [697, -172], [706, -196],
+      [740, -290], [748, -313], [748, -333], [733, -347], [713, -346], [700, -331], [691, -308], [640, -167],
+      [631, -143], [616, -119], [593, -103], [565, -97], [540, -97], [390, -97], [240, -97], [90, -97],
+      [-60, -97], [-189, -97], [-214, -97], [-243, -95], [-272, -90], [-300, -81], [-326, -69], [-353, -57],
+      [-381, -48], [-410, -43], [-439, -41], [-464, -41], [-614, -41], [-639, -41], [-667, -37], [-694, -26],
+      [-717, -9], [-734, 14], [-745, 41], [-749, 69], [-749, 94], [-749, 201], [-749, 226], [-746, 253],
+      [-737, 278], [-723, 301], [-704, 320], [-681, 334], [-656, 343], [-629, 346], [-604, 346], [-504, 346],
+    ],
+  },
+  {
+    id: 'cerro-viento', name: 'Cerro Viento', venue: 'Autodromo Cerro Viento', region: 'Patagonian Andes, South America',
+    theme: 'patagonia', start: [-501, -628], width: 16, runoff: 15,
+    waterSide: 'north', timeOfDay: 'day',
+    blurb: 'A wide, windswept plateau circuit below granite spires and a glacier: very long straights by a turquoise lake, high-speed kinks and huge run-off.',
+    layout: [
+      [-501, -628], [-476, -628], [-326, -628], [-176, -628], [-26, -628], [124, -628], [174, -628], [199, -628],
+      [227, -628], [255, -626], [283, -624], [310, -622], [338, -618], [363, -615], [511, -594], [660, -573],
+      [809, -552], [833, -549], [858, -541], [878, -526], [893, -506], [901, -482], [901, -456], [893, -432],
+      [881, -410], [811, -277], [740, -145], [728, -123], [717, -100], [707, -78], [697, -54], [689, -31],
+      [682, -7], [675, 17], [633, 162], [606, 258], [599, 282], [589, 308], [574, 332], [556, 353],
+      [534, 370], [510, 384], [484, 393], [459, 401], [435, 411], [412, 424], [390, 439], [371, 456],
+      [353, 473], [245, 577], [227, 595], [205, 612], [179, 623], [152, 628], [124, 627], [97, 619],
+      [73, 605], [53, 591], [-69, 503], [-150, 444], [-170, 429], [-189, 414], [-208, 399], [-227, 383],
+      [-245, 366], [-262, 349], [-279, 331], [-384, 223], [-488, 115], [-592, 7], [-696, -101], [-800, -208],
+      [-856, -266], [-873, -284], [-888, -304], [-898, -328], [-901, -353], [-901, -378], [-901, -453], [-901, -478],
+      [-898, -507], [-890, -535], [-876, -561], [-857, -584], [-834, -603], [-808, -617], [-780, -625], [-751, -628],
+      [-726, -628], [-576, -628], [-526, -628],
+    ],
+  },
+  {
+    id: 'nyika-plains', name: 'Nyika Plains', venue: 'Nyika Plains Raceway', region: 'Savanna, East Africa',
+    theme: 'savanna', start: [-239, 325], width: 14, runoff: 12,
+    waterSide: null, timeOfDay: 'sunset',
+    blurb: 'A flowing run across the golden grass plains, with linked medium-speed bends, red-earth run-off and a lone snow-capped volcano on the horizon.',
+    layout: [
+      [-239, 325], [-214, 325], [-64, 325], [86, 325], [156, 325], [181, 325], [206, 322], [230, 315],
+      [252, 302], [270, 285], [285, 265], [299, 246], [316, 230], [336, 217], [358, 209], [382, 203],
+      [450, 185], [474, 178], [499, 167], [520, 148], [534, 123], [540, 96], [537, 68], [533, 45],
+      [532, 22], [535, 0], [541, -22], [550, -46], [558, -67], [566, -91], [572, -117], [570, -145],
+      [561, -170], [545, -193], [524, -210], [499, -221], [472, -225], [447, -225], [347, -225], [322, -225],
+      [298, -227], [274, -233], [252, -244], [232, -258], [215, -275], [198, -292], [178, -306], [156, -316],
+      [132, -323], [108, -325], [83, -325], [-67, -325], [-217, -325], [-283, -325], [-308, -325], [-335, -320],
+      [-360, -306], [-377, -285], [-392, -265], [-411, -248], [-433, -235], [-456, -227], [-481, -225], [-509, -220],
+      [-534, -208], [-554, -188], [-567, -163], [-571, -135], [-571, -110], [-571, 40], [-571, 90], [-571, 115],
+      [-569, 141], [-562, 166], [-551, 190], [-536, 212], [-518, 230], [-499, 249], [-484, 270], [-467, 293],
+      [-444, 310], [-417, 321], [-389, 325], [-364, 325], [-264, 325],
+    ],
+  },
+  {
+    id: 'porto-lefko', name: 'Porto Lefko', venue: 'Porto Lefko Street Circuit', region: 'Aegean island, Mediterranean',
+    theme: 'med-island', start: [-248, 191], width: 12, runoff: 3,
+    waterSide: 'south', timeOfDay: 'day',
+    blurb: 'A tight street circuit climbing through a whitewashed hill town: a fast sea-front straight, then right-angle turns between close walls and a tunnel under the old town.',
+    layout: [
+      [-248, 191], [-223, 191], [-73, 191], [77, 191], [227, 191], [327, 191], [352, 191], [370, 184],
+      [377, 166], [377, 141], [377, 71], [377, 46], [386, 25], [407, 16], [432, 16], [462, 16],
+      [487, 16], [505, 9], [512, -9], [512, -34], [512, -145], [512, -170], [506, -186], [490, -192],
+      [465, -192], [315, -192], [165, -192], [35, -192], [10, -192], [-5, -188], [-16, -177], [-27, -166],
+      [-42, -162], [-67, -162], [-217, -162], [-310, -162], [-335, -162], [-349, -156], [-355, -142], [-355, -117],
+      [-355, -47], [-355, -22], [-364, -1], [-385, 8], [-410, 8], [-460, 8], [-485, 8], [-505, 16],
+      [-513, 36], [-513, 61], [-513, 131], [-513, 156], [-503, 181], [-478, 191], [-453, 191], [-303, 191],
+      [-273, 191],
+    ],
+  },
 
   // ---- Space: six original worlds (group: 'space'). gravity is a fraction of Earth's and drives grip,
   // braking and airtime (physics.js, ai.js); precip is what the weather brings ('rain' | 'dust' | 'ash' | 'none');
@@ -184,7 +259,7 @@ export const CIRCUITS = [
     id: 'rimefall', name: 'Rimefall', venue: 'Rimefall Ice Ring', region: 'Ice moon Nivra, below the ringed giant Tolvar', group: 'space',
     theme: 'ice-moon', start: [-133, -498], width: 16, runoff: 14,
     waterSide: null, timeOfDay: 'day', gravity: 0.25, precip: 'none',
-    surface: [[1620,  1950,  0.55],  [2860,  3380,  0.55],  [800,  1330,  0.85]],
+    surface: [[1640,  1950,  0.62],  [3000,  3400,  0.6],  [800,  1330,  0.85]],
     blurb: 'Wide sweepers across a frozen sea with glowing fissures and venting geysers. Gravity is a quarter of Earth\'s and three sectors are polished ice: brake early, feed the power in gently.',
     layout: [
       [-133, -498], [-108, -498], [-84, -498], [-59, -498], [-34, -498], [-9, -498], [15, -498], [40, -498],

@@ -1,10 +1,11 @@
-// Headless checks for arcade mode (src/items.js): placement on every circuit, then 6-car AI races
+// Headless checks for arcade mode (src/items.js): placement on every circuit, then 12-car AI races
 // with items on two circuits. Run: node tests/arcade.mjs
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack, locate } from '../src/track.js';
 import * as PH from '../src/physics.js';
 import { aiInput , autoRecover } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 import { Arcade, aiItemDecision, aiShootDecision, aiHazardOffset } from '../src/items.js';
 
 const { makeCar, stepCar, collideCars } = PH;
@@ -70,10 +71,10 @@ for (const id of ['lakeside-park', 'marina-quay']) {
   const scene = new THREE.Scene();
   const events = [];
   const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, onEvent: (e) => events.push(e) });
-  const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+  const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
   const cars = skills.map((skill, k) => {
-    const i = (T.n - 6 - k * 4) % T.n;
-    const c = makeCar(T, i, k % 2 ? 3.5 : -3.5);
+    const g = gridSlot(T, k);
+    const c = makeCar(T, g.i, g.lat);
     c.drv = { skill, lane: 0 }; c.baseLane = 0; c.laps = -1; c.check = true; c.prevS = c.s;
     c.slowT = 0; c.maxSlow = 0; c.finished = false; c.name = `car${k}`;
     return c;

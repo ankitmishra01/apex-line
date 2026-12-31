@@ -1,9 +1,18 @@
 // Sculpted far terrain: mountain ranges, rolling hills, dunes and mesas around each circuit, plus single
-// landforms (the Cape's flat-topped mountain, the hill under the Rajasthan fort). Heights come from seeded
-// fractal noise; colour is baked per vertex from height and slope (scrub, rock, strata, snow), and a
-// distance haze that takes the sky's fog colour keeps far ridges soft at any time of day.
+// landforms (the Cape's flat-topped mountain, the hill under the Rajasthan fort).
+//
+// Heights come from seeded, domain-warped fractal noise (ridged multifractal for mountains), with valley
+// networks carved in and a few passes of thermal erosion so steep faces shed talus aprons. Colour is baked per
+// vertex from height, slope and curvature: valley meadows, dark conifer forest up to a ragged tree line, alpine
+// grass, scree under the cliffs, banded rock, and snow by altitude and slope (blown off convex ridges, lying
+// longer in gullies). Dunes have gentle windward slopes, sharp crests and steeper slip faces; mesas have
+// coloured strata, a dark caprock and talus. The shader adds a triplanar detail texture with bump on rock (so
+// cliffs aren't smooth), dune ripples, moving cloud shadows (Medium/High), and aerial perspective: exponential
+// height fog whose air light is bluer with depth and brighter toward the sun, thickening in overcast and rain.
+//
+// Terrain kinds live in TERRAIN_TYPES; add one with registerTerrain(kind, def) (see the built-in ones below).
 import * as THREE from '../vendor/three.module.js';
-import { SKY_SHARED } from './sky.js';
+import { SKY_SHARED, skyNoiseTexture, CLOUD_SHADOW_GLSL } from './sky.js';
 import { quality } from './quality.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -33,63 +42,350 @@ export function makeNoise(seed = 1) {
     for (let o = 0; o < oct; o++) { let r = 1 - Math.abs(n2(x * fr, z * fr)); r *= r * w; w = clamp(r * 2, 0, 1); f += amp * r; fr *= 2.1; amp *= 0.5; }
     return f;
   };
-  return { n2, fbm, ridged };
+  // domain warp: bends features so ranges curve and branch instead of following a grid
+  const W = [0, 0];
+  const warp = (x, z, amt = 0.6, oct = 3) => { W[0] = x + amt * fbm(x * 0.5 + 5.2, z * 0.5 + 1.3, oct); W[1] = z + amt * fbm(x * 0.5 - 3.7, z * 0.5 + 8.1, oct); return W; };
+  return { n2, fbm, ridged, warp };
 }
 
-// Lambert material with vertex colours and a long-range haze in the sky's fog colour.
-export function terrainMaterial(near = 900, far = 7500, max = 0.62) {
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true, fog: true });
+// ---- terrain shader: aerial perspective, triplanar detail + bump, cloud shadows ----
+// opts: detail (triplanar rock/grain texture with bump; Medium/High), ripple (dune ripples), strata (rock bands),
+// shadows (cloud shadows; Medium/High), instanced (props on the terrain: no detail), bump (metres).
+const TERRAIN_GLSL_FRAG_HEAD = `
+  varying vec3 vTWP; varying vec3 vTWN;
+  uniform sampler2D tSkyNoise; uniform vec2 uCloudOff; uniform float uCover, uOvercast, uNight, uRain, uFlash, uDusk;
+  uniform vec3 uSunDir, uSunCol, uZenith; uniform float uDens, uHazeMax;
+  ${CLOUD_SHADOW_GLSL}
+  vec4 triTex(vec3 p, vec3 w, float s) {
+    return texture2D(tSkyNoise, p.zy * s) * w.x + texture2D(tSkyNoise, p.xz * s) * w.y + texture2D(tSkyNoise, p.xy * s) * w.z;
+  }
+`;
+export function terrainMaterial(near = 900, far = 7500, max = 0.62, opts = {}) {
+  const L = quality().level, hi = L !== 'low';
+  const o = { detail: hi && !opts.instanced, shadows: hi, ripple: false, strata: 0.6, bump: 7, ...opts };
+  if (!hi) { o.detail = false; o.shadows = false; }
+  const m = new THREE.MeshLambertMaterial({ vertexColors: opts.vertexColors ?? true, fog: true, flatShading: !!opts.flatShading, side: opts.side ?? THREE.FrontSide });
   m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>',
-      `#ifdef USE_FOG
-         float hz = smoothstep(${near.toFixed(1)}, ${far.toFixed(1)}, vFogDepth) * ${max.toFixed(2)};
-         gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, hz);
-       #endif`);
+    Object.assign(sh.uniforms, {
+      tSkyNoise: { value: skyNoiseTexture() }, uCloudOff: SKY_SHARED.uCloudOff, uCover: SKY_SHARED.uCover,
+      uOvercast: SKY_SHARED.uOvercast, uNight: SKY_SHARED.uNight, uRain: SKY_SHARED.uRain, uFlash: SKY_SHARED.uFlash, uDusk: SKY_SHARED.uDusk,
+      uSunDir: SKY_SHARED.uSunDir, uSunCol: SKY_SHARED.uSunCol, uZenith: SKY_SHARED.uZenithLin,
+      uDens: { value: 1.15e-4 * (7500 / far) }, uHazeMax: { value: Math.max(max, 0.9) },
+    });
+    const defs = (o.detail ? '#define T_DETAIL\n' : '') + (o.shadows ? '#define T_SHADOW\n' : '') + (o.ripple ? '#define T_RIPPLE\n' : '');
+    sh.vertexShader = 'varying vec3 vTWP; varying vec3 vTWN;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 aw = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        aw = instanceMatrix * aw;
+      #endif
+        vTWP = (modelMatrix * aw).xyz; vTWN = normalize(mat3(modelMatrix) * objectNormal); }`);
+    sh.fragmentShader = defs + TERRAIN_GLSL_FRAG_HEAD + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float apexH = 0.0;
+        #ifdef T_DETAIL
+        {
+          vec3 tw = pow(abs(vTWN), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
+          float dist = length(vTWP - cameraPosition);
+          vec4 t1 = triTex(vTWP, tw, 1.0 / 60.0), t2 = triTex(vTWP, tw, 1.0 / 380.0);
+          float rock = smoothstep(0.8, 0.5, vTWN.y);
+          float fineK = 1.0 - smoothstep(1800.0, 5200.0, dist);
+          float grain = mix(0.5, t1.g, fineK);
+          apexH = mix(t2.r, t2.g, rock) * 0.55 + grain * 0.45 * (0.4 + 0.6 * rock);
+          float strata = 0.5 + 0.5 * sin(vTWP.y * 0.12 + t2.r * 7.0);
+          diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * apexH, 0.35 + 0.65 * rock);
+          diffuseColor.rgb *= mix(1.0, 0.86 + 0.24 * strata, rock * ${o.strata.toFixed(2)});
+          // forest canopy at a distance: dark, clumpy texture where the baked colour is dark and green
+          float Lm = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          float canopy = smoothstep(0.11, 0.05, Lm) * (1.0 - rock);
+          diffuseColor.rgb *= mix(1.0, 0.62 + 0.7 * t1.a * mix(0.5, t1.b, fineK), canopy);
+          #ifdef T_RIPPLE
+            float rp = sin(dot(vTWP.xz, vec2(0.15, 0.06)) + t2.r * 9.0) * (1.0 - rock);
+            apexH += rp * 0.35 * (1.0 - smoothstep(1500.0, 4000.0, dist));
+            diffuseColor.rgb *= 1.0 + rp * 0.03;
+          #endif
+        }
+        #endif`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        #ifdef T_DETAIL
+        {
+          vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
+          float hx = dFdx(apexH) * ${o.bump.toFixed(1)}, hy = dFdy(apexH) * ${o.bump.toFixed(1)};
+          vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
+          float det = dot(dpx, r1);
+          vec3 grad = sign(det) * (hx * r1 + hy * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }
+        #endif`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #ifdef T_SHADOW
+          reflectedLight.directDiffuse *= 1.0 - 0.6 * apexCloudShadow(vTWP);
+        #endif`)
+      .replace('#include <fog_fragment>', `#ifdef USE_FOG
+        {
+          // aerial perspective: optical depth through air whose density falls off with height
+          // moonlit land reads desaturated and blue (night vision), and dimmer at a distance
+          float lumN = dot(gl_FragColor.rgb, vec3(0.3, 0.59, 0.11));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, lumN * vec3(0.62, 0.72, 1.0) * 0.8, uNight * 0.7);
+          vec3 rv = vTWP - cameraPosition; float d = length(rv); vec3 rd = rv / max(d, 1e-3);
+          float b = 1.0 / 750.0;
+          float x = d * rd.y * b;
+          float f = abs(x) > 1e-3 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
+          float dens = uDens * (1.0 + 1.5 * uOvercast + 4.0 * uRain);
+          float od = dens * exp(-max(cameraPosition.y, 0.0) * b) * d * f * smoothstep(${(near * 0.3).toFixed(1)}, ${near.toFixed(1)}, d);
+          vec3 ext = 1.0 - exp(-od * vec3(0.8, 1.0, 1.28));                 // blue is scattered in first
+          float mu = dot(rd, normalize(uSunDir));
+          vec3 air = mix(fogColor, uZenith, 0.16 * (1.0 - uOvercast) * (1.0 - uNight));
+          // with a low sun, land toward it is backlit: the air in front of it is darker and less saturated than
+          // the glowing sky behind, so hills stand out as layered silhouettes instead of melting into the glow
+          float toward = clamp(dot(normalize(rd.xz + 1e-5), normalize(uSunDir.xz + 1e-5)) * 0.5 + 0.5, 0.0, 1.0);
+          float lumA = dot(air, vec3(0.3, 0.59, 0.11));
+          air = mix(air, vec3(lumA) * vec3(0.86, 0.84, 0.86), uDusk * 0.3) * (1.0 - uDusk * (0.25 + 0.35 * toward));
+          air += uSunCol * (pow(max(mu, 0.0), 6.0) * 0.3 + pow(max(mu, 0.0), 40.0) * 0.25) * (1.0 - uOvercast) * (1.0 - 0.8 * uNight) * (1.0 - 0.75 * uDusk);
+          air += vec3(0.55, 0.6, 0.8) * uFlash * 0.35;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, air, clamp(ext, 0.0, uHazeMax + 0.07 * uRain));
+        }
+        #endif`);
   };
-  m.customProgramCacheKey = () => `terrain-${near}-${far}-${max}`;
+  m.customProgramCacheKey = () => `terrain2-${near}-${far}-${max}-${o.detail}-${o.shadows}-${o.ripple}-${o.strata}-${o.bump}-${!!opts.flatShading}-${opts.vertexColors ?? true}`;
   return m;
 }
 
-// A displaced grid. height(x, z) in world metres; paint(x, y, z, slope, out) sets out (a THREE.Color).
-export function terrainPatch({ x0, z0, x1, z1, nx, nz, height, paint, base = -3 }) {
+// A displaced grid. height(x, z) in world metres; paint(x, y, z, slope, out, curv) sets out (a THREE.Color).
+// curv: how far the point sits below the mean of its neighbours (m): > 0 in hollows and gullies, < 0 on crests.
+// erode: { iters, talus (max drop per cell, as a slope), rate } runs thermal erosion on the grid before painting.
+// mat: options for terrainMaterial (ripple, strata, bump).
+export function terrainPatch({ x0, z0, x1, z1, nx, nz, height, paint, base = -3, erode = null, mat = {} }) {
   const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0, nx, nz);
   geo.rotateX(-Math.PI / 2);
   geo.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) pos.setY(i, base + height(pos.getX(i), pos.getZ(i)));
+  const pos = geo.attributes.position, W = nx + 1, n = pos.count;
+  const hs = new Float32Array(n);
+  for (let i = 0; i < n; i++) hs[i] = height(pos.getX(i), pos.getZ(i));
+  if (erode && erode.iters > 0) thermalErode(hs, W, nz + 1, (x1 - x0) / nx, erode);
+  for (let i = 0; i < n; i++) pos.setY(i, base + hs[i]);
   geo.computeVertexNormals();
-  const nrm = geo.attributes.normal, cols = new Float32Array(pos.count * 3), c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
+  const nrm = geo.attributes.normal, cols = new Float32Array(n * 3), c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
     const slope = 1 - nrm.getY(i);                 // 0 flat .. 1 vertical
-    paint(pos.getX(i), pos.getY(i) - base, pos.getZ(i), slope, c);
+    const ix = i % W, iz = (i / W) | 0;
+    const nb = (ix > 0 ? hs[i - 1] : hs[i]) + (ix < nx ? hs[i + 1] : hs[i]) + (iz > 0 ? hs[i - W] : hs[i]) + (iz < nz ? hs[i + W] : hs[i]);
+    paint(pos.getX(i), hs[i], pos.getZ(i), slope, c, nb * 0.25 - hs[i]);
     cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  const mesh = new THREE.Mesh(geo, terrainMaterial());
+  geo.deleteAttribute('uv');
+  const mesh = new THREE.Mesh(geo, terrainMaterial(900, 7500, 0.62, mat));
   mesh.receiveShadow = false; mesh.castShadow = false;
   return mesh;
+}
+
+// Thermal erosion: material on slopes steeper than the talus angle slides to the lower neighbour, leaving
+// scree aprons under cliffs and softening knife-edge noise spikes. In place on a W x H height grid.
+function thermalErode(h, W, H, cell, { iters = 6, talus = 0.75, rate = 0.3 } = {}) {
+  const T = talus * cell;
+  for (let it = 0; it < iters; it++) {
+    for (let z = 1; z < H - 1; z++) for (let x = 1; x < W - 1; x++) {
+      const i = z * W + x, hi = h[i];
+      let best = 0, bj = -1;
+      const a = hi - h[i - 1], b = hi - h[i + 1], c = hi - h[i - W], d = hi - h[i + W];
+      if (a > best) { best = a; bj = i - 1; } if (b > best) { best = b; bj = i + 1; }
+      if (c > best) { best = c; bj = i - W; } if (d > best) { best = d; bj = i + W; }
+      if (bj >= 0 && best > T) { const mv = (best - T) * rate * 0.5; h[i] -= mv; h[bj] += mv; }
+    }
+  }
 }
 
 const C = (h) => new THREE.Color(h);
 const mixC = (out, a, b, t) => out.copy(a).lerp(b, clamp(t, 0, 1));
 
-// Ring of far terrain around a circuit. kind: mountains | hills | dunes | mesas.
+// ---- terrain kinds ----
+// def: {
+//   palette(tint) -> object of THREE.Colors used by paint
+//   height(ctx) -> (x, z) => metres above the base (ctx: N, mask, s, R0, R1, cx, cz, snow, pal, tint, trees)
+//   paint(ctx) -> (x, y, z, slope, out, curv) => void
+//   erode: thermal erosion options or null;  mat: terrainMaterial options;  far: FAR_RANGES style for the sky
+//   trees: default forest set (a TREE_SETS key) or null; treeLine: metres (optional)
+// }
+export const TERRAIN_TYPES = {};
+export function registerTerrain(kind, def) { TERRAIN_TYPES[kind] = def; return def; }
+
+const TREE_SETS = {
+  pine: [0x2c4f2a, 0x24452a, 0x355a30, 0x2f5530],
+  broadleaf: [0x3f6b2a, 0x4d7a30, 0x35602a, 0x5b7f2f],
+  autumn: [0xc8531e, 0xe0a020, 0xa8331e, 0xb9702a, 0x6b7f2f, 0x8a5a24, 0xd88a22],
+  palm: [0x4f8a35, 0x3f7a2f, 0x5a9a3a],
+  tropical: [0x2f6b2a, 0x3a7d2e, 0x286024, 0x4a8a34],
+  scrub: [0x7a7f4a, 0x6b6a3e, 0x8a8050, 0x5f6a3a],
+  dry: [0x6b7a3a, 0x7a7a42, 0x5d6b33, 0x8a8a4a],
+  fynbos: [0x55663a, 0x4a5a36, 0x6d7552],
+};
+// Canopy colour of a forest seen from afar: the tree set's colours, darkened by the shade inside the wood.
+const CANOPY = { autumn: [0x45522a, 0x8a6a26, 0xb8822a, 0xa8501c, 0xc49a3a, 0x6a6a2c, 0x3a4a26] };
+const canopyColors = (set) => (CANOPY[set] || TREE_SETS[set] || TREE_SETS.broadleaf).map((h) => C(h).multiplyScalar(CANOPY[set] ? 0.7 : 0.55));
+
+registerTerrain('mountains', {
+  trees: 'pine', far: 'mountains', treeLine: 430,
+  erode: { iters: 7, talus: 0.8, rate: 0.35 },
+  mat: { strata: 0.7, bump: 9 },
+  palette: () => ({
+    meadow: C(0x4f6e2c), meadow2: C(0x627d34), forest: C(0x1f3320), forest2: C(0x2a3d24), alpine: C(0x7d7f4e), alpine2: C(0x8a7a50),
+    scree: C(0x8e8a82), rock: C(0x6e6a64), rockDark: C(0x4c4945), rockWarm: C(0x7d6f62), snow: C(0xf1f4f9), snowShade: C(0xd6dfec),
+  }),
+  height: ({ N, mask, s, R0, R1, cx, cz }) => (x, z) => {
+    const m = mask(x, z); if (m <= 0) return 0;
+    const far = smooth(R0, R1, Math.hypot(x - cx, z - cz));
+    const [wx, wz] = N.warp(x * s, z * s, 0.55, 3);
+    const massif = clamp(0.8 + 0.8 * N.fbm(x * s * 0.3 + 11, z * s * 0.3 - 4, 3), 0.55, 1.15);
+    const r = N.ridged(wx, wz, 7);
+    const v = Math.abs(N.fbm(wx * 0.4 + 21, wz * 0.4 - 9, 3));          // drainage: wide valleys between massifs
+    const valley = smooth(0.0, 0.17, v);
+    let h = (120 + 1900 * Math.pow(r, 1.5) * (0.55 + 0.7 * far)) * (0.55 + 0.45 * valley) * massif;
+    // gullies down the flanks: V-shaped channels between finer ridges
+    const g = N.ridged(wx * 3.1 + 40, wz * 3.1, 3);
+    h -= 55 * (1 - g) * smooth(150, 650, h);
+    return m * Math.max(20, h);
+  },
+  paint: ({ N, snow, pal: p }) => (x, y, z, slope, out, curv) => {
+    const v = N.fbm(x * 0.004, z * 0.004, 3);
+    const tl = 420 + v * 160 + N.fbm(x * 0.0011, z * 0.0011, 2) * 120;       // ragged tree line
+    mixC(out, p.meadow, p.meadow2, 0.5 + v);
+    // dark conifer forest on the lower slopes, broken by clearings and avalanche tracks
+    const wood = smooth(tl + 30, tl - 50, y) * smooth(-0.22, -0.02, N.fbm(x * 0.0026 + 7, z * 0.0026, 4)) * (1 - smooth(0.42, 0.6, slope)) * smooth(-20, 40, y);
+    out.lerp(mixC(out.clone(), p.forest, p.forest2, 0.5 + N.n2(x * 0.01, z * 0.01)), wood * 0.95);
+    // alpine grass above the trees, browner higher up
+    out.lerp(mixC(p.alpine.clone(), p.alpine, p.alpine2, smooth(tl, tl + 300, y)), smooth(tl - 20, tl + 70, y) * (1 - wood));
+    // scree and talus: moderately steep ground and hollows at the foot of cliffs
+    const talus = smooth(0.16, 0.34, slope) * (1 - smooth(0.5, 0.65, slope)) * smooth(tl - 150, tl + 50, y);
+    out.lerp(p.scree, talus * (0.55 + 0.45 * smooth(-4, 6, curv)));
+    // bare rock on steep faces, banded like bedding planes, warmer where it has weathered
+    const rockK = smooth(0.34, 0.55, slope) + smooth(tl + 420, tl + 700, y) * 0.35;
+    const band = 0.5 + 0.5 * Math.sin(y * 0.085 + N.n2(x * 0.003, z * 0.003) * 4);
+    const rc = mixC(out.clone(), p.rockDark, p.rock, 0.35 + 0.65 * band).lerp(p.rockWarm, smooth(0.1, 0.5, N.fbm(x * 0.002 + 3, z * 0.002, 2)) * 0.5);
+    out.lerp(rc, clamp(rockK, 0, 1));
+    if (snow) {
+      // snow by altitude, thinning on steep ground; blown off convex ridges, deep in gullies and hollows
+      const wind = N.fbm(x * 0.006 + 17, z * 0.006 - 5, 3) * 140;
+      const line = 610 + N.fbm(x * 0.0012 + 4, z * 0.0012, 2) * 160;
+      let sk = smooth(line - 40, line + 90, y + wind) * (1 - smooth(0.48, 0.72, slope));
+      sk *= 1 - 0.55 * smooth(-2, -12, curv) * smooth(0.25, 0.45, slope);
+      sk = Math.max(sk, smooth(line - 280, line - 80, y + wind) * smooth(2, 12, curv) * (1 - smooth(0.4, 0.65, slope)));
+      sk = Math.max(sk, smooth(line + 120, line + 260, y) * (1 - smooth(0.62, 0.8, slope)) * 0.9);   // plastered high faces
+      out.lerp(mixC(p.snow.clone(), p.snowShade, p.snow, 0.5 + 0.5 * (1 - slope)), clamp(sk, 0, 1));
+    }
+    out.multiplyScalar(0.94 + v * 0.14);
+  },
+});
+
+registerTerrain('hills', {
+  far: 'hills',
+  erode: { iters: 3, talus: 0.9, rate: 0.3 },
+  mat: { strata: 0.3, bump: 5 },
+  palette: (tint) => ({ low: tint.clone().offsetHSL(0, 0.02, -0.05), mid: tint.clone(), field: tint.clone().offsetHSL(0.015, 0.05, 0.06),
+    rock: tint.clone().lerp(C(0x7a7268), 0.6), high: tint.clone().offsetHSL(0, -0.05, 0.05) }),
+  height: ({ N, mask, s }) => (x, z) => {
+    const m = mask(x, z); if (m <= 0) return 0;
+    const [wx, wz] = N.warp(x * s * 0.9, z * s * 0.9, 0.5, 3);
+    const f = N.fbm(wx, wz, 6) * 0.5 + 0.5;
+    const r = N.ridged(wx * 2.4, wz * 2.4, 5);                          // spurs and side valleys
+    const valley = smooth(0.0, 0.14, Math.abs(N.fbm(wx * 0.6 + 13, wz * 0.6, 3)));
+    return m * (25 + 450 * Math.pow(f, 1.3) * (0.65 + 0.55 * r) * (0.45 + 0.55 * valley) + 22 * N.fbm(x * s * 9, z * s * 9, 3));
+  },
+  paint: ({ N, pal: p, trees }) => {
+    const canopy = canopyColors(trees);
+    const forested = ['autumn', 'broadleaf', 'pine', 'palm', 'tropical'].includes(trees);   // hills under continuous woodland
+    return (x, y, z, slope, out, curv) => {
+      const v = N.fbm(x * 0.004, z * 0.004, 3) * 0.5;
+      mixC(out, p.low, p.mid, smooth(10, 220, y) + v * 0.4);
+      out.lerp(p.high, smooth(220, 600, y) * 0.5);
+      // a patchwork of open fields on gentle ground
+      const cell = N.n2(Math.floor(x / 140) * 1.7, Math.floor(z / 110) * 1.3);
+      out.lerp(p.field, (0.5 + 0.5 * cell) * 0.45 * (1 - smooth(0.06, 0.18, slope)) * (1 - smooth(120, 300, y)));
+      // woods: dense, dark, coloured by the trees that grow here; they follow the valleys and steeper sides
+      const w = smooth(-0.32, -0.1, N.fbm(x * 0.0022 + 9, z * 0.0022, 4) + smooth(0.08, 0.3, slope) * 0.12 + clamp(curv, -6, 6) * 0.008);
+      const ci = (N.fbm(x * 0.005 + 31, z * 0.005, 2) * 0.9 + 0.5) * (canopy.length - 1);
+      const i0 = clamp(Math.floor(ci), 0, canopy.length - 1), i1 = Math.min(canopy.length - 1, i0 + 1);
+      const cc = mixC(out.clone(), canopy[i0], canopy[i1], ci - i0);
+      out.lerp(cc, (forested ? 0.55 + 0.45 * w : w) * 0.92 * (1 - smooth(0.42, 0.6, slope)));
+      out.lerp(p.rock, smooth(0.32, 0.55, slope));
+      out.multiplyScalar(0.94 + v * 0.18);
+    };
+  },
+});
+
+registerTerrain('dunes', {
+  trees: null, far: 'dunes',
+  erode: null,
+  mat: { ripple: true, strata: 0, bump: 4 },
+  palette: (tint) => ({ flat: tint.clone().offsetHSL(0, -0.08, -0.1), mid: tint.clone(), crest: tint.clone().offsetHSL(0, -0.04, 0.07),
+    lee: tint.clone().offsetHSL(0.005, 0.06, -0.07), gravel: tint.clone().lerp(C(0x8a7a66), 0.5) }),
+  height: ({ N, mask, s }) => (x, z) => {
+    const m = mask(x, z); if (m <= 0) return 0;
+    // transverse dunes: long gentle windward slope, a sharp crest, a short steep slip face; crests snake and fork
+    const w = N.fbm(x * s * 0.45, z * s * 0.45, 3) * 1100;
+    const ph = (x * 0.8 + z * 0.35 + w) / 620;
+    const pf = ph - Math.floor(ph);
+    const prof = pf < 0.78 ? Math.pow(pf / 0.78, 1.7) : Math.pow(1 - (pf - 0.78) / 0.22, 1.25);
+    // a smaller set crossing at an angle (linked and star-like dunes)
+    const ph2 = (x * -0.3 + z * 0.9 + w * 0.6) / 410, pf2 = ph2 - Math.floor(ph2);
+    const prof2 = pf2 < 0.75 ? Math.pow(pf2 / 0.75, 1.6) : Math.pow(1 - (pf2 - 0.75) / 0.25, 1.2);
+    const amp = 70 + 150 * clamp(N.fbm(x * s * 1.3 + 4, z * s * 1.3, 3) + 0.55, 0, 1.2);
+    return m * (12 + amp * (prof * 0.8 + prof2 * 0.28) * (0.5 + 0.5 * smooth(-0.2, 0.3, N.fbm(x * s * 0.7 - 9, z * s * 0.7, 2))));
+  },
+  paint: ({ N, pal: p }) => (x, y, z, slope, out, curv) => {
+    const v = N.fbm(x * 0.005, z * 0.005, 3) * 0.5;
+    mixC(out, p.flat, p.mid, smooth(8, 70, y) + v * 0.4);
+    out.lerp(p.gravel, (1 - smooth(10, 45, y)) * 0.45);                        // pebbly interdune flats
+    out.lerp(p.crest, smooth(-1, -6, curv) * 0.7);                              // sunlit crests
+    out.lerp(p.lee, smooth(0.25, 0.45, slope) * 0.6);                           // steep slip faces
+    out.multiplyScalar(0.95 + v * 0.12);
+  },
+});
+
+registerTerrain('mesas', {
+  trees: 'scrub', far: 'mesas',
+  erode: { iters: 2, talus: 1.3, rate: 0.25 },
+  mat: { strata: 1, bump: 7 },
+  palette: (tint) => ({ floor: C(0xb07a4a), mid: tint.clone(), cap: C(0x5e3a26), cream: C(0xd7b48a), red: tint.clone().offsetHSL(0, 0.05, -0.04),
+    dark: tint.clone().offsetHSL(0, 0.04, -0.14), talus: C(0xa06a44), scrub: C(0x6f6e3e) }),
+  height: ({ N, mask, s }) => (x, z) => {
+    const m = mask(x, z); if (m <= 0) return 0;
+    const [wx, wz] = N.warp(x * s * 1.2, z * s * 1.2, 0.35, 3);
+    const f = N.fbm(wx, wz, 5) + 0.15;
+    const plateau = smooth(0.02, 0.07, f) * 230 + smooth(0.22, 0.26, f) * 120;  // two cliff bands
+    const apron = smooth(-0.1, 0.03, f) * 45;                                    // talus slopes at the foot
+    const benches = Math.round((N.fbm(x * 0.004, z * 0.004, 2) + 0.5) * 3) * 6 * smooth(0.04, 0.08, f);
+    return m * (Math.max(plateau, apron) + benches + 9 * N.fbm(x * s * 8, z * s * 8, 3));
+  },
+  paint: ({ N, pal: p }) => (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.004, z * 0.004, 3) * 0.5;
+    mixC(out, p.floor, p.mid, smooth(5, 80, y) + v * 0.4);
+    out.lerp(p.scrub, (1 - smooth(4, 30, y)) * smooth(-0.1, 0.25, N.fbm(x * 0.01, z * 0.01, 3)) * 0.45);   // scrubby flats
+    out.lerp(p.talus, smooth(0.12, 0.3, slope) * (1 - smooth(0.42, 0.6, slope)) * 0.8);
+    // cliffs: red, cream and dark strata in level beds, the top bed a dark resistant caprock
+    const cliff = smooth(0.38, 0.6, slope);
+    const yy = y + N.n2(x * 0.004, z * 0.004) * 6;
+    const bed = (yy / 13) - Math.floor(yy / 13), idx = Math.floor(yy / 13) % 4;
+    const sc = [p.red, p.cream, p.dark, p.red][idx < 0 ? idx + 4 : idx];
+    const capK = smooth(0.5, 0.95, bed) * (smooth(215, 228, y) * (1 - smooth(236, 245, y)) + smooth(338, 345, y));
+    out.lerp(sc, cliff * 0.85).lerp(p.cap, cliff * capK * 0.8);
+    out.multiplyScalar(0.94 + v * 0.16);
+  },
+});
+
+// Ring of far terrain around a circuit. kind: a TERRAIN_TYPES key (mountains | hills | dunes | mesas | ...).
 // waterSide: the side kept open for sea or lake. colour: the theme's backdrop tint.
 // Also scatters forests (by theme), rock outcrops and ledges, small villages whose windows light up at night and
 // two communication masts with blinking beacons on the surface (pass decor: false to skip; trees: a TREE_SETS
 // key or null to override the theme's choice). The mesh gets heightAt(x, z) (the drawn surface; -Infinity off
-// the grid) and noiseHeight(x, z); mesh.userData.decor reports counts.
+// the grid) and noiseHeight(x, z); mesh.userData.decor reports counts. Also sets the sky's distant ranges.
 export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSide, seed = 7, seg = 300, trees, decor }) {
+  const def = TERRAIN_TYPES[kind];
+  if (!def) return null;
   const N = makeNoise(seed);
   const R0 = span * 0.5 + 900, R1 = R0 + 3200;
-  const tint = C(color);
-  const pal = {
-    mountains: { low: C(0x4f5f3a), mid: tint.clone(), rock: C(0x6e6a64), high: C(0x8d8a86), snow: C(0xf3f6fa) },
-    hills: { low: tint.clone().offsetHSL(0, 0.02, -0.06), mid: tint.clone(), rock: tint.clone().lerp(C(0x7a7268), 0.6), high: tint.clone().offsetHSL(0, -0.05, 0.05), snow: null },
-    dunes: { low: tint.clone().offsetHSL(0, 0, -0.08), mid: tint.clone(), rock: tint.clone().offsetHSL(0.01, 0.05, -0.12), high: tint.clone().offsetHSL(0, -0.05, 0.08), snow: null },
-    mesas: { low: C(0xb07a4a), mid: tint.clone(), rock: tint.clone().offsetHSL(0, 0.05, -0.1), high: C(0xc9935c), snow: null },
-  }[kind] || null;
-  if (!pal) return null;
+  const tint = C(color ?? 0x7a7a6a);
+  const pal = def.palette(tint);
+  const tk = trees === undefined ? inferTrees(kind, color, def) : trees;
 
   const openSide = (x, z) => {
     const a = Math.atan2(z - cz, x - cx), ca = Math.cos(a), sa = Math.sin(a);
@@ -103,59 +399,19 @@ export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSid
     const r = Math.hypot(x - cx, z - cz);
     return smooth(R0, R0 + 700, r) * (1 - smooth(R1 - 500, R1, r)) * (1 - openSide(x, z));
   };
-  const s = 1 / 900;   // feature scale
-  let H;
-  if (kind === 'mountains') H = (x, z) => { const m = mask(x, z); if (m <= 0) return 0; const r = N.ridged(x * s, z * s, 6); return m * (60 + 820 * Math.pow(r, 1.6) * (0.6 + 0.6 * smooth(R0, R1, Math.hypot(x - cx, z - cz)))); };
-  else if (kind === 'hills') H = (x, z) => {
-    const m = mask(x, z); if (m <= 0) return 0;
-    const f = N.fbm(x * s * 0.9, z * s * 0.9, 6) * 0.5 + 0.5;
-    const r = N.ridged(x * s * 2.2, z * s * 2.2, 5);                 // spurs and valleys
-    return m * (25 + 430 * Math.pow(f, 1.3) * (0.7 + 0.5 * r) + 25 * N.fbm(x * s * 9, z * s * 9, 3));
-  };
-  else if (kind === 'dunes') H = (x, z) => {
-    const m = mask(x, z); if (m <= 0) return 0;
-    const w = N.fbm(x * s * 0.6, z * s * 0.6, 3) * 900;
-    const ph = (x * 0.7 + z * 0.3 + w) / 260;
-    const crest = Math.pow(Math.abs(Math.sin(ph * Math.PI)), 0.6) * (Math.sin(ph * Math.PI * 2 + 1) * 0.25 + 1);   // sharp crest, soft lee
-    return m * (15 + 130 * crest * (0.6 + 0.6 * (N.fbm(x * s * 1.7, z * s * 1.7, 3) + 0.5)));
-  };
-  else H = (x, z) => {
-    const m = mask(x, z); if (m <= 0) return 0;
-    const f = N.fbm(x * s * 1.2, z * s * 1.2, 5) + 0.15;
-    const plateau = smooth(0.02, 0.09, f) * 230 + smooth(0.22, 0.27, f) * 120;   // two cliff bands
-    return m * (plateau + 10 * N.fbm(x * s * 8, z * s * 8, 3));
-  };
-  const snowLine = 560;
-  const paint = (x, y, z, slope, out) => {
-    const v = N.fbm(x * 0.004, z * 0.004, 3) * 0.5;               // patchy variation
-    mixC(out, pal.low, pal.mid, smooth(10, 220, y) + v * 0.4);
-    if (pal.high) out.lerp(pal.high, smooth(220, 600, y) * 0.6);
-    out.lerp(pal.rock, smooth(0.18, 0.45, slope));                    // steep ground shows rock
-    if (kind === 'mesas') {                                          // horizontal strata on cliffs
-      const band = 0.5 + 0.5 * Math.sin(y * 0.22 + N.n2(x * 0.01, z * 0.01) * 2);
-      out.multiplyScalar(lerp(1, 0.78 + band * 0.3, smooth(0.2, 0.5, slope)));
-    }
-    if (kind === 'hills') {                                          // woodland patches and lighter open fields
-      const wood = smooth(-0.05, 0.12, N.fbm(x * 0.0022 + 9, z * 0.0022, 4));
-      out.multiplyScalar(lerp(1.08, 0.72, wood * (1 - smooth(0.3, 0.55, slope))));
-    }
-    if (kind === 'dunes') out.multiplyScalar(0.9 + 0.12 * Math.sin((x * 0.7 + z * 0.3) * 0.35));  // wind ripples
-    if (pal.snow && snow) {
-      out.lerp(pal.snow, smooth(snowLine + v * 160, snowLine + 120 + v * 160, y) * (1 - smooth(0.35, 0.6, slope)));
-      // soft snowfields lower down: drifts lying in hollows and on gentle north-ish slopes, feathered edges
-      const drift = smooth(0.02, 0.22, N.fbm(x * 0.0028 + 17, z * 0.0028 - 5, 4)) * smooth(360, 500, y) * (1 - smooth(0.25, 0.5, slope));
-      out.lerp(pal.snow, drift * 0.85);
-    }
-    out.multiplyScalar(0.93 + v * 0.18);
-  };
-  const mesh = terrainPatch({ x0: cx - R1, z0: cz - R1, x1: cx + R1, z1: cz + R1, nx: seg, nz: seg, height: H, paint, base: -14 });
+  const ctx = { N, mask, s: 1 / 900, R0, R1, cx, cz, snow, pal, tint, trees: tk, kind };
+  const H = def.height(ctx);
+  const paint = def.paint(ctx);
+  const mesh = terrainPatch({ x0: cx - R1, z0: cz - R1, x1: cx + R1, z1: cz + R1, nx: seg, nz: seg, height: H, paint, base: -14,
+    erode: def.erode ? { ...def.erode, iters: Math.round(def.erode.iters * (seg >= 200 ? 1 : 0.6)) } : null, mat: def.mat });
   mesh.name = 'backdrop';
   scene.add(mesh);
   // Height of the rendered surface (exact on the triangles), and the smooth noise height it came from.
   mesh.heightAt = gridSampler(mesh.geometry, cx - R1, cz - R1, (2 * R1) / seg, (2 * R1) / seg, seg);
   mesh.noiseHeight = (x, z) => -14 + H(x, z);
   mesh.userData.heightAt = mesh.heightAt;
-  if (decor !== false) mesh.userData.decor = decorateBackdrop(scene, mesh, { kind, color, snow, cx, cz, R0, R1, mask, N, trees, seed });
+  SKY_SHARED.sky?.setFarRange?.(def.far ?? kind, waterSide);
+  if (decor !== false) mesh.userData.decor = decorateBackdrop(scene, mesh, { kind, color, snow, cx, cz, R0, R1, mask, N, trees: tk, seed, treeLine: def.treeLine });
   return mesh;
 }
 
@@ -242,18 +498,9 @@ export function buildGlows(scene, points, { grow = 0.002, fade = [900, 7500] } =
   return m;
 }
 
-// Lambert with instance colours and the same long-range haze as the far terrain (trees, rocks, houses on it).
+// Lambert with instance colours and the same aerial perspective as the far terrain (trees, rocks, houses on it).
 function hazeLambert(o = {}) {
-  const m = new THREE.MeshLambertMaterial({ fog: true, ...o });
-  m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>',
-      `#ifdef USE_FOG
-         float hz = smoothstep(900.0, 7500.0, vFogDepth) * 0.62;
-         gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, hz);
-       #endif`);
-  };
-  m.customProgramCacheKey = () => 'haze-lambert-' + (o.vertexColors ? 'v' : '') + (o.flatShading ? 'f' : '');
-  return m;
+  return terrainMaterial(900, 7500, 0.62, { instanced: true, vertexColors: !!o.vertexColors, flatShading: !!o.flatShading, side: o.side, strata: 0 });
 }
 
 // Merge simple indexed geometries (position + normal), giving each piece a flat vertex colour.
@@ -278,16 +525,6 @@ function mergeColored(parts) {
   return out;
 }
 
-const TREE_SETS = {
-  pine: [0x2c4f2a, 0x24452a, 0x355a30, 0x2f5530],
-  broadleaf: [0x3f6b2a, 0x4d7a30, 0x35602a, 0x5b7f2f],
-  autumn: [0xc8531e, 0xe0a020, 0xa8331e, 0xb9702a, 0x6b7f2f, 0x8a5a24, 0xd88a22],
-  palm: [0x4f8a35, 0x3f7a2f, 0x5a9a3a],
-  tropical: [0x2f6b2a, 0x3a7d2e, 0x286024, 0x4a8a34],
-  scrub: [0x7a7f4a, 0x6b6a3e, 0x8a8050, 0x5f6a3a],
-  dry: [0x6b7a3a, 0x7a7a42, 0x5d6b33, 0x8a8a4a],
-  fynbos: [0x55663a, 0x4a5a36, 0x6d7552],
-};
 function treeGeometry(kind, low = false) {
   const trunk = [0.32, 0.24, 0.17], leaf = [1, 1, 1];
   if (low) {
@@ -304,16 +541,14 @@ function treeGeometry(kind, low = false) {
   if (kind === 'scrub' || kind === 'fynbos' || kind === 'dry') return mergeColored([[new THREE.IcosahedronGeometry(2.4, 0).scale(1.3, 0.75, 1.3).translate(0, 1.2, 0), leaf], [new THREE.IcosahedronGeometry(1.6, 0).scale(1.2, 0.8, 1.2).translate(1.6, 1.0, 0.6), leaf]]);
   return mergeColored([[cyl(0.4, 0.6, 6, 3), trunk], [new THREE.IcosahedronGeometry(5, 0).scale(1, 0.85, 1).translate(0, 9, 0), leaf], [new THREE.IcosahedronGeometry(3.4, 0).translate(2.4, 7.5, 1.2), leaf]]);
 }
-function inferTrees(kind, color) {
-  if (kind === 'mountains') return 'pine';
-  if (kind === 'dunes') return null;
-  if (kind === 'mesas') return 'scrub';
+function inferTrees(kind, color, def) {
+  if (kind !== 'hills') return def && 'trees' in def ? def.trees : null;
   return { 0x3c7a3a: 'palm', 0x7b6a3a: 'autumn', 0x9a7b4f: 'dry', 0x6b7058: 'fynbos' }[color] || 'broadleaf';
 }
 
 // Forests, rock outcrops, villages with lit windows and communication masts with beacons, scattered on the
 // backdrop's surface. Scales with the graphics level. Returns counts and the meshes it added.
-function decorateBackdrop(scene, mesh, { kind, color, cx, cz, R0, R1, mask, N, trees, seed }) {
+function decorateBackdrop(scene, mesh, { kind, color, cx, cz, R0, R1, mask, N, trees, seed, treeLine }) {
   const lvl = quality().level, L = lvl === 'low' ? 0 : lvl === 'medium' ? 1 : 2;
   const hAt = mesh.heightAt;
   let s0 = (seed * 2654435761) >>> 0 || 7;
@@ -334,7 +569,7 @@ function decorateBackdrop(scene, mesh, { kind, color, cx, cz, R0, R1, mask, N, t
     const kinds = mix ? [tk, mix[0]] : [tk];
     const inst = kinds.map((k) => new THREE.InstancedMesh(treeGeometry(k === 'tropical' ? 'broadleaf' : k, L < 2), hazeLambert({ vertexColors: true, flatShading: true }), want));
     const cnt = kinds.map(() => 0);
-    const tline = kind === 'mountains' ? 430 : 9999;
+    const tline = treeLine ?? 9999;
     let n = 0;
     // two thirds of the trees grow in dense woods around seed points, the rest are scattered singly
     let wood = null, woodLeft = 0;
@@ -563,4 +798,250 @@ export function buildRockyHill(scene, x0, z0, r, h, flatR, color = 0x9a7b4f, see
   const mesh = terrainPatch({ x0: x0 - r - 20, z0: z0 - r - 20, x1: x0 + r + 20, z1: z0 + r + 20, nx: 90, nz: 90, height, paint, base: -2 });
   scene.add(mesh);
   return { mesh, top: h - 2 };
+}
+
+// =====================================================================================================
+// Landforms for the fjord, Andes, savanna and Aegean circuits. Each is its own function, called from
+// landmarks.js (the theme's backdrop kind is not one buildBackdrop knows, so the ring backdrop is skipped
+// there). All take the circuit bounds { minX, maxX, minZ, maxZ, cx, cz, span, WALL } as b, and return the mesh
+// with heightAt(x, z) (the drawn surface, -Infinity off the grid).
+// =====================================================================================================
+
+// A terrain patch over a rectangle, with a height sampler that matches its triangles exactly.
+function sampledPatch(scene, x0, z0, x1, z1, nx, nz, height, paint, base, name) {
+  const mesh = terrainPatch({ x0, z0, x1, z1, nx, nz, height, paint, base });
+  mesh.name = name;
+  scene.add(mesh);
+  const dx = (x1 - x0) / nx, dz = (z1 - z0) / nz;
+  const pos = mesh.geometry.attributes.position.array, W = nx + 1;
+  mesh.heightAt = (x, z) => {
+    const gx = (x - x0) / dx, gz = (z - z0) / dz;
+    const ix = Math.floor(gx), iz = Math.floor(gz);
+    if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) return -Infinity;
+    const u = gx - ix, v = gz - iz;
+    const ha = pos[(iz * W + ix) * 3 + 1], hb = pos[((iz + 1) * W + ix) * 3 + 1], hc = pos[((iz + 1) * W + ix + 1) * 3 + 1], hd = pos[(iz * W + ix + 1) * 3 + 1];
+    return u + v <= 1 ? ha + u * (hd - ha) + v * (hb - ha) : hc + (1 - u) * (hb - hc) + (1 - v) * (hd - hc);
+  };
+  mesh.noiseHeight = (x, z) => base + height(x, z);
+  return mesh;
+}
+const segFor = (seg) => Math.max(120, Math.min(300, seg || 240));
+
+// ---- Fjord: the circuit sits on a shelf of flat land between near-vertical dark cliffs (north, closing in to
+// the water east and west of the shelf) and a fjord of still water to the south, with another wall of cliffs
+// rising straight out of the water on the far side. Rounded, snowy plateaus with ridged summits on top.
+// Returns { mesh, shoreZ, farZ, edgeZ(x) } (edgeZ: where the north cliffs start at a given x).
+export function buildFjordWalls(scene, b, { seed = 31, seg } = {}) {
+  const N = makeNoise(seed);
+  const shoreZ = b.maxZ + b.WALL + 70;                 // world.js puts the water's edge here (waterSide south)
+  const farZ = shoreZ + 980;                           // the far wall of the fjord
+  const x0 = b.cx - 5200, x1 = b.cx + 5200, z0 = b.minZ - 3400, z1 = farZ + 3000;
+  // the north cliffs' foot: behind the shelf, swinging down to the waterline beyond its east and west ends
+  const edgeZ = (x) => {
+    const out = smooth(b.maxX + 120, b.maxX + 760, x) + smooth(-(b.minX - 120), -(b.minX - 760), -x);
+    return lerp(b.minZ - b.WALL - 150, shoreZ - 25, clamp(out, 0, 1)) + N.fbm(x * 0.004, 1.3, 3) * 60;
+  };
+  // a cliff profile: a sheer face of ~520 m over ~170 m, then a rounded shoulder up to the plateau
+  const wallH = (d, x, z) => {
+    if (d <= 0) return 0;
+    const face = Math.pow(smooth(0, 170 + 60 * N.n2(x * 0.003, z * 0.003), d), 0.7) * 520;
+    const shoulder = smooth(120, 900, d) * 330;
+    const peaks = N.ridged(x * 0.0011, z * 0.0011, 5) * 520 * smooth(300, 1500, d);
+    const gully = 1 - 0.18 * Math.pow(Math.abs(N.n2(x * 0.006, 4.2)), 0.5) * (1 - smooth(0, 400, d));   // vertical ribs
+    return (face + shoulder + peaks) * gully;
+  };
+  const height = (x, z) => {
+    const dEnd = Math.abs(x - b.cx) - 4300;            // far east and west the fjord bends out of sight
+    if (z > shoreZ + 40) {                             // far wall, rising straight out of the water
+      const dS = z - (farZ + N.fbm(x * 0.0016, 7.7, 4) * 160);
+      return Math.max(dS > 0 ? wallH(dS, x, z) * 1.08 : -12, dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12);
+    }
+    const dN = edgeZ(x) - z;
+    if (z > shoreZ - 25 && dN < 0) return dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12;
+    return Math.max(wallH(dN, x, z), dEnd > 0 ? wallH(dEnd * 1.6, x, z) : 0);
+  };
+  const rock = C(0x5d6166), rockDark = C(0x45494e), moss = C(0x4a6638), spruce = C(0x2a4430), heath = C(0x6e6846), snow = C(0xeef3f8), wet = C(0x34383c);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.005, z * 0.005, 3);
+    mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss and heath higher
+    out.lerp(heath, smooth(380, 640, y) * 0.7);
+    out.lerp(rock, smooth(0.2, 0.42, slope));                               // steep: bare rock
+    out.lerp(rockDark, smooth(0.5, 0.8, slope) * (0.5 + 0.5 * N.n2(x * 0.02, z * 0.01)));
+    out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.7);   // wet streaks
+    const sl = 900 + v * 220;                                               // snow on the summits, patches on the plateau
+    out.lerp(snow, smooth(sl, sl + 80, y) * (1 - smooth(0.3, 0.5, slope)));
+    out.lerp(snow, smooth(0.12, 0.3, N.fbm(x * 0.003 + 5, z * 0.003, 4)) * smooth(620, 760, y) * (1 - smooth(0.2, 0.4, slope)) * 0.85);
+    // horizontal rock bands and moss on ledges break up the faces
+    out.multiplyScalar(lerp(1, 0.86 + 0.24 * (0.5 + 0.5 * Math.sin(y * 0.09 + N.n2(x * 0.01, z * 0.01) * 2)), smooth(0.4, 0.7, slope)));
+    if (y < 1) out.copy(rockDark);
+    out.multiplyScalar(0.9 + v * 0.16);
+  };
+  const s = segFor(seg);
+  const mesh = sampledPatch(scene, x0, z0, x1, z1, s, Math.round(s * (z1 - z0) / (x1 - x0)), height, paint, -3, 'fjord-walls');
+  return { mesh, shoreZ, farZ, edgeZ };
+}
+
+// ---- Andes: a cluster of sheer granite spires above a glacier, standing across a lake. The needles rise from
+// a broad massif; the glacier fills the basin in front of them and flows down toward the water.
+// (gx, gz): centre of the massif; toward: unit [x, z] from the massif to the circuit.
+// Returns { mesh, spires: [[x, z, h, r]], glacier: { x, z } }.
+export function buildGraniteSpires(scene, gx, gz, { seed = 41, seg, toward = [0, 1] } = {}) {
+  const N = makeNoise(seed);
+  let s0 = (seed * 7919) >>> 0;
+  const rnd = () => ((s0 = (Math.imul(s0, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const tx = toward[0], tz = toward[1], px = -tz, pz = tx;
+  const spires = [];
+  for (let k = 0; k < 9; k++) {                       // needles in a rough line across the view, tallest mid-way
+    const along = (k - 4) * 330 + (rnd() - 0.5) * 140, back = (rnd() - 0.5) * 300 + Math.abs(k - 4) * 60;
+    const h = 1500 - Math.abs(k - 4) * 150 + rnd() * 260;
+    spires.push([gx + px * along - tx * back, gz + pz * along - tz * back, h, 120 + rnd() * 70]);
+  }
+  const height = (x, z) => {
+    const dx = x - gx, dz = z - gz;
+    const along = dx * px + dz * pz, out = dx * tx + dz * tz;          // out > 0: toward the circuit
+    const r = Math.hypot(along / 2.4, out * (out > 0 ? 1.0 : 0.7));
+    let h = 980 * Math.pow(1 - smooth(200, 2300, r), 1.3) + N.ridged(x * 0.0012, z * 0.0012, 5) * 260 * (1 - smooth(800, 2600, r));
+    // the glacier basin: a smooth, gently tilted ice surface cut into the front of the massif
+    const gb = 1 - smooth(300, 1300, Math.hypot((along - 80) / 1.5, out - 700));
+    h = lerp(h, 150 + 760 * (1 - smooth(100, 1500, out)) + N.fbm(x * 0.004, z * 0.004, 3) * 25, gb * 0.9);
+    for (const [sx, sz, sh, sr] of spires) {
+      const d = Math.hypot(x - sx, z - sz);
+      if (d > sr * 3.2) continue;
+      const jag = 1 + 0.35 * N.n2(Math.atan2(z - sz, x - sx) * 2.5 + sx, sh * 0.01);
+      const k = 1 - smooth(0, sr * 2.6 * jag, d);
+      h = Math.max(h, 700 + (sh - 700) * Math.pow(k, 1.6) + N.ridged(x * 0.01, z * 0.01, 3) * 40 * k);
+    }
+    return Math.max(0, h) * (1 - smooth(3400, 4000, Math.hypot(dx, dz)));
+  };
+  const granite = C(0x8c8a86), graniteDark = C(0x5c5a58), ice = C(0xdce9f0), iceBlue = C(0x9fcfe0), snow = C(0xf4f7fa), scree = C(0x7d7466), steppe = C(0x8a7a58);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.006, z * 0.006, 3);
+    mixC(out, steppe, scree, smooth(40, 300, y) + v * 0.4);
+    out.lerp(granite, smooth(0.25, 0.5, slope));
+    out.lerp(graniteDark, smooth(0.55, 0.85, slope) * (0.4 + 0.6 * (0.5 + N.n2(x * 0.03, y * 0.02))));
+    out.lerp(snow, smooth(650 + v * 120, 760 + v * 120, y) * (1 - smooth(0.35, 0.62, slope)));
+    // glacier: white ice with blue crevasse bands across the flow, darker moraine along its edges
+    const dx = x - gx, dz = z - gz, along = dx * px + dz * pz, outD = dx * tx + dz * tz;
+    const gb = 1 - smooth(300, 1250, Math.hypot((along - 80) / 1.5, outD - 700));
+    if (gb > 0.01 && slope < 0.55) {
+      const crev = smooth(0.6, 0.95, Math.abs(Math.sin(outD * 0.045 + N.n2(along * 0.01, 2.0) * 3)));
+      const c = ice.clone().lerp(iceBlue, crev * 0.55);
+      out.lerp(c, smooth(0.15, 0.5, gb));
+      out.lerp(scree, smooth(0.15, 0.3, gb) * (1 - smooth(0.3, 0.5, gb)) * 0.6);
+    }
+    out.multiplyScalar(0.92 + v * 0.14);
+  };
+  const S = Math.round(segFor(seg) * 0.9);
+  const mesh = sampledPatch(scene, gx - 4000, gz - 4000, gx + 4000, gz + 4000, S, S, height, paint, -2, 'granite-spires');
+  return { mesh, spires, glacier: { x: gx + tx * 700, z: gz + tz * 700 } };
+}
+
+// ---- Savanna: a wide, very gently rolling plain (a few metres of swell, the odd rocky kopje) running out to the
+// horizon. The circuit area is left flat (below the ground plane). Returns { mesh, kopjes }.
+export function buildSavannaPlain(scene, b, { seed = 53, seg } = {}) {
+  const N = makeNoise(seed);
+  const R0 = b.span * 0.5 + 260, R = 6400;
+  const kopjes = [];
+  let s0 = (seed * 104729) >>> 0;
+  const rnd = () => ((s0 = (Math.imul(s0, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (let k = 0; k < 7; k++) { const a = rnd() * 6.283, r = R0 + 500 + rnd() * 2600; kopjes.push([b.cx + Math.cos(a) * r, b.cz + Math.sin(a) * r, 25 + rnd() * 55, 60 + rnd() * 90]); }
+  const height = (x, z) => {
+    const r = Math.hypot(x - b.cx, z - b.cz), m = smooth(R0, R0 + 500, r);
+    if (m <= 0) return 0;
+    let h = m * (6 + 14 * (N.fbm(x * 0.0007, z * 0.0007, 4) + 0.5) + 30 * smooth(2500, 6000, r) * (N.fbm(x * 0.0003 + 4, z * 0.0003, 3) + 0.4));
+    for (const [kx, kz, kh, kr] of kopjes) {
+      const d = Math.hypot(x - kx, z - kz); if (d > kr * 1.6) continue;
+      h += kh * Math.pow(1 - smooth(0, kr * 1.5, d + N.n2(x * 0.03, z * 0.03) * 25), 1.4) * (0.75 + 0.5 * N.ridged(x * 0.02, z * 0.02, 3));
+    }
+    return h;
+  };
+  const gold = C(0xc2a35a), straw = C(0xd8c084), dryGreen = C(0x8a8a48), earth = C(0xa0522d), stone = C(0x8a7e6e);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.002, z * 0.002, 4);
+    mixC(out, gold, straw, 0.5 + v * 0.9);
+    out.lerp(dryGreen, smooth(0.05, 0.3, N.fbm(x * 0.0012 + 9, z * 0.0012, 3)) * 0.55);   // greener swales
+    out.lerp(earth, smooth(0.2, 0.35, N.fbm(x * 0.004 - 3, z * 0.004 + 2, 3)) * 0.45);     // bare red earth
+    out.lerp(stone, smooth(0.18, 0.4, slope));
+    out.multiplyScalar(0.9 + v * 0.12);
+  };
+  const S = segFor(seg);
+  const mesh = sampledPatch(scene, b.cx - R, b.cz - R, b.cx + R, b.cz + R, S, S, height, paint, -3, 'savanna-plain');
+  return { mesh, kopjes };
+}
+
+// ---- A lone volcano: long gentle lower slopes, steeper upper slopes, a wide shallow crater and a glacier cap
+// with a ragged edge. (vx, vz) the summit, H its height, r the base radius.
+export function buildVolcano(scene, vx, vz, H = 1500, r = 2700, { seed = 59, seg } = {}) {
+  const N = makeNoise(seed);
+  const height = (x, z) => {
+    const d = Math.hypot(x - vx, z - vz), a = Math.atan2(z - vz, x - vx);
+    const k = 1 - smooth(0, r * (1 + 0.08 * N.n2(a * 3, 1.1)), d);
+    let h = H * (0.62 * Math.pow(k, 2.4) + 0.38 * Math.pow(k, 0.9) * k);
+    h += N.ridged(x * 0.002, z * 0.002, 4) * 90 * k * (1 - k);          // gullies on the flanks
+    // radial ribs and ravines running down from the summit (seam-free: noise sampled on the unit circle)
+    const rib = N.ridged(Math.cos(a) * 5 + 7, Math.sin(a) * 5 + d * 0.0004, 3);
+    h += (rib - 0.45) * H * 0.11 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+    h -= (1 - smooth(0, 340, d)) * 70;                                     // a shallow summit crater
+    return Math.max(0, h);
+  };
+  const lava = C(0x5a5048), scrub = C(0x6b6a3c), forest = C(0x3f5a2e), snow = C(0xf2f5f8), ash = C(0x76695c);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.004, z * 0.004, 3);
+    mixC(out, scrub, forest, smooth(150, 450, y) * (1 - smooth(700, 900, y)));   // a forest belt part-way up
+    out.lerp(ash, smooth(800, 1050, y));
+    out.lerp(lava, smooth(0.3, 0.6, slope) * 0.6);
+    const rib = N.ridged(Math.cos(Math.atan2(z - vz, x - vx)) * 5 + 7, Math.sin(Math.atan2(z - vz, x - vx)) * 5 + Math.hypot(x - vx, z - vz) * 0.0004, 3);
+    out.multiplyScalar(0.8 + 0.35 * smooth(0.25, 0.75, rib));                   // ravines in shade, ribs catching the light
+    const a = Math.atan2(z - vz, x - vx);
+    const line = H * 0.8 + 70 * N.n2(a * 9, 3.3) + 40 * N.n2(a * 23, 5.1);           // ragged edge of the ice cap
+    out.lerp(snow, smooth(line, line + 25, y));
+    out.multiplyScalar(0.92 + v * 0.14);
+  };
+  const S = Math.round(segFor(seg) * 0.6);
+  const mesh = sampledPatch(scene, vx - r * 1.05, vz - r * 1.05, vx + r * 1.05, vz + r * 1.05, S, S, height, paint, -3, 'volcano');
+  return { mesh, top: H };
+}
+
+// ---- Aegean hillside: the town's hill rising behind the circuit (north), with dry-stone terraces, two headlands
+// running down into the sea to frame the bay, and islands far out. Returns { mesh, footZ, shoreZ }.
+export function buildAegeanHill(scene, b, { seed = 67, seg } = {}) {
+  const N = makeNoise(seed);
+  const shoreZ = b.maxZ + b.WALL + 70;
+  const footZ = b.minZ - b.WALL - 26;                   // the hill starts just behind the top street
+  const height = (x, z) => {
+    let h = 0;
+    const d = footZ - z;
+    if (d > 0) {                                        // the main hill, up to ~300 m, steepest behind the town
+      const crest = 260 + 60 * N.fbm(x * 0.0015, 2.2, 3);
+      h = crest * Math.pow(smooth(0, 640, d), 0.85) + N.ridged(x * 0.002, z * 0.002, 4) * 90 * smooth(300, 1200, d);
+    }
+    for (const [hx, w] of [[b.minX - 420, 340], [b.maxX + 520, 300]]) {   // headlands framing the bay
+      const dx = Math.abs(x - hx) / w;
+      if (dx < 1.5 && z > footZ - 200) {
+        const along = smooth(shoreZ + 900, footZ, z);
+        h = Math.max(h, (60 + 160 * along) * Math.pow(Math.max(0, 1 - dx * dx), 0.8) * (1 + 0.2 * N.n2(x * 0.01, z * 0.01)));
+      }
+    }
+    for (const [ix, iz, ih, ir] of [[b.cx - 1400, shoreZ + 3200, 180, 700], [b.cx + 1900, shoreZ + 4200, 260, 900], [b.cx + 300, shoreZ + 5200, 120, 600]]) {
+      const di = Math.hypot((x - ix) / 1.6, z - iz);
+      if (di < ir) h = Math.max(h, ih * Math.pow(1 - di / ir, 1.3) * (0.8 + 0.4 * N.fbm(x * 0.003, z * 0.003, 3)));
+    }
+    if (z > shoreZ - 30 && h < 4) return -10;           // below sea level offshore
+    return h;
+  };
+  const ochre = C(0xab9468), olive = C(0x5d6a3a), rock = C(0x9a8f80), pale = C(0xd8ccb0), dry = C(0x9c8a66);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.006, z * 0.006, 3);
+    mixC(out, dry, ochre, 0.5 + v * 0.8);
+    out.lerp(olive, smooth(-0.2, 0.15, N.fbm(x * 0.004 + 3, z * 0.004, 3)) * 0.7 * (1 - smooth(0.35, 0.55, slope)));   // maquis, olive groves
+    out.lerp(olive.clone().multiplyScalar(0.7), smooth(0.25, 0.45, N.fbm(x * 0.02 - 5, z * 0.02, 2)) * 0.5 * (1 - smooth(0.4, 0.6, slope)));   // scrub clumps
+    const ter = smooth(0.86, 0.97, Math.abs(Math.sin(y * 0.33))) * smooth(10, 30, y) * (1 - smooth(140, 200, y)) * (1 - smooth(0.25, 0.45, slope));
+    out.lerp(pale, ter * 0.55);                                             // dry-stone terraces along the contours
+    out.lerp(rock, smooth(0.28, 0.55, slope));
+    out.multiplyScalar(0.92 + v * 0.14);
+  };
+  const s = segFor(seg);
+  const x0 = b.cx - 5000, x1 = b.cx + 5000, z0 = footZ - 3600, z1 = shoreZ + 6000;
+  const mesh = sampledPatch(scene, x0, z0, x1, z1, s, Math.round(s * (z1 - z0) / (x1 - x0)), height, paint, -3, 'aegean-hill');
+  return { mesh, footZ, shoreZ };
 }

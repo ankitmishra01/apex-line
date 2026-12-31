@@ -2,91 +2,343 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Apex Line: 3D open-wheel racing in your browser</title>
 <meta name="description" content="A free 3D open-wheel racing game that runs in the browser. Built with three.js and Claude Code.">
 <style>
-  :root { --ink: #f6f7f9; --dim: #aab2bf; --panel: rgba(12, 14, 18, 0.72); --hot: #ff6a13; }
+  /* Apex Line identity: night asphalt, chalk-white track-map lines, an amber apex marker.
+     Display type is a condensed track-signage face; numbers are tabular so timing never jitters. */
+  :root {
+    --asphalt: #121a24; --asphalt-2: #1a2431; --panel: rgba(16, 23, 32, 0.78); --rule: rgba(226, 232, 240, 0.14);
+    --chalk: #eef1f4; --graphite: #8f9bab; --amber: #ffb21f; --you: #ff6a13; --rain: #8fd0ff; --bad: #ff5a4e;
+    --ink: var(--chalk); --dim: var(--graphite); --hot: var(--you);
+    --display: "DIN Condensed", "Bahnschrift Condensed", "Bahnschrift", "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
+    --num: "DIN Alternate", "Bahnschrift", "Roboto Condensed", "Arial Narrow", sans-serif;
+    --body: "Avenir Next", "Segoe UI", "Roboto", system-ui, sans-serif;
+    --notch: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f12; color: var(--ink);
-    font-family: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d131b; color: var(--chalk); font-family: var(--body); }
   #app canvas { display: block; }
   .hidden { display: none !important; }
+  .sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+  .num { font-family: var(--num); font-variant-numeric: tabular-nums; }
 
-  /* HUD */
-  #hud .box { position: fixed; background: var(--panel); border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(4px); }
-  #hud .label { font-size: 12px; letter-spacing: .06em; color: var(--dim); }
-  #tl { top: 16px; left: 16px; display: flex; gap: 22px; }
-  #tl .big { font-size: 40px; font-weight: 700; font-style: italic; line-height: 1; }
-  #tl small { font-size: 18px; color: var(--dim); font-weight: 600; }
-  #tr { top: 16px; right: 16px; min-width: 200px; }
-  #tr .row { display: flex; justify-content: space-between; gap: 18px; font-variant-numeric: tabular-nums; font-size: 18px; line-height: 1.5; }
-  #tr .row span:first-child { color: var(--dim); font-size: 14px; }
-  #br { right: 16px; bottom: 16px; text-align: right; min-width: 170px; }
-  #speed { font-size: 64px; font-weight: 800; font-style: italic; line-height: .95; font-variant-numeric: tabular-nums; }
-  #gearbox { display: flex; justify-content: space-between; align-items: baseline; }
-  #gear { font-size: 34px; font-weight: 800; color: var(--hot); font-style: italic; }
-  #bl { left: 16px; bottom: 16px; padding: 6px; }
+  /* ---------------- HUD ---------------- */
+  #hud .box { position: fixed; background: var(--panel); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); clip-path: var(--notch); }
+  #hud .label { font-size: 12px; color: var(--graphite); letter-spacing: .02em; }
+  #tl { top: 14px; left: 14px; display: flex; align-items: stretch; padding: 8px 14px 8px 12px; gap: 16px; }
+  #tl > div { display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; }
+  #tl .big { font-family: var(--display); font-size: 44px; line-height: .9; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #tl #pos { color: var(--chalk); }
+  #tl #pos::before { content: "P"; color: var(--amber); }
+  #tl small { font-size: 20px; color: var(--graphite); font-weight: 600; }
+  /* running order */
+  #tower { top: 92px; left: 14px; width: 214px; margin: 0; padding: 4px 0; list-style: none; font-family: var(--num); font-variant-numeric: tabular-nums; }
+  #tower li { display: grid; grid-template-columns: 24px 4px 1fr auto; align-items: center; gap: 7px; height: 22px; padding: 0 10px 0 6px; font-size: 14px; }
+  #tower li .p { text-align: right; color: var(--graphite); }
+  #tower li .c { height: 14px; border-radius: 1px; }
+  #tower li .n { font-family: var(--display); font-size: 17px; letter-spacing: .02em; padding-top: 2px; white-space: nowrap; overflow: hidden; }
+  #tower li .g { color: var(--graphite); font-size: 13px; }
+  #tower li.lead .p { color: var(--amber); }
+  #tower li.me { background: rgba(255, 106, 19, .2); box-shadow: inset 2px 0 var(--you); }
+  #tower li.me .n, #tower li.me .p { color: #fff; }
+  #tower li.fin .g { color: var(--amber); }
+  #tower li.gap { height: 10px; justify-content: center; }
+  #tower li.gap::after { content: ""; grid-column: 1 / -1; height: 1px; background: var(--rule); }
+
+  #tr { top: 14px; right: 14px; min-width: 196px; padding: 8px 14px; }
+  #tr .row { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; line-height: 1.45; }
+  #tr .row span:first-child { color: var(--graphite); font-size: 13px; }
+  #tr .row span:last-child { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 19px; }
+  #tr .row.cur span:last-child { font-size: 22px; }
+  #place { position: fixed; top: 112px; right: 16px; color: rgba(238,241,244,.8); font-size: 13px; text-align: right; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #wx { position: fixed; top: 132px; right: 14px; font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 99px; background: var(--panel); color: var(--chalk); }
+  #wx:empty { display: none; }
+  #wx.wet { color: var(--rain); box-shadow: inset 0 0 0 1px rgba(143, 208, 255, .45); }
+
+  /* speed, gear, revs */
+  #br { right: 14px; bottom: 14px; padding: 10px 14px 10px 12px; width: 236px; }
+  #revs { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; height: 9px; margin-bottom: 8px; }
+  #revs i { background: rgba(238,241,244,.12); transform: skewX(-18deg); }
+  #revs i.on { background: var(--chalk); }
+  #revs i.on:nth-child(n+9) { background: var(--amber); }
+  #revs i.on:nth-child(n+12) { background: var(--bad); }
+  #revs.shift i.on { background: var(--bad); animation: shift .12s steps(2) infinite; }
+  @keyframes shift { 50% { opacity: .25; } }
+  #gearbox { display: grid; grid-template-columns: auto 1fr; align-items: end; gap: 12px; }
+  #gear { font-family: var(--display); font-size: 58px; line-height: .82; font-weight: 700; color: var(--amber); min-width: 34px; text-align: center;
+    padding: 6px 8px 2px; border: 1px solid rgba(255, 178, 31, .5); }
+  #speedbox { text-align: right; }
+  #speed { font-family: var(--num); font-size: 56px; font-weight: 700; line-height: .86; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  #speedbox .label { display: block; margin-top: 2px; }
+  #damage { position: fixed; bottom: 126px; right: 16px; color: var(--amber); font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #damage.bad { color: var(--bad); }
+  #bl { left: 14px; bottom: 14px; padding: 6px; }
   #map { display: block; }
-  #keys { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); font-size: 13px; color: var(--dim);
-    background: var(--panel); padding: 6px 12px; border-radius: 8px; }
+  #keys { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); font-size: 12px; color: var(--graphite); white-space: nowrap;
+    background: var(--panel); padding: 5px 12px; border-radius: 99px; }
+
+  #item { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 2px solid rgba(238,241,244,.2);
+    padding: 6px 16px; font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 10px; border-radius: 4px; }
+  #item .ic { font-size: 26px; }
+  #item small { color: var(--graphite); font-size: 12px; font-weight: 400; margin-left: 6px; }
+  #ammo { position: fixed; bottom: 46px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid rgba(255, 178, 31, .35);
+    border-radius: 4px; padding: 5px 12px; display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: #ffe2a3; font-family: var(--num); }
+  #ammo .bars { display: flex; gap: 2px; }
+  #ammo .bars i { width: 5px; height: 15px; background: rgba(238,241,244,.14); }
+  #ammo .bars i.on { background: var(--amber); }
+  #ammo small { color: var(--graphite); font-size: 12px; font-weight: 400; font-family: var(--body); }
+  #ammo.empty { border-color: var(--bad); color: #ff8a7a; }
+  #ammo.hit { animation: hitmark .25s ease-out; }
+  @keyframes hitmark { from { border-color: #fff; box-shadow: 0 0 14px var(--amber); } to { box-shadow: none; } }
+  #feed { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  #feed div { background: var(--panel); padding: 3px 12px; border-radius: 3px; font-size: 14px; }
+  #feed div.mine { color: var(--you); }
 
   #lights { position: fixed; top: 18%; left: 50%; transform: translateX(-50%); display: flex; gap: 14px;
-    background: #111; padding: 14px 18px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+    background: #0b1017; padding: 14px 18px; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
   #lights i { width: 44px; height: 44px; border-radius: 50%; background: #3a0b0b; display: block; }
   #lights i.on { background: #ff2020; box-shadow: 0 0 18px #ff2a2a; }
-  #msg { position: fixed; top: 34%; width: 100%; text-align: center; font-size: 64px; font-weight: 800; font-style: italic;
-    text-shadow: 0 4px 18px rgba(0,0,0,.6); pointer-events: none; }
+  #msg { position: fixed; top: 34%; width: 100%; text-align: center; font-family: var(--display); font-size: 72px; font-weight: 700;
+    text-shadow: 0 4px 18px rgba(0,0,0,.6); pointer-events: none; letter-spacing: .01em; }
 
-  /* Menus */
-  .screen { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(180deg, rgba(8,10,14,.15), rgba(8,10,14,.75)); }
-  .card { background: rgba(12, 14, 18, .86); border-radius: 16px; padding: 28px 34px; width: min(560px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
-  h1 { margin: 0; font-size: 64px; font-style: italic; font-weight: 800; line-height: 1; }
-  h1 span { color: var(--hot); }
-  .sub { color: var(--dim); margin: 8px 0 20px; font-size: 17px; }
-  .controls { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 15px; margin: 18px 0; }
-  .controls b { color: var(--ink); font-weight: 700; }
-  .controls span { color: var(--dim); }
-  .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  button { font: inherit; font-size: 20px; font-weight: 700; padding: 10px 26px; border-radius: 10px; border: 0; cursor: pointer;
-    background: var(--hot); color: #111; }
-  button.ghost { background: transparent; color: var(--ink); border: 1px solid #4a505c; }
-  button:focus-visible, select:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-  select { font: inherit; font-size: 17px; padding: 8px 10px; border-radius: 8px; background: #1b1f26; color: var(--ink); border: 1px solid #3a404b; }
-  #record { color: var(--dim); font-size: 15px; margin-top: 14px; }
-  .pick { display: flex; gap: 12px; flex-wrap: wrap; margin: 4px 0 6px; }
-  .pick label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); font-size: 14px; }
-  .pick #circuit { min-width: 270px; }
-  .blurb { color: var(--ink); font-size: 15px; margin: 6px 0 0; min-height: 2.4em; }
-  #place { position: absolute; top: 106px; left: 16px; color: rgba(255,255,255,.85); font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
-  #damage { position: absolute; bottom: 150px; right: 16px; color: #ffd166; font-weight: 700; font-size: 16px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
-  #damage.bad { color: #ff5a4e; }
-  #wx { position: absolute; top: 130px; left: 16px; color: rgba(255,255,255,.85); font-size: 14px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
-  #wx.wet { color: #9fd3ff; }
-  #item { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(12,14,18,.78); border: 2px solid #3a404b;
-    border-radius: 12px; padding: 8px 16px; font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-  #item .ic { font-size: 28px; }
-  #item small { color: var(--dim); font-size: 12px; font-weight: 400; margin-left: 6px; }
-  #ammo { position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%); background: rgba(12,14,18,.72); border: 2px solid #4a4436;
-    border-radius: 10px; padding: 6px 12px; display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: #ffe9a8; }
-  #ammo .bars { display: flex; gap: 2px; }
-  #ammo .bars i { width: 5px; height: 16px; border-radius: 1px; background: #3a3630; }
-  #ammo .bars i.on { background: #ffd23f; box-shadow: 0 0 4px #ffb21f; }
-  #ammo small { color: var(--dim); font-size: 12px; font-weight: 400; }
-  #ammo.empty { border-color: #7a2a2a; color: #ff8a7a; }
-  #ammo.hit { animation: hitmark .25s ease-out; }
-  @keyframes hitmark { from { border-color: #fff; box-shadow: 0 0 14px #ffd23f; } to { border-color: #4a4436; box-shadow: none; } }
-  #feed { position: absolute; top: 80px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  #feed div { background: rgba(12,14,18,.7); padding: 3px 12px; border-radius: 8px; font-size: 15px; }
-  #feed div.mine { color: var(--hot); }
-  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 18px; font-variant-numeric: tabular-nums; }
-  td { padding: 7px 6px; border-bottom: 1px solid #262b33; }
-  td:first-child { width: 36px; color: var(--dim); }
-  tr.me td { color: var(--hot); font-weight: 700; }
-  tr.head td { color: var(--dim); font-size: 13px; letter-spacing: .05em; }
-  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
-  .foot { margin-top: 16px; font-size: 13px; color: var(--dim); }
-  .foot a { color: var(--dim); }
+  /* ---------------- menu ---------------- */
+  .screen { position: fixed; inset: 0; display: grid; place-items: center; }
+  #menu { place-items: stretch; background: linear-gradient(90deg, rgba(10, 15, 22, .94) 0, rgba(10, 15, 22, .86) 34%, rgba(10, 15, 22, .55) 58%, rgba(10, 15, 22, .78) 100%); overflow: auto; }
+  .menu-grid { display: grid; grid-template-columns: minmax(330px, 410px) 1fr; gap: 28px; padding: 26px 34px 22px; min-height: 100%; }
+  .setup { display: flex; flex-direction: column; gap: 14px; }
+  .brand { position: relative; padding-bottom: 6px; }
+  .brand .sub { margin-top: 30px; }
+  .setup:has(#champ:not(.hidden)) .brand .sub { display: none; }   /* room for the season panel */
+  h1.wordmark { margin: 0; font-family: var(--display); font-size: 70px; font-weight: 700; line-height: .86; letter-spacing: -.005em; position: relative; }
+  h1.wordmark svg { position: absolute; left: -6px; bottom: -30px; width: 290px; height: 40px; overflow: visible; pointer-events: none; }
+  .sub { color: var(--graphite); margin: 12px 0 0; font-size: 14px; line-height: 1.45; max-width: 46ch; }
+  .flabel { display: block; font-size: 12px; color: var(--graphite); margin-bottom: 6px; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .seg.seg3 { grid-template-columns: repeat(3, 1fr); }
+  .seg + #champ { margin-top: 6px; }
+  .seg button, .vcards button { text-align: left; background: rgba(26, 36, 49, .9); color: var(--chalk); border: 1px solid var(--rule); padding: 8px 12px; border-radius: 3px; }
+  .seg button b, .vcards button b { display: block; font-family: var(--display); font-size: 21px; font-weight: 700; line-height: 1; padding-top: 2px; }
+  .seg button small, .vcards button small { display: block; color: var(--graphite); font-size: 12px; margin-top: 3px; }
+  .seg button[aria-pressed="true"], .vcards button[aria-pressed="true"] { border-color: var(--amber); background: rgba(255, 178, 31, .1); box-shadow: inset 0 -3px var(--amber); }
+  .vcards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .vcards svg { display: block; width: 100%; height: 46px; margin-bottom: 4px; }
+  .vcards svg .body { fill: var(--graphite); } .vcards svg .acc { fill: var(--chalk); } .vcards svg .tyre { fill: #0a0f15; stroke: var(--graphite); stroke-width: 1.4; }
+  .vcards button[aria-pressed="true"] svg .body { fill: var(--you); }
+  .conds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 8px; }
+  .conds label { display: flex; flex-direction: column; gap: 4px; color: var(--graphite); font-size: 12px; min-width: 0; }
+  select { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 3px; background: rgba(26, 36, 49, .95); color: var(--chalk); border: 1px solid var(--rule); min-width: 0; width: 100%; }
+  .go { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 2px; }
+  #start, #again { font-family: var(--display); font-size: 26px; font-weight: 700; letter-spacing: .01em; padding: 11px 30px 8px; border: 0; border-radius: 3px;
+    background: var(--amber); color: #141006; clip-path: var(--notch); }
+  #start:hover, #again:hover { background: #ffc54d; }
+  #record { color: var(--graphite); font-size: 13px; }
+  details.help { font-size: 13px; color: var(--graphite); }
+  details.help summary { cursor: pointer; color: var(--chalk); width: max-content; }
+  .controls { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; margin: 10px 0 4px; }
+  .controls b { color: var(--chalk); font-weight: 600; white-space: nowrap; }
+  .foot { font-size: 12px; color: var(--graphite); margin-top: auto; }
+  .foot a { color: var(--graphite); }
+
+  /* circuit preview: the hero */
+  .preview { position: sticky; top: 26px; height: calc(100vh - 48px); display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+  .cmeta { justify-self: end; text-align: right; max-width: 520px; }
+  .cregion { font-size: 14px; color: var(--amber); }
+  #c-name { margin: 2px 0 6px; font-family: var(--display); font-size: 64px; line-height: .9; font-weight: 700; text-shadow: 0 2px 20px rgba(0,0,0,.6); }
+  .blurb { margin: 0 0 0 auto; font-size: 14px; line-height: 1.45; color: rgba(238,241,244,.86); max-width: 48ch; text-shadow: 0 1px 8px rgba(0,0,0,.8); }
+  .cstats { display: flex; justify-content: flex-end; gap: 22px; margin: 10px 0 0; }
+  .cstats div { text-align: right; }
+  .cstats dt { font-size: 11px; color: var(--graphite); }
+  .cstats dd { margin: 0; font-family: var(--num); font-size: 22px; font-variant-numeric: tabular-nums; }
+  #c-map { width: 100%; height: 100%; min-height: 0; display: block; }
+  .cpick { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+  .cpick > button { width: 34px; height: 34px; border-radius: 3px; border: 1px solid var(--rule); background: rgba(26,36,49,.9); color: var(--chalk); font-size: 20px; line-height: 1; }
+  #c-thumbs { display: flex; flex-direction: column; gap: 5px; }
+  #c-thumbs .c-grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #c-thumbs .c-grp-lbl { width: 46px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--graphite); }
+  #c-thumbs .c-grp[data-g="Space"] button path { stroke: #9c8fd8; }
+  #c-thumbs .c-grp[data-g="Space"] button[aria-pressed="true"] path { stroke: var(--amber); }
+  #c-thumbs button { width: 58px; height: 44px; padding: 3px; border: 1px solid var(--rule); background: rgba(16, 23, 32, .8); border-radius: 3px; }
+  #c-thumbs button svg { width: 100%; height: 100%; display: block; }
+  #c-thumbs button path { fill: none; stroke: var(--graphite); stroke-width: 2.2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  #c-thumbs button[aria-pressed="true"] { border-color: var(--amber); }
+  #c-thumbs button[aria-pressed="true"] path { stroke: var(--amber); }
+
+  /* ---------------- results, podium, replay ---------------- */
+  #results { background: linear-gradient(90deg, rgba(10,15,22,.0) 30%, rgba(10,15,22,.75) 70%); justify-items: end; padding-right: 4vw; }
+  .card { background: rgba(14, 20, 28, .9); padding: 22px 26px; width: min(520px, 92vw); max-height: 94vh; overflow: auto; clip-path: var(--notch); }
+  .card h1 { margin: 0; font-family: var(--display); font-size: 52px; line-height: .9; font-weight: 700; }
+  #results .card { animation: slidein .5s cubic-bezier(.2,.8,.2,1) both; }
+  #results.podium .card { animation-delay: 2.4s; }
+  @keyframes slidein { from { transform: translateX(40px); opacity: 0; } }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 16px; font-variant-numeric: tabular-nums; }
+  td { padding: 5px 6px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  td:first-child { width: 30px; color: var(--graphite); font-family: var(--num); }
+  td:nth-child(n+3) { font-family: var(--num); text-align: right; }
+  tr.me td { color: var(--you); font-weight: 700; }
+  tr.head td { color: var(--graphite); font-size: 12px; font-family: var(--body); }
+  .dot { display: inline-block; width: 4px; height: 14px; margin-right: 8px; vertical-align: -2px; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button.ghost { font-size: 16px; font-weight: 600; padding: 9px 16px; border-radius: 3px; background: transparent; color: var(--chalk); border: 1px solid rgba(238,241,244,.35); }
+  button.ghost:hover { border-color: var(--chalk); }
+  #pause .card h1 { margin-bottom: 6px; }
+  #resume { font-family: var(--display); font-size: 24px; font-weight: 700; padding: 10px 26px 7px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; margin-top: 12px; }
+  #pause { background: rgba(10, 15, 22, .55); }
+
+  #podium-cap { position: fixed; left: 4vw; bottom: 7vh; pointer-events: none; text-shadow: 0 2px 16px rgba(0,0,0,.7); }
+  #podium-cap .who { font-family: var(--display); font-size: 58px; font-weight: 700; line-height: .9; }
+  #podium-cap .what { font-size: 15px; color: var(--amber); margin-bottom: 4px; }
+  #podium-cap ol { margin: 10px 0 0; padding: 0; list-style: none; display: flex; gap: 18px; font-size: 15px; color: rgba(238,241,244,.85); }
+  #podium-cap ol b { font-family: var(--num); color: var(--graphite); margin-right: 6px; }
+
+  #replay-ui { position: fixed; inset: 0; pointer-events: none; }
+  #replay-ui .rp-top { position: fixed; top: 14px; left: 14px; display: flex; align-items: center; gap: 10px; font-size: 14px; }
+  .rp-tag { font-family: var(--display); font-size: 24px; font-weight: 700; padding: 4px 10px 1px; background: var(--amber); color: #141006; clip-path: var(--notch); }
+  #rp-cam, #rp-who { background: var(--panel); padding: 5px 10px; border-radius: 3px; }
+  #rp-who .dot { height: 12px; }
+  #replay-ui .rp-bar { pointer-events: auto; position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(860px, calc(100vw - 28px));
+    display: flex; align-items: center; gap: 8px; background: var(--panel); backdrop-filter: blur(6px); padding: 8px 10px; clip-path: var(--notch); }
+  .rp-bar button { background: rgba(26,36,49,.95); color: var(--chalk); border: 1px solid var(--rule); border-radius: 3px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+  .rp-bar button[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
+  #rp-play { min-width: 64px; }
+  #rp-track { flex: 1; height: 22px; position: relative; cursor: pointer; min-width: 60px; }
+  #rp-track::before { content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 3px; background: rgba(238,241,244,.2); }
+  #rp-fill { position: absolute; left: 0; top: 10px; height: 3px; background: var(--amber); }
+  #rp-time { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 14px; color: var(--graphite); min-width: 86px; text-align: right; }
+
+  /* ---------------- small landscape screens (phones) ---------------- */
+  @media (max-height: 520px) {
+    #tl { top: 8px; left: 8px; padding: 5px 10px; gap: 12px; }
+    #tl .big { font-size: 30px; } #tl small { font-size: 15px; } #hud .label { font-size: 10px; }
+    #tower { top: 58px; left: 8px; width: 170px; }
+    #tower li { height: 17px; font-size: 12px; grid-template-columns: 20px 3px 1fr auto; gap: 5px; padding: 0 7px 0 4px; }
+    #tower li .n { font-size: 14px; } #tower li .g { font-size: 11px; } #tower li .c { height: 11px; }
+    #tr { top: 8px; right: 8px; min-width: 150px; padding: 4px 10px; }
+    #tr .row { line-height: 1.3; } #tr .row span:last-child { font-size: 15px; } #tr .row.cur span:last-child { font-size: 17px; }
+    #tr .row span:first-child { font-size: 11px; }
+    #place { display: none; }
+    #wx { top: 82px; right: 8px; font-size: 11px; }
+    #br { right: 8px; bottom: 8px; width: 176px; padding: 7px 10px; }
+    #revs { height: 6px; margin-bottom: 5px; gap: 2px; }
+    #gear { font-size: 40px; padding: 4px 6px 1px; } #speed { font-size: 38px; }
+    #bl { left: auto; right: 8px; bottom: 100px; padding: 3px; }
+    #map { width: 140px; height: auto; }
+    #damage { bottom: auto; top: 104px; right: 10px; font-size: 12px; }
+    #keys { display: none; }
+    #ammo { bottom: 8px; font-size: 14px; padding: 3px 8px; } #ammo .bars i { width: 3px; height: 11px; } #ammo small { display: none; }
+    #item { top: 8px; font-size: 14px; padding: 3px 10px; } #item .ic { font-size: 20px; } #item small { display: none; }
+    #feed { top: 48px; } #feed div { font-size: 12px; }
+    #msg { font-size: 44px; top: 30%; }
+    #lights { top: 12%; padding: 8px 12px; gap: 8px; } #lights i { width: 28px; height: 28px; }
+    .menu-grid { grid-template-columns: minmax(300px, 360px) 1fr; padding: 12px 18px; gap: 16px; }
+    .preview { top: 12px; height: calc(100vh - 24px); }
+    #champ { padding: 6px 8px; font-size: 12px; } #champ .actions { margin-top: 4px; }
+    h1.wordmark { font-size: 44px; } h1.wordmark svg { width: 180px; height: 26px; bottom: -20px; } .setup .brand { margin-bottom: 14px; }
+    .brand .sub { display: none; }
+    .setup { gap: 8px; }
+    .seg button, .vcards button { padding: 5px 8px; } .seg button b, .vcards button b { font-size: 17px; }
+    .seg button small, .vcards button small { display: none; } .vcards svg { height: 26px; }
+    .conds { gap: 5px; } select { padding: 3px 6px; font-size: 13px; }
+    #start { font-size: 21px; padding: 8px 22px 6px; }
+    .foot, details.help { display: none; }
+    #c-name { font-size: 38px; } .blurb { display: none; } .cstats dd { font-size: 16px; } .cstats { margin-top: 4px; }
+    #c-thumbs button { width: 40px; height: 30px; } .cpick > button { width: 28px; height: 28px; }
+    .card { padding: 12px 16px; } .card h1 { font-size: 34px; }
+    table { font-size: 13px; margin: 6px 0 8px; } td { padding: 2px 5px; }
+    #podium-cap .who { font-size: 36px; } #podium-cap ol { display: none; }
+    #replay-ui .rp-bar { bottom: 6px; padding: 5px 6px; gap: 5px; } .rp-bar button { padding: 4px 7px; font-size: 12px; }
+    .rp-tag { font-size: 18px; } #replay-ui .rp-top { top: 8px; left: 8px; font-size: 12px; }
+  }
+  @media (max-width: 720px) and (min-height: 521px) {
+    .menu-grid { grid-template-columns: 1fr; }
+    .preview { min-height: 340px; position: static; height: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  /* ---------------- ghost delta, championship (src/ghost.js, src/championship.js) ---------------- */
+  #gdelta { font-family: var(--num); font-variant-numeric: tabular-nums; }
+  #gdelta.ahead { color: #4be08a; } #gdelta.behind { color: var(--bad); }
+  #hud:has(#gd-row:not(.hidden)) #place { top: 140px; }
+  #hud:has(#gd-row:not(.hidden)) #wx { top: 160px; }
+  #champ { padding: 10px 12px; background: rgba(26, 36, 49, .7); border: 1px solid var(--rule); border-radius: 3px; font-size: 13px; color: rgba(238,241,244,.86); line-height: 1.4; }
+  #champ .actions { margin-top: 8px; gap: 8px; }
+  #champ label { display: flex; align-items: center; gap: 6px; color: var(--graphite); font-size: 12px; }
+  #champ select { width: auto; }
+  #champ-continue { font-family: var(--display); font-size: 19px; font-weight: 700; padding: 7px 16px 5px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; }
+  #champ-new { font-size: 14px; padding: 6px 12px; }
+  #champ-results h2 { margin: 4px 0 0; font-family: var(--display); font-size: 26px; font-weight: 700; }
+  #champ-results table { font-size: 14px; margin: 6px 0 10px; }
+  #champ-results .champion { font-family: var(--display); font-size: 32px; font-weight: 700; color: var(--amber); margin: 6px 0; }
+  #champ-results .foot { margin: 0 0 12px; }
+  #champ-next { font-family: var(--display); font-size: 26px; font-weight: 700; padding: 11px 26px 8px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; clip-path: var(--notch); }
+  .touch-only { display: none; }
+  body.touch .touch-only { display: revert; }
+  body.touch .kb-only { display: none; }
+
+  /* ---------------- touch controls: only with body.touch (a touch device, until a key or gamepad is used) ---------------- */
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #app canvas { touch-action: none; }
+  #touch { display: none; position: fixed; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+  body.touch #touch { display: block; }
+  #touch .tb { position: absolute; display: grid; place-items: center; border-radius: 50%; color: rgba(255,255,255,.92);
+    font-family: var(--display); font-weight: 700; letter-spacing: .03em; background: rgba(16,23,32,.4); border: 2px solid rgba(238,241,244,.34);
+    text-shadow: 0 1px 3px rgba(0,0,0,.6); transition: transform .06s, background .06s; }
+  #touch .tb.on { transform: scale(.93); background: rgba(238,241,244,.28); border-color: #fff; }
+  #t-gas { right: calc(14px + env(safe-area-inset-right)); bottom: 14px; width: 104px; height: 104px; font-size: 20px; border-color: rgba(120,230,140,.75); }
+  #t-brake { right: calc(130px + env(safe-area-inset-right)); bottom: 14px; width: 86px; height: 86px; font-size: 18px; border-color: rgba(255,110,100,.75); }
+  #t-fire { right: calc(22px + env(safe-area-inset-right)); bottom: 132px; width: 70px; height: 70px; font-size: 17px; border-color: rgba(255,178,31,.85); }
+  #t-item { right: calc(114px + env(safe-area-inset-right)); bottom: 116px; width: 64px; height: 64px; font-size: 17px; border-color: rgba(143,208,255,.85); }
+  #hud:not(.arcade) #t-fire, #hud:not(.arcade) #t-item { display: none; }
+  #t-small { position: absolute; right: calc(10px + env(safe-area-inset-right)); top: 92px; display: flex; gap: 8px; }
+  #t-small .tb { position: static; width: 44px; height: 44px; border-radius: 4px; font-size: 14px; }
+  #stick { position: absolute; left: calc(78px + env(safe-area-inset-left)); bottom: 30px; width: 0; height: 0; pointer-events: none; }
+  #stick .ring { position: absolute; left: -62px; top: -62px; width: 124px; height: 124px; border-radius: 50%; border: 2px dashed rgba(238,241,244,.3); }
+  #stick #knob { position: absolute; left: -28px; top: -28px; width: 56px; height: 56px; border-radius: 50%; background: rgba(238,241,244,.22); border: 2px solid rgba(238,241,244,.55); }
+  #stick small { position: absolute; left: -60px; width: 120px; top: 66px; text-align: center; font-size: 12px; color: rgba(238,241,244,.6); }
+  #stick:not(.on) { bottom: 100px; opacity: .55; }
+  #stick.on { opacity: 1; }
+  #stick.on small { display: none; }
+  #rotate { display: none; position: fixed; left: 50%; top: 42%; transform: translateX(-50%); padding: 8px 14px; border-radius: 3px;
+    background: var(--panel); font-size: 15px; color: var(--chalk); pointer-events: none; white-space: nowrap; }
+  @media (orientation: portrait) { body.touch #rotate { display: block; } }
+
+  /* HUD with touch controls: speed to the bottom centre (between the stick and the pedals), map top right under
+     Cam/Reset/Pause on tall screens; on short (phone landscape) screens the map takes the running order's place */
+  body.touch #keys, body.touch #place, body.touch #dbg { display: none; }
+  body.touch #br { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; width: 176px; padding: 7px 10px; }
+  body.touch #ammo { bottom: 92px; } body.touch #ammo small { display: none; }
+  body.touch #damage { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; white-space: nowrap; }
+  body.touch #bl { left: auto; right: calc(10px + env(safe-area-inset-right)); top: 146px; bottom: auto; padding: 3px; }
+  body.touch #map { width: 132px; height: auto; }
+  body.touch #wx { top: 256px; right: 12px; }
+  body.touch #tr .row { line-height: 1.15; }
+  body.touch #item small { display: none; }
+  @media (max-height: 520px) {
+    body.touch #tower { display: none; }
+    body.touch #bl { right: auto; left: calc(8px + env(safe-area-inset-left)); top: 58px; }
+    body.touch #map { width: 124px; }
+    body.touch #wx { top: 160px; left: 10px; right: auto; }
+    body.touch #tr { padding: 3px 10px; }
+    body.touch #tr .row { line-height: 1.1; }
+  }
+  @media (orientation: portrait) {
+    body.touch #br { bottom: 214px; }
+    body.touch #ammo { bottom: 300px; }
+    body.touch #damage { bottom: 334px; }
+    body.touch #lights { top: 30%; }
+  }
+  @media (pointer: coarse) {
+    .screen { -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
+    button, select { min-height: 40px; }
+    .rp-bar button { min-height: 36px; }
+  }
 </style>
 </head>
 <body>
@@ -94,17 +346,19 @@
 
 <div id="hud" class="hidden">
   <div class="box" id="tl">
-    <div><div class="label">POSITION</div><div class="big" id="pos">6</div></div>
-    <div><div class="label">LAP</div><div class="big" id="lap">1</div></div>
+    <div><span class="label">Position</span><div class="big" id="pos">6</div></div>
+    <div><span class="label">Lap</span><div class="big" id="lap">1</div></div>
   </div>
+  <ol class="box" id="tower" aria-label="Running order"></ol>
   <div class="box" id="tr">
-    <div class="row"><span>Current</span><span id="cur">--:--.---</span></div>
+    <div class="row cur"><span>Current</span><span id="cur">--:--.---</span></div>
     <div class="row"><span>Last</span><span id="last">--:--.---</span></div>
     <div class="row"><span>Best</span><span id="best">--:--.---</span></div>
+    <div class="row hidden" id="gd-row"><span>Ghost</span><span id="gdelta"></span></div>
   </div>
   <div class="box" id="br">
-    <div id="speed">0</div>
-    <div id="gearbox"><span class="label">KM/H</span><span><span class="label">GEAR </span><span id="gear">1</span></span></div>
+    <div id="revs" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div id="gearbox"><span id="gear" aria-label="Gear">1</span><div id="speedbox"><div id="speed">0</div><span class="label">km/h</span></div></div>
   </div>
   <div class="box" id="bl"><canvas id="map" width="220" height="170"></canvas></div>
   <div id="place"></div>
@@ -113,55 +367,140 @@
   <div id="feed"></div>
   <div id="damage"></div>
   <div id="wx"></div>
-  <div id="keys">Arrows / WASD drive · Space brake · F fire · X item · C camera · R reset · P pause · M sound on/off</div>
+  <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, R resets, P pauses, M toggles sound, V toggles captions</div>
+  <div id="touch" aria-hidden="true">
+    <div id="stick"><div class="ring"></div><div id="knob"></div><small>Drag to steer</small></div>
+    <div class="tb" id="t-gas" data-hold="throttle">GAS</div>
+    <div class="tb" id="t-brake" data-hold="brake">BRAKE</div>
+    <div class="tb" id="t-fire" data-hold="fire">FIRE</div>
+    <div class="tb" id="t-item" data-key="KeyX">ITEM</div>
+    <div id="t-small">
+      <div class="tb" data-key="KeyC">CAM</div>
+      <div class="tb" data-key="KeyR">RESET</div>
+      <div class="tb" data-key="KeyP">II</div>
+    </div>
+  </div>
+  <div id="rotate">Turn your phone sideways for a wider view</div>
 </div>
 
 <div id="lights" class="hidden"><i></i><i></i><i></i><i></i><i></i></div>
 <div id="msg"></div>
 
 <div id="menu" class="screen">
-  <div class="card">
-    <h1>Apex<span>Line</span></h1>
-    <p class="sub">3D racing in single-seaters or superbikes against five computer drivers on eight circuits around the world. Start from the back of the grid and fight your way to the front.</p>
-    <div class="pick">
-      <label>Mode <select id="mode"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option></select></label>
-      <label>Vehicle <select id="vehicle"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option></select></label>
-      <label>Circuit <select id="circuit"></select></label>
-      <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
-      <label>Weather <select id="weather"><option value="changeable" selected>Changeable: rain may come</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
-      <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-    </div>
-    <p id="blurb" class="blurb"></p>
-    <div class="controls">
-      <b>↑ / W</b><span>Throttle</span>
-      <b>↓ / S / Space</b><span>Brake (hold when stopped to reverse)</span>
-      <b>← → / A D</b><span>Steer</span>
-      <b>F / Ctrl</b><span>Arcade: fire your twin guns at the cars ahead. 20 rounds a lap; the magazine refills each time you cross the line</span>
-      <b>X / Shift</b><span>Arcade: use your item (drive through the glowing drones to get one)</span>
-      <b>C</b><span>Chase or cockpit camera</span>
-      <b>R · P · M</b><span>Reset to track · Pause · Engine sound on/off (off by default)</span>
-      <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
-    </div>
-    <div class="actions">
-      <button id="start">Start race</button>
-      <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
-      <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option></select></label>
-    </div>
-    <div id="record"></div>
-    <div class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. Press Enter to start.</div>
+  <div class="menu-grid">
+    <section class="setup" aria-label="Race setup">
+      <header class="brand">
+        <h1 class="wordmark">Apex Line<svg viewBox="0 0 290 40" aria-hidden="true"><path d="M2 6 C 60 8, 110 30, 150 30 S 236 12, 288 2" fill="none" stroke="#ffb21f" stroke-width="2.5" stroke-linecap="round"/><circle cx="150" cy="30" r="4" fill="#ffb21f"/></svg></h1>
+        <p class="sub">Single-seaters or superbikes against eleven computer drivers on twelve circuits around the world. You start from the back of the grid.</p>
+      </header>
+      <div>
+        <span class="flabel" id="mode-l">Race type</span>
+        <div class="seg seg3" data-for="mode" role="group" aria-labelledby="mode-l">
+          <button type="button" data-v="arcade"><b>Arcade</b><small>Items and guns</small></button>
+          <button type="button" data-v="gp"><b>Grand Prix</b><small>Pure racing</small></button>
+          <button type="button" data-v="championship"><b>Championship</b><small>A season, points</small></button>
+        </div>
+        <div id="champ" class="hidden">
+          <div id="champ-status"></div>
+          <div class="actions"><label>Season <select id="champ-len"><option value="full" selected>Full season</option><option value="short">Short: 4 races</option></select></label>
+            <button id="champ-continue">Continue season</button><button class="ghost" id="champ-new">New season</button></div>
+        </div>
+        <select id="mode" class="sr" tabindex="-1" aria-hidden="true"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option><option value="championship">Championship: a season, Grand Prix rules</option></select>
+      </div>
+      <div>
+        <span class="flabel" id="veh-l">Vehicle</span>
+        <div class="vcards" data-for="vehicle" role="group" aria-labelledby="veh-l">
+          <button type="button" data-v="car">
+            <svg viewBox="0 0 160 46" aria-hidden="true"><path class="body" d="M8 30 L22 24 L58 22 L72 14 L92 14 L100 22 L140 24 L152 20 L154 30 L150 34 L12 35 Z"/><rect class="acc" x="2" y="30" width="22" height="4"/><rect class="acc" x="138" y="12" width="18" height="5"/><circle class="tyre" cx="38" cy="33" r="9"/><circle class="tyre" cx="124" cy="33" r="9"/><path class="acc" d="M76 14 Q84 6 92 14 Z"/></svg>
+            <b>Single-seater</b><small>Downforce and late braking</small>
+          </button>
+          <button type="button" data-v="bike">
+            <svg viewBox="0 0 160 46" aria-hidden="true"><circle class="tyre" cx="52" cy="33" r="10"/><circle class="tyre" cx="114" cy="33" r="10"/><path class="body" d="M54 32 L70 18 L96 14 L108 20 L114 32 L104 30 L92 24 L70 28 Z"/><path class="acc" d="M76 16 L84 6 L96 8 L92 16 Z"/><path class="body" d="M96 14 L106 8 L112 10 L108 20 Z"/></svg>
+            <b>Superbike</b><small>Leans up to 57°, can crash</small>
+          </button>
+        </div>
+        <select id="vehicle" class="sr" tabindex="-1" aria-hidden="true"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option></select>
+      </div>
+      <div class="conds">
+        <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
+        <label>Weather <select id="weather"><option value="changeable" selected>Changeable</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
+        <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+        <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
+        <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option><option value="tt">None (time trial)</option></select></label>
+        <label>Commentary <select id="commentary"><option value="voice">Captions + voice</option><option value="captions" selected>Captions only</option><option value="off">Off</option></select></label>
+        <label>Ghost <select id="ghost"><option value="best" selected>Best lap</option><option value="off">Off</option></select></label>
+      </div>
+      <div class="go">
+        <button id="start">Start race</button>
+        <div id="record"></div>
+      </div>
+      <details class="help">
+        <summary>Controls</summary>
+        <div class="controls">
+          <b>↑ / W</b><span>Throttle</span>
+          <b>↓ / S / Space</b><span>Brake (hold when stopped to reverse)</span>
+          <b>← → / A D</b><span>Steer</span>
+          <b>F / Ctrl</b><span>Arcade: fire your twin guns. 20 rounds a lap, refilled at the line</span>
+          <b>X / Shift</b><span>Arcade: use your item (drive through a glowing drone to get one)</span>
+          <b>C</b><span>Chase or cockpit camera</span>
+          <b>R, P, M</b><span>Reset to track, pause, engine sound (off by default)</span>
+          <b>V</b><span>Commentary captions on/off. The voice (Commentary menu) only speaks when sound is on</span>
+          <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
+          <b>Touch</b><span>Drag on the left half to steer; Gas and Brake on the right. Arcade adds Fire and Item. Cam, Reset and Pause sit top right</span>
+        </div>
+      </details>
+      <p class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. <span class="kb-only">Press Enter to start.</span></p>
+    </section>
+
+    <section class="preview" aria-label="Circuit">
+      <div class="cmeta">
+        <div class="cregion" id="c-region"></div>
+        <h2 id="c-name"></h2>
+        <p id="blurb" class="blurb"></p>
+        <dl class="cstats">
+          <div><dt>Length</dt><dd id="c-len"></dd></div>
+          <div><dt>Corners</dt><dd id="c-turns"></dd></div>
+          <div><dt>Longest straight</dt><dd id="c-str"></dd></div>
+        </dl>
+      </div>
+      <canvas id="c-map" aria-hidden="true"></canvas>
+      <div class="cpick">
+        <button type="button" id="c-prev" aria-label="Previous circuit">‹</button>
+        <div id="c-thumbs" role="group" aria-label="Circuits"></div>
+        <button type="button" id="c-next" aria-label="Next circuit">›</button>
+        <label class="sr">Circuit <select id="circuit"></select></label>
+      </div>
+    </section>
   </div>
 </div>
+
+<div id="podium-cap" class="hidden"></div>
 
 <div id="results" class="screen hidden">
   <div class="card">
     <h1>Results</h1>
     <table><tbody id="results-body"></tbody></table>
-    <div class="actions"><button id="again">Race again</button><button class="ghost" id="to-menu">Menu</button></div>
+    <div id="champ-results"></div>
+    <div class="actions"><button id="champ-next" class="hidden">Next race</button><button id="again">Race again</button><button class="ghost" id="watch-replay">Watch replay</button><button class="ghost" id="to-menu">Menu</button></div>
+  </div>
+</div>
+
+<div id="replay-ui" class="hidden">
+  <div class="rp-top"><span class="rp-tag">Replay</span><span id="rp-cam"></span><span id="rp-who"></span></div>
+  <div class="rp-bar" role="toolbar" aria-label="Replay controls">
+    <button type="button" id="rp-play">Pause</button>
+    <div id="rp-track" role="slider" tabindex="0" aria-label="Replay position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="rp-fill"></i></div>
+    <span id="rp-time">0:00 / 0:00</span>
+    <button type="button" id="rp-speed" title="Playback speed">1×</button>
+    <button type="button" id="rp-follow" title="Who the cameras follow">Follow leader</button>
+    <button type="button" id="rp-end">Skip to end</button>
+    <button type="button" id="rp-exit">Exit replay</button>
   </div>
 </div>
 
 <div id="pause" class="screen hidden">
-  <div class="card"><h1>Paused</h1><p class="sub">Press P to carry on.</p><button id="resume">Resume</button></div>
+  <div class="card"><h1>Paused</h1><p class="sub"><span class="kb-only">Press P to carry on.</span><span class="touch-only">Tap Resume to carry on.</span></p>
+    <div class="actions"><button id="resume">Resume</button><button class="ghost" id="sound">Sound on/off</button><button class="ghost" id="quit">Menu</button></div></div>
 </div>
 
 <script type="module" src="src/main.js"></script>

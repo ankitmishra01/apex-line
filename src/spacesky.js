@@ -4,7 +4,7 @@
 // terminator, ring shadows and atmosphere rims, plus the arc of a ring habitat. Same API as sky.js createSky
 // (setTime, setOvercast, update, state, sun, hemi, buildEnv), so world.js and main.js treat it like any sky.
 import * as THREE from '../vendor/three.module.js';
-import { SKY_SHARED, SKY_ENV } from './sky.js';
+import { SKY_SHARED, SKY_ENV, displayToLinearColor } from './sky.js';
 
 const C = (h) => new THREE.Color(h);
 const V = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
@@ -114,7 +114,7 @@ export function createSpaceSky(scene, theme, opts = {}) {
         vec3 dir = normalize(vDir);
         float h = dir.y;
         vec3 col = mix(horizon, top, pow(clamp(h, 0.0, 1.0), 0.55));
-        col = mix(col, below, smoothstep(0.0, -0.12, h));
+        col = mix(col, below, (1.0 - smoothstep(-0.12, 0.0, h)));
         // nebula and stars: faint behind a lit atmosphere (starVis), hidden by the storm
         float sv = starVis * (1.0 - overcast);
         if (nebK > 0.0) {
@@ -149,7 +149,7 @@ export function createSpaceSky(scene, theme, opts = {}) {
         // ring habitat: the rest of the ring arching across the sky
         if (arcW > 0.0) {
           float a = dot(dir, normalize(arcN));
-          float band = smoothstep(arcW, arcW * 0.6, abs(a)) * smoothstep(-0.03, 0.02, h);
+          float band = (1.0 - smoothstep(arcW * 0.6, arcW, abs(a))) * smoothstep(-0.03, 0.02, h);
           vec3 u = normalize(cross(arcN, vec3(0.0, 1.0, 0.0))), w = cross(arcN, u);
           float ang = atan(dot(dir, w), dot(dir, u));
           float seg = smoothstep(0.0, 0.004, abs(fract(ang * 18.0) - 0.5) - 0.47);
@@ -218,8 +218,8 @@ export function createSpaceSky(scene, theme, opts = {}) {
                 if (rho > bRing[i].x && rho < bRing[i].y) {
                   float u = (rho - bRing[i].x) / (bRing[i].y - bRing[i].x);
                   float rb = 0.55 + 0.45 * sin(u * 70.0) * sin(u * 23.0 + 1.0);
-                  float gap = smoothstep(0.02, 0.0, abs(u - 0.62)) ;
-                  float a = bRing[i].z * rb * (1.0 - gap) * smoothstep(0.0, 0.05, u) * smoothstep(1.0, 0.9, u);
+                  float gap = (1.0 - smoothstep(0.0, 0.02, abs(u - 0.62))) ;
+                  float a = bRing[i].z * rb * (1.0 - gap) * smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.9, 1.0, u));
                   float along = dot(rp, L);
                   float shadow = along < 0.0 && length(rp - L * along) < Rb ? 0.12 : 1.0;
                   vec3 rc = mix(bC1[i], vec3(0.9, 0.88, 0.82), 0.4) * (0.45 + 0.55 * abs(dot(Pn, L))) * shadow;
@@ -293,7 +293,12 @@ export function createSpaceSky(scene, theme, opts = {}) {
     envUniforms.sunBoost.value = 10 * up * dimS;
     envIntensity = lerp(0.85, 0.45, kNight) * (0.6 + 0.4 * dimS);
     if (envRT && ENV.tex === envRT.texture && Math.abs(ENV.intensity - envIntensity) > 0.004) { ENV.intensity = envIntensity; applyEnvAll(); }
-    scene.fog.color.copy(horC);
+    displayToLinearColor(scene.fog.color, horC);        // fog is a lit (linear) colour, as in sky.js
+    // shared values the far terrain, rain and landmarks read (sky.js SKY_SHARED): no clouds, no cloud shadows
+    SKY_SHARED.uSunDir.value.copy(dir); SKY_SHARED.uSunCol.value.copy(sun.color).multiplyScalar(sun.intensity / 2.5);
+    SKY_SHARED.uZenith.value.copy(topC); SKY_SHARED.uHorizon.value.copy(horC); displayToLinearColor(SKY_SHARED.uZenithLin.value, topC);
+    SKY_SHARED.uCover.value = 0; SKY_SHARED.uDusk.value = 0;
+    state.hemiBase = hemi.intensity;
     scene.background = horC.clone();
     const storm = cfg.storm ? k : 0;
     scene.fog.near = lerp(cfg.fog[0], 20, storm);
@@ -327,7 +332,7 @@ export function createSpaceSky(scene, theme, opts = {}) {
         void main(){
           vec3 d = normalize(vDir); float h = d.y;
           vec3 col = mix(horizon, top, pow(clamp(h,0.0,1.0), 0.55)) + vec3(0.03, 0.035, 0.045);
-          col = mix(col, ground * 0.5, smoothstep(0.0, -0.08, h));
+          col = mix(col, ground * 0.5, (1.0 - smoothstep(-0.08, 0.0, h)));
           float s = dot(d, normalize(sunDir));
           col += sunColor * smoothstep(0.985, 0.998, s) * sunBoost + sunColor * pow(max(s,0.0), 24.0) * 0.6;
           gl_FragColor = vec4(col, 1.0);
@@ -351,6 +356,8 @@ export function createSpaceSky(scene, theme, opts = {}) {
     return true;
   }
   function dispose() {
+    // the scene the environment map is rendered from: free its meshes and shaders too
+    if (envScene) { envScene.traverse((o) => { o.geometry?.dispose(); [].concat(o.material || []).forEach((m) => m.dispose()); }); envScene = null; }
     if (!envRT) return;
     if (ENV.tex === envRT.texture) { ENV.tex = null; applyEnvAll(); }
     if (ENV.owner === dispose) ENV.owner = null;

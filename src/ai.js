@@ -206,7 +206,7 @@ export function aiInput(c, T, drv, cars) {
 
   // Move across the track progressively, never as a sudden swerve (about 3.5 m/s sideways).
   if (st.ext === undefined) st.ext = 0;
-  const sideRate = hazard ? 7 : 3.5;
+  const sideRate = hazard ? 7 : gF < 1 ? 2.4 : 3.5;   // low gravity: gentler moves, a nudge there is hard to catch
   st.ext += clamp(off - base - st.ext, -sideRate * dt, sideRate * dt);
   off = base + st.ext;
 
@@ -224,7 +224,8 @@ export function aiInput(c, T, drv, cars) {
     }
   }
 
-  const lim = T.hw - (gF < 1 ? 2.6 : 1.6);   // low gravity: stay further from the edge, there is little grip to catch a slide
+  // low gravity: stay further from the edge, there is little grip to catch a slide (and on polished ice, keep to the middle)
+  const lim = T.hw - (gF < 1 ? 2.6 + (T.mu ? 6 * (1 - Math.min(T.mu[c.idx], T.mu[j])) : 0) : 1.6);
   off = clamp(off, -lim, lim);
 
   // ---------- steering: pure pursuit plus a little counter-steer when the rear slides ----------

@@ -13,7 +13,7 @@
 // buildSpaceWorld returns { update(dt), setWet(k, roadMat) (true when it handled the road for dust/ash),
 // setWeather(w) }.
 import * as THREE from '../vendor/three.module.js';
-import { makeNoise, terrainPatch, buildGlows } from './terrain.js';
+import { makeNoise, terrainPatch, terrainMaterial, buildGlows } from './terrain.js';
 import { locate } from './track.js';
 import { detail, quality } from './quality.js';
 import { useSkyEnv } from './sky.js';
@@ -106,7 +106,7 @@ function boxParticles(scene, { count, box, vel, size, color, swirl = 0, glow = 0
       }`,
     fragmentShader: `
       uniform vec3 uColor; uniform float uGlow; varying float vA;
-      void main(){ if (vA <= 0.0) discard; float r = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.1, r) * vA;
+      void main(){ if (vA <= 0.0) discard; float r = length(gl_PointCoord - 0.5); float a = (1.0 - smoothstep(0.1, 0.5, r)) * vA;
         gl_FragColor = vec4(uColor * (1.0 + uGlow), a * 0.8); }`,
   });
   const pts = new THREE.Points(geo, mat);
@@ -116,7 +116,8 @@ function boxParticles(scene, { count, box, vel, size, color, swirl = 0, glow = 0
 }
 
 // World-space bursts: geysers (cold plumes) and eruptions (glowing lava bombs). emitters: [{x, y, z, h, period, phase}]
-function bursts(scene, emitters, { per, color, size, spread, hot = 0, life = 4 }) {
+// g: the world's gravity (m/s^2): plumes rise and fall slower on a small moon
+function bursts(scene, emitters, { per, color, size, spread, hot = 0, life = 4, g = 9.81 }) {
   const n = emitters.length * per, base = new Float32Array(n * 4), prm = new Float32Array(n * 4), pos = new Float32Array(n * 3);
   emitters.forEach((e, k) => {
     for (let j = 0; j < per; j++) {
@@ -129,13 +130,13 @@ function bursts(scene, emitters, { per, color, size, spread, hot = 0, life = 4 }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('aBase', new THREE.BufferAttribute(base, 4));
   geo.setAttribute('aPrm', new THREE.BufferAttribute(prm, 4));
-  const U = { uTime: { value: 0 }, uColor: { value: C(color) }, uSize: { value: size }, uSpread: { value: spread }, uHot: { value: hot }, uLife: { value: life }, uPeriod: { value: emitters[0]?.period || 10 } };
+  const U = { uTime: { value: 0 }, uColor: { value: C(color) }, uSize: { value: size }, uSpread: { value: spread }, uHot: { value: hot }, uLife: { value: life }, uPeriod: { value: emitters[0]?.period || 10 }, uG: { value: g } };
   const mat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, fog: false,
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     vertexShader: `
-      attribute vec4 aBase, aPrm; uniform float uTime, uSize, uSpread, uLife, uPeriod, uHot; varying float vA, vAge;
+      attribute vec4 aBase, aPrm; uniform float uTime, uSize, uSpread, uLife, uPeriod, uHot, uG; varying float vA, vAge;
       void main(){
         // each emitter erupts for a while every uPeriod seconds; particles loop through their life inside it
         float cyc = mod(uTime + aPrm.w * uPeriod, uPeriod);
@@ -143,9 +144,9 @@ function bursts(scene, emitters, { per, color, size, spread, hot = 0, life = 4 }
         float age = fract(uTime / uLife + aPrm.x);
         float H = aBase.w;
         vec3 p = aBase.xyz;
-        float v0 = sqrt(2.0 * 9.0 * H) * (0.7 + 0.3 * fract(aPrm.x * 13.0));
+        float v0 = sqrt(2.0 * uG * H) * (0.7 + 0.3 * fract(aPrm.x * 13.0));
         float t = age * uLife;
-        p.y += max(0.0, v0 * t - 0.5 * 9.0 * t * t * (uHot > 0.5 ? 1.0 : 0.6));
+        p.y += max(0.0, v0 * t - 0.5 * uG * t * t * (uHot > 0.5 ? 1.0 : 0.6));
         p.xz += vec2(aPrm.y, aPrm.z) * uSpread * (0.3 + age * (uHot > 0.5 ? 2.5 : 1.6));
         vA = on * (1.0 - age) * smoothstep(0.0, 0.05, age);
         vAge = age;
@@ -155,7 +156,7 @@ function bursts(scene, emitters, { per, color, size, spread, hot = 0, life = 4 }
       }`,
     fragmentShader: `
       uniform vec3 uColor; uniform float uHot; varying float vA, vAge;
-      void main(){ if (vA <= 0.001) discard; float r = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.05, r) * vA;
+      void main(){ if (vA <= 0.001) discard; float r = length(gl_PointCoord - 0.5); float a = (1.0 - smoothstep(0.05, 0.5, r)) * vA;
         vec3 c = uHot > 0.5 ? mix(vec3(1.0, 0.85, 0.4) * 2.2, vec3(0.6, 0.12, 0.02), vAge) : uColor;
         gl_FragColor = vec4(c, a * (uHot > 0.5 ? 1.0 : 0.55)); }`,
   });
@@ -197,7 +198,7 @@ function lavaMaterial(U) {
         float crust = smoothstep(0.45, 0.62, n);
         vec3 hot = mix(vec3(3.2, 1.3, 0.25), vec3(4.0, 2.6, 0.8), smoothstep(0.2, 0.35, n));
         vec3 col = mix(hot, vec3(0.06, 0.03, 0.025), crust);
-        col += vec3(1.6, 0.4, 0.05) * smoothstep(0.66, 0.5, n) * crust * 0.6;     // glowing seams in the crust
+        col += vec3(1.6, 0.4, 0.05) * (1.0 - smoothstep(0.5, 0.66, n)) * crust * 0.6;     // glowing seams in the crust
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
@@ -205,6 +206,7 @@ function lavaMaterial(U) {
 
 export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
   const kind = theme.space;
+  const AIRLESS = kind === 'ice' || kind === 'station' || kind === 'asteroid';
   const { cx, cz, span, WALL } = ctx;
   const D = detail(), lvl = quality().level, lo = lvl === 'low', hi = lvl === 'high';
   const U = { uTime: { value: 0 } };
@@ -232,6 +234,9 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     const mask = (x, z) => smooth(WALL + 140, WALL + 520, df(x, z));
     const m = terrainPatch({ x0: cx - R1, z0: cz - R1, x1: cx + R1, z1: cz + R1, nx: seg, nz: seg,
       height: (x, z) => { const k = mask(x, z); return k > 0 ? k * H(x, z) : 0; }, paint, base });
+    // no cloud shadows; airless worlds get almost no aerial haze (terrain.js terrainMaterial)
+    m.material.dispose();
+    m.material = terrainMaterial(900, AIRLESS ? 60000 : 7500, 0.62, { shadows: false });
     m.name = 'space-terrain';
     scene.add(m);
     return m;
@@ -363,7 +368,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
           float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
           float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
           void main(){ float n = vn(vec2(vUv.x * 10.0 + uTime * 1.6 + vY * 6.0, vY * 14.0 - uTime * 0.6)) * 0.6 + vn(vec2(vUv.x * 23.0 - uTime * 2.0, vY * 30.0)) * 0.4;
-            float a = smoothstep(0.35, 0.8, n) * smoothstep(1.0, 0.55, vY) * smoothstep(0.0, 0.08, vY) * 0.55;
+            float a = smoothstep(0.35, 0.8, n) * (1.0 - smoothstep(0.55, 1.0, vY)) * smoothstep(0.0, 0.08, vY) * 0.55;
             gl_FragColor = vec4(vec3(0.78, 0.5, 0.32), a); }`,
       });
       const devils = [];
@@ -444,7 +449,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
         const mound = new THREE.Mesh(new THREE.ConeGeometry(12, 5, 12, 1, true), std(0xe4f2ff, { roughness: 0.4 }));
         mound.position.set(x, 2.3, z); scene.add(mound);
       }
-      const B = bursts(scene, em, { per: lo ? 90 : 200, color: 0xeef6ff, size: 2.2, spread: 5, life: 4.5 });
+      const B = bursts(scene, em, { per: lo ? 90 : 200, color: 0xeef6ff, size: 2.2, spread: 5, life: 4.5, g: 9.81 * (T.gravity ?? 1) });
       updaters.push(() => { B.uTime.value = U.uTime.value; });
     }
     // polished-ice sectors: a mirror-like glaze over the asphalt (circuit.surface)
@@ -549,7 +554,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
         glow.rotation.x = -Math.PI / 2; glow.position.set(x, hgt * 0.93 - 9, z); scene.add(glow);
         em.push({ x, y: hgt - 10, z, h: rnd(250, 420), period: 9, phase: k / 3 });
       }
-      const B = bursts(scene, em, { per: lo ? 120 : 260, color: 0xff6020, size: 18, spread: 60, hot: 1, life: 6 });
+      const B = bursts(scene, em, { per: lo ? 120 : 260, color: 0xff6020, size: 18, spread: 60, hot: 1, life: 6, g: 9.81 * (T.gravity ?? 1) });
       updaters.push(() => { B.uTime.value = U.uTime.value; });
     }
     boulders(lo ? 100 : 240, 0x221c1a, 0.4, 1.8, 6, 300);
@@ -667,14 +672,12 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
 
   // =====================================================================================================
   if (kind === 'station') {
-    // the deck: metal plates; the ground ends at the deck edge and space (with the planet) lies beyond
-    const pad = 170;
-    const dx0 = ctx.minX - pad, dx1 = ctx.maxX + pad, dz0 = ctx.minZ - pad, dz1 = ctx.maxZ + pad;
-    ground.geometry.dispose();
-    ground.geometry = new THREE.PlaneGeometry(dx1 - dx0, dz1 - dz0);
-    ground.position.set((dx0 + dx1) / 2, -0.08, (dz0 + dz1) / 2);
+    // The deck is a band of metal plates either side of the circuit (HB from the centreline), so space opens up
+    // in the gaps between stretches of track and the planet shows through them. Past both ends of the deck the
+    // habitat ring itself curves up into the sky, lit windows and all, and closes overhead.
+    const HB = WALL + 78;
     const plates = canvasTex(512, 512, (g, w, h) => {
-      speckle(g, w, h, '#5a6068', 26, 9000);
+      speckle(g, w, h, '#6a7078', 26, 9000);
       for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
         const v = rnd(-14, 14);
         g.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${Math.abs(v) / 255})`; g.fillRect(x * 128 + 2, y * 128 + 2, 124, 124);
@@ -684,19 +687,138 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
       for (let k = 0; k < 6; k++) { g.save(); g.translate(rnd(0, w), rnd(0, h)); g.rotate(Math.random() < 0.5 ? 0 : Math.PI / 2); for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#1a1a1a' : '#d8a818'; g.beginPath(); g.moveTo(s * 10, 0); g.lineTo(s * 10 + 10, 0); g.lineTo(s * 10 + 2, 12); g.lineTo(s * 10 - 8, 12); g.fill(); } g.restore(); }
       blotches(g, w, h, 10, 'rgba(0,0,0,.12)', 20, 60);
     });
-    plates.repeat.set((dx1 - dx0) / 24, (dz1 - dz0) / 24);
-    gMat.map = plates; gMat.roughness = 0.6; gMat.metalness = 0.15; gMat.needsUpdate = true;
-    // deck edge: a raised rim with a light strip, and the hull dropping away below it
-    {
-      const rim = std(0x3a3f48, { metalness: 0.6, roughness: 0.45 });
-      const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.8, 2.6) });
-      const W = dx1 - dx0, Hh = dz1 - dz0, mx = (dx0 + dx1) / 2, mz = (dz0 + dz1) / 2;
-      for (const [w, d, x, z] of [[W, 2, mx, dz0], [W, 2, mx, dz1], [2, Hh, dx0, mz], [2, Hh, dx1, mz]]) {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), rim); b.position.set(x, 0.8, z); scene.add(b);
-        const s = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.12, d + 0.1), strip); s.position.set(x, 1.62, z); scene.add(s);
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(w, 60, d), std(0x23262c, { metalness: 0.5 })); hull.position.set(x, -30, z); scene.add(hull);
+    // a band along the centreline at height y, uv in world metres / 24 so overlapping stretches line up
+    const deckBand = (y, half) => {
+      const pos = [], uv = [], nor = [], idx = [];
+      for (let i = 0; i <= T.n; i += 2) {
+        const k = i % T.n, b = pos.length / 3;
+        for (const l of [-half, half]) {
+          const x = T.px[k] + T.nx[k] * l, z = T.pz[k] + T.nz[k] * l;
+          pos.push(x, y, z); uv.push(x / 24, z / 24); nor.push(0, 1, 0);
+        }
+        if (i) idx.push(b - 2, b - 1, b, b - 1, b + 1, b);
       }
-      const under = new THREE.Mesh(new THREE.BoxGeometry(W, 2, Hh), std(0x1a1c20, { metalness: 0.5 })); under.position.set(mx, -4, mz);   // well below the deck: the ground's polygon offset must not lose to it scene.add(under);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+      return g;
+    };
+    ground.geometry.dispose();
+    ground.geometry = deckBand(0, HB);
+    ground.rotation.set(0, 0, 0); ground.position.set(0, -0.08, 0);
+    gMat.map = plates; gMat.roughness = 0.6; gMat.metalness = 0.15; gMat.side = THREE.DoubleSide; gMat.needsUpdate = true;
+    const hullMat = std(0x262a32, { metalness: 0.5, roughness: 0.6, side: THREE.DoubleSide });
+    scene.add(new THREE.Mesh(deckBand(-7, HB), hullMat));
+    // the open edges of the deck (not those inside another stretch of deck): hull wall, light strip
+    const edges = [];
+    {
+      const wall = [], wIdx = [], lite = [], lIdx = [];
+      for (const o of [-1, 1]) {
+        let run = 0;
+        for (let i = 0; i <= T.n; i += 2) {
+          const k = i % T.n, x = T.px[k] + T.nx[k] * o * HB, z = T.pz[k] + T.nz[k] * o * HB;
+          if (df(x, z) < HB - 6) { run = 0; continue; }
+          if (i % 40 === 0) edges.push({ k, o, x, z });
+          const b = wall.length / 3;
+          wall.push(x, -7, z, x, 0.6, z); lite.push(x, 0.62, z, x, 0.9, z);
+          if (run) { wIdx.push(b - 2, b, b - 1, b - 1, b, b + 1); lIdx.push(b - 2, b, b - 1, b - 1, b, b + 1); }
+          run++;
+        }
+      }
+      const mk = (arr, idx, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); g.setIndex(idx); g.computeVertexNormals(); scene.add(new THREE.Mesh(g, mat)); };
+      mk(wall, wIdx, hullMat);
+      mk(lite, lIdx, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.9, 2.8), side: THREE.DoubleSide }));
+    }
+    // window panels: a lit grid with a few dark rooms
+    const winTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#c9ced6'; g.fillRect(0, 0, w, h); for (let y = 8; y < h; y += 24) for (let x = 6; x < w; x += 14) { g.fillStyle = Math.random() < 0.7 ? '#ffd890' : '#20242c'; g.fillRect(x, y, 8, 10); } g.fillStyle = '#8a9098'; g.fillRect(0, 0, w, 4); });
+    const modMat = std(0xffffff, { map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.6, metalness: 0.3, roughness: 0.5 });
+    const panelTex = canvasTex(128, 64, (g, w, h) => { g.fillStyle = '#0d1a3a'; g.fillRect(0, 0, w, h); g.strokeStyle = '#4a6aa8'; g.lineWidth = 1; for (let x = 0; x < w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } }, false);
+    const panelMat = std(0xffffff, { map: panelTex, metalness: 0.6, roughness: 0.25, side: THREE.DoubleSide });
+    useSkyEnv(panelMat, 1);
+    const truss = std(0x8a9098, { metalness: 0.6, roughness: 0.4 });
+    const beacons = [];
+    // along the open edges: habitat modules hanging off the side, solar arrays and docking arms reaching out
+    {
+      const shipMat = std(0xd8dce2, { metalness: 0.4, roughness: 0.45 });
+      edges.forEach(({ k, o, x, z }, n) => {
+        const g = new THREE.Group();
+        const type = n % 3;
+        if (type === 0) {                                   // habitat module: a long lit cylinder along the edge
+          const L = rnd(40, 70), r = rnd(5, 8);
+          const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 14, 1), modMat); m.rotation.z = Math.PI / 2; m.position.set(0, -3, r + 1); g.add(m);
+          for (const sx of [-1, 1]) { const cap = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 6), truss); cap.scale.x = 0.4; cap.position.set(sx * L / 2, -3, r + 1); g.add(cap); }
+        } else if (type === 1) {                            // solar array: a boom with two wings of panels
+          const L = rnd(70, 110);
+          const boom = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, L), truss); boom.position.set(0, -2, L / 2); g.add(boom);
+          for (let q = 0; q < 4; q++) for (const sx of [-1, 1]) {
+            const p = new THREE.Mesh(new THREE.PlaneGeometry(26, 14), panelMat); p.rotation.x = -Math.PI / 2 + 0.5; p.position.set(sx * 15, -2, 16 + q * (L - 20) / 3.2); g.add(p);
+          }
+        } else {                                            // docking arm: a truss, a lit collar and a small ship moored at its end
+          const L = rnd(45, 70);
+          const arm = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.2, L, 8), truss); arm.rotation.x = Math.PI / 2; arm.position.set(0, -2, L / 2); g.add(arm);
+          const collar = new THREE.Mesh(new THREE.TorusGeometry(4, 0.6, 6, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 1.6, 2.6) })); collar.position.set(0, -2, L); g.add(collar);
+          const hull = new THREE.Mesh(new THREE.CapsuleGeometry(5, 26, 4, 10), shipMat); hull.rotation.z = Math.PI / 2; hull.position.set(0, -2, L + 6); g.add(hull);
+          const wing = new THREE.Mesh(new THREE.BoxGeometry(14, 0.6, 18), shipMat); wing.position.set(-6, -2, L + 6); g.add(wing);
+          beacons.push({ x: 0, y: 0, z: 0, _g: g, _l: [0, -2, L + 12], color: 0x40ff60, size: 1.6, mode: 1, rate: 1.4 });
+        }
+        g.position.set(x, 0, z);
+        g.rotation.y = Math.atan2(T.nx[k] * o, T.nz[k] * o);   // local +z points out from the deck edge
+        g.traverse((m) => { if (m.isMesh) { m.castShadow = !lo; m.receiveShadow = true; } });
+        scene.add(g);
+      });
+      for (const bk of beacons) if (bk._g) {
+        bk._g.updateMatrixWorld(true);
+        const v = new THREE.Vector3(...bk._l).applyMatrix4(bk._g.matrixWorld);
+        bk.x = v.x; bk.y = v.y; bk.z = v.z; delete bk._g; delete bk._l;
+      }
+    }
+    // the habitat ring: the deck is its floor, and past both ends it bends up into the sky and meets overhead
+    {
+      const fx = Math.cos(HEAD), fz = Math.sin(HEAD), sx = -fz, sz = fx;
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (let i = 0; i < T.n; i++) {
+        const al = (T.px[i] - cx) * fx + (T.pz[i] - cz) * fz, si = (T.px[i] - cx) * sx + (T.pz[i] - cz) * sz;
+        a0 = Math.min(a0, al); a1 = Math.max(a1, al); b0 = Math.min(b0, si); b1 = Math.max(b1, si);
+      }
+      const Lh = (a1 - a0) / 2 + HB + 60, B = (b1 - b0) + 2 * HB + 160, Rr = 2200;
+      const ox = cx + fx * (a0 + a1) / 2 + sx * (b0 + b1) / 2, oz = cz + fz * (a0 + a1) / 2 + sz * (b0 + b1) / 2;
+      const path = [], N = lo ? 40 : 64;
+      for (let k = 0; k <= N; k++) { const q = (k / N) * Math.PI; path.push([Lh + Rr * Math.sin(q), Rr * (1 - Math.cos(q))]); }
+      for (let k = 0; k <= N; k++) { const q = Math.PI + (k / N) * Math.PI; path.push([-Lh + Rr * Math.sin(q), Rr * (1 - Math.cos(q))]); }
+      const ringTex = canvasTex(256, 512, (g, w, h) => {
+        g.fillStyle = '#3a4048'; g.fillRect(0, 0, w, h);
+        for (let y = 0; y < h; y += 32) { g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, y, w, 2); }
+        for (let k = 0; k < 40; k++) { g.fillStyle = Math.random() < 0.45 ? '#2f6a3c' : '#5a606a'; g.fillRect(rnd(12, w - 70), rnd(0, h - 30), rnd(20, 60), rnd(10, 30)); }   // parks and roofs
+        for (let k = 0; k < 1400; k++) { g.fillStyle = Math.random() < 0.8 ? '#ffd890' : '#9ad8ff'; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }   // lit windows
+        g.fillStyle = '#7ad8ff'; g.fillRect(0, 0, 5, h); g.fillRect(w - 5, 0, 5, h);
+      });
+      ringTex.repeat.set(1, 36);
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: ringTex, emissive: 0xffffff, emissiveMap: ringTex, emissiveIntensity: 0.8, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide, fog: false });
+      const wallMat = std(0x5a626c, { metalness: 0.5, roughness: 0.5, side: THREE.DoubleSide, fog: false, emissive: 0x18202a });
+      const pos = [], uv = [], idx = [], wpos = [], widx = [];
+      const total = 2 * Math.PI * Rr + 2 * Lh;
+      let u = 0;
+      path.forEach(([al, y], k) => {
+        if (k) u += Math.hypot(al - path[k - 1][0], y - path[k - 1][1]);
+        const ca = al >= 0 ? Lh : -Lh, dl = Math.hypot(ca - al, Rr - y) || 1, da = (ca - al) / dl, dy = (Rr - y) / dl;   // toward the ring's axis
+        const b = pos.length / 3, wb = wpos.length / 3;
+        for (const sd of [-1, 1]) {
+          const lx = sx * sd * B / 2, lz = sz * sd * B / 2;
+          pos.push(ox + fx * al + lx, y, oz + fz * al + lz); uv.push(sd < 0 ? 0 : 1, u / total);
+          for (const hgt of [0, 140]) wpos.push(ox + fx * (al + da * hgt) + lx, y + dy * hgt, oz + fz * (al + da * hgt) + lz);   // side walls
+        }
+        if (k) {
+          idx.push(b - 2, b - 1, b, b - 1, b + 1, b);
+          for (const q of [0, 2]) widx.push(wb - 4 + q, wb - 3 + q, wb + q, wb - 3 + q, wb + 1 + q, wb + q);
+        }
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+      const wg = new THREE.BufferGeometry();
+      wg.setAttribute('position', new THREE.Float32BufferAttribute(wpos, 3)); wg.setIndex(widx); wg.computeVertexNormals();
+      const ring = new THREE.Mesh(g, ringMat), walls = new THREE.Mesh(wg, wallMat);
+      ring.frustumCulled = walls.frustumCulled = false;
+      scene.add(ring, walls);
     }
     // neon light strips along the top of the barriers, alternating colours by sector
     {
@@ -770,20 +892,15 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     }
     // habitat modules, domes, solar arrays and masts on the deck
     {
-      const winTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#c9ced6'; g.fillRect(0, 0, w, h); for (let y = 8; y < h; y += 24) for (let x = 6; x < w; x += 14) { g.fillStyle = Math.random() < 0.7 ? '#ffd890' : '#20242c'; g.fillRect(x, y, 8, 10); } g.fillStyle = '#8a9098'; g.fillRect(0, 0, w, 4); });
-      const modMat = std(0xffffff, { map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.6, metalness: 0.3, roughness: 0.5 });
       const domeMat = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.35, roughness: 0.05, metalness: 0.3 });
       useSkyEnv(domeMat, 1.5);
-      const panelTex = canvasTex(128, 64, (g, w, h) => { g.fillStyle = '#0d1a3a'; g.fillRect(0, 0, w, h); g.strokeStyle = '#4a6aa8'; g.lineWidth = 1; for (let x = 0; x < w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } }, false);
-      const panelMat = std(0xffffff, { map: panelTex, metalness: 0.6, roughness: 0.25 });
-      useSkyEnv(panelMat, 1);
-      const beacons = [];
       let placed = 0;
       for (let t = 0; t < 1500 && placed < (lo ? 14 : 28); t++) {
-        const x = rnd(dx0 + 20, dx1 - 20), z = rnd(dz0 + 20, dz1 - 20);
+        const i = Math.floor(Math.random() * T.n), lat = (Math.random() < 0.5 ? -1 : 1) * rnd(WALL + 30, HB - 16);
+        const x = T.px[i] + T.nx[i] * lat, z = T.pz[i] + T.nz[i] * lat;
         const type = Math.random();
         const size = type < 0.5 ? rnd(14, 30) : type < 0.75 ? rnd(10, 18) : rnd(16, 26);
-        if (!free(x, z, size + 8)) continue;
+        if (!free(x, z, size + 8) || df(x, z) + size > HB - 4) continue;
         if (type < 0.5) {
           const h = rnd(8, 26), m = new THREE.Mesh(new THREE.BoxGeometry(size, h, size * rnd(0.5, 1)), modMat);
           m.position.set(x, h / 2, z); m.rotation.y = rnd(0, 3); m.castShadow = true; m.receiveShadow = true; scene.add(m);
@@ -801,8 +918,8 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
         }
         placed++;
       }
-      for (let k = 0; k < 4; k++) {
-        const x = k % 2 ? dx0 + 30 : dx1 - 30, z = k < 2 ? dz0 + 30 : dz1 - 30;
+      for (let k = 0; k < 6; k++) {
+        const i = Math.floor(((k + 0.5) / 6) * T.n), sd = k % 2 ? 1 : -1, x = T.px[i] + T.nx[i] * sd * (HB - 10), z = T.pz[i] + T.nz[i] * sd * (HB - 10);
         if (!free(x, z, 10)) continue;
         const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.8, 60, 6), std(0x8a9098, { metalness: 0.6 })); mast.position.set(x, 30, z); scene.add(mast);
         beacons.push({ x, y: 61, z, color: 0xff2020, size: 2.4, mode: 1, rate: 0.8 });
@@ -873,11 +990,26 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
         const az = rnd(0, 6.28), el = rnd(0.08, 0.7), d = rnd(1400, 4200), size = rnd(40, 380) * (d / 3000);
         const m = new THREE.Mesh(rockGeo(size, 2, seed + 40 + k, rnd(0.5, 0.9)), mat);
         m.position.set(cx + Math.cos(az) * Math.cos(el) * d, Math.sin(el) * d, cz + Math.sin(az) * Math.cos(el) * d);
-        m.userData = { v: new THREE.Vector3(rnd(-1, 1), rnd(-0.2, 0.2), rnd(-1, 1)).normalize().multiplyScalar(rnd(3, 14)), w: new THREE.Vector3(rnd(-0.05, 0.05), rnd(-0.05, 0.05), rnd(-0.05, 0.05)) };
+        m.userData = { d, v: new THREE.Vector3(rnd(-1, 1), rnd(-0.2, 0.2), rnd(-1, 1)).normalize().multiplyScalar(rnd(3, 14)), w: new THREE.Vector3(rnd(-0.05, 0.05), rnd(-0.05, 0.05), rnd(-0.05, 0.05)) };
         m.material.fog = false;
         scene.add(m); rocks.push(m);
       }
-      updaters.push((dt) => { for (const m of rocks) { m.position.addScaledVector(m.userData.v, dt); m.rotation.x += m.userData.w.x * dt; m.rotation.y += m.userData.w.y * dt; } });
+      // each rock drifts over the surface of its own sphere around the circuit (1.4 to 4.2 km out), bouncing between
+      // 5 and 43 degrees up, so it never comes down onto the track or out past the sky
+      const r = new THREE.Vector3();
+      updaters.push((dt) => {
+        for (const m of rocks) {
+          const { v, w, d } = m.userData;
+          m.position.addScaledVector(v, dt);
+          r.set(m.position.x - cx, m.position.y, m.position.z - cz);
+          const el = Math.asin(Math.max(-1, Math.min(1, r.y / r.length())));
+          if ((el < 0.08 && v.y < 0) || (el > 0.75 && v.y > 0)) v.y = -v.y;
+          r.setLength(d);
+          m.position.set(cx + r.x, r.y, cz + r.z);
+          r.normalize(); v.addScaledVector(r, -v.dot(r));   // keep the drift tangent to the sphere
+          m.rotation.x += w.x * dt; m.rotation.y += w.y * dt;
+        }
+      });
     }
     canopies();
   }
