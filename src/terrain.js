@@ -139,7 +139,7 @@ export function terrainMaterial(near = 900, far = 7500, max = 0.62, opts = {}) {
           // the glowing sky behind, so hills stand out as layered silhouettes instead of melting into the glow
           float toward = clamp(dot(normalize(rd.xz + 1e-5), normalize(uSunDir.xz + 1e-5)) * 0.5 + 0.5, 0.0, 1.0);
           float lumA = dot(air, vec3(0.3, 0.59, 0.11));
-          air = mix(air, vec3(lumA) * vec3(0.8, 0.78, 0.9), uDusk * 0.45) * (1.0 - uDusk * (0.25 + 0.35 * toward));
+          air = mix(air, vec3(lumA) * vec3(0.86, 0.84, 0.86), uDusk * 0.3) * (1.0 - uDusk * (0.25 + 0.35 * toward));
           air += uSunCol * (pow(max(mu, 0.0), 6.0) * 0.3 + pow(max(mu, 0.0), 40.0) * 0.25) * (1.0 - uOvercast) * (1.0 - 0.8 * uNight) * (1.0 - 0.75 * uDusk);
           air += vec3(0.55, 0.6, 0.8) * uFlash * 0.35;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, air, clamp(ext, 0.0, uHazeMax + 0.07 * uRain));
