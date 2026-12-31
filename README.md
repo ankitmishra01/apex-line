@@ -98,12 +98,12 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
 | `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
 | `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
-| `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
+| `src/crowd.js` | Up to 2,400 fans: sculpted bodies (men, women, children; varied height, build and skin tone), heads with a face atlas, hair styles, caps, beanies and sun hats, sunglasses on sunny circuits, jackets, hoodies, scarves and team merch with fabric folds. They breathe, sway, clap, wave, fly flags, turn their heads to follow the cars, and stand up and cheer when the leader or the player goes by. Full detail near the camera, a lighter body further off and a single merged mesh in the distance, per 36 m cell |
 | `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
 | `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
-| `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
+| `src/people.js` | Marshals in hi-vis overalls with flags and radios, photographers with long lenses on monopods, a pit crew per team in front of its garage (wheel guns, tyre carriers, crew chief) and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |

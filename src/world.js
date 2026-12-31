@@ -1392,5 +1392,6 @@ export function buildWorld(scene, T, circuit, theme) {
   function setTower(lines) { if (tower) tower.draw(Array.isArray(lines) ? lines : null); }
 
   scene.userData.track = { setWet, setTower };    // debug / headless checks
-  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
+  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower,
+    pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT } };
 }
