@@ -32,7 +32,8 @@ void main() {
 
 const COMPOSITE = `
 uniform sampler2D tScene, tB0, tB1, tB2, tB3, tB4;
-uniform float uBloom, uExposure, uBlur, uVig, uSat, uTime;
+uniform float uBloom, uExposure, uBlur, uVig, uSat, uTime, uRain;
+uniform vec2 uAspect;
 uniform vec3 uLift, uGamma, uGain;
 uniform vec2 uCenter;
 varying vec2 vUv;
@@ -46,8 +47,30 @@ vec3 aces(vec3 color) {
 }
 vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// raindrops on the screen (cockpit view): a few layers of cells, each may hold a drop that lenses the view
+vec2 drops(vec2 uv, out float shade) {
+  vec2 off = vec2(0.0); shade = 0.0;
+  for (int L = 0; L < 2; L++) {
+    float sc = L == 0 ? 14.0 : 26.0;
+    vec2 p = uv * uAspect * sc + vec2(0.0, uTime * (L == 0 ? 0.05 : 0.12));
+    vec2 id = floor(p), f = fract(p) - 0.5;
+    float h = hash(id + float(L) * 17.0);
+    if (h > uRain * 0.55) continue;
+    float life = fract(uTime * 0.15 + h * 7.0);            // drops appear, sit, then run off
+    vec2 c = vec2(hash(id + 3.1) - 0.5, hash(id + 5.7) - 0.5) * 0.5 + vec2(0.0, -life * 0.3);
+    float r = (L == 0 ? 0.22 : 0.15) * (0.6 + 0.4 * hash(id + 9.3));
+    vec2 d = f - c;
+    float m = 1.0 - smoothstep(r * 0.75, r, length(d));
+    off += d * m * (L == 0 ? -0.025 : -0.015);
+    shade += m * 0.12;
+  }
+  return off;
+}
 void main() {
-  vec4 s0 = texture2D(tScene, vUv);
+  float dropShade = 0.0;
+  vec2 uv = vUv;
+  if (uRain > 0.01) uv += drops(vUv, dropShade);
+  vec4 s0 = texture2D(tScene, uv);
   vec3 c = s0.rgb;
   float scenePx = s0.a;   // 0 on the sky dome (already display colours), 1 on everything lit
   // speed blur: streak toward the vanishing point, stronger at the edges of the screen
@@ -74,6 +97,7 @@ void main() {
   // vignette
   vec2 v = vUv - 0.5;
   c *= 1.0 - uVig * smoothstep(0.35, 0.85, length(v * vec2(1.25, 1.0)));
+  c *= 1.0 - dropShade;
   c = clamp(c, 0.0, 1.0);
   c += (hash(vUv * 1931.0 + uTime) - 0.5) / 255.0;   // dither against banding
   gl_FragColor = vec4(c, 1.0);
@@ -117,7 +141,7 @@ export class Post {
     this.mBlur = mk(BLUR, { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } });
     this.mComp = mk(COMPOSITE, {
       tScene: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tB3: { value: null }, tB4: { value: null },
-      uBloom: { value: 0.55 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uVig: { value: 0.28 }, uSat: { value: 1.06 }, uTime: { value: 0 },
+      uBloom: { value: 0.55 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uVig: { value: 0.28 }, uSat: { value: 1.06 }, uTime: { value: 0 }, uRain: { value: 0 }, uAspect: { value: new THREE.Vector2(1, 1) },
       uLift: { value: new THREE.Vector3() }, uGamma: { value: new THREE.Vector3(1, 1, 1) }, uGain: { value: new THREE.Vector3(1, 1, 1) },
       uCenter: { value: new THREE.Vector2(0.5, 0.5) },
     });
@@ -202,6 +226,8 @@ export class Post {
     this.speedBlur += ((this.level === 'high' ? speed : 0) - this.speedBlur) * 0.1;
     u.uBlur.value = this.speedBlur;
     u.uTime.value = t % 100;
+    u.uRain.value = this.rain || 0;
+    u.uAspect.value.set(T.w / T.h, 1);
     this._pass(this.mComp, T.ldr);
     this.mFxaa.uniforms.tSrc.value = T.ldr.texture;
     this.mFxaa.uniforms.uTexel.value.set(1 / T.w, 1 / T.h);

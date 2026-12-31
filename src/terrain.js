@@ -3,6 +3,8 @@
 // fractal noise; colour is baked per vertex from height and slope (scrub, rock, strata, snow), and a
 // distance haze that takes the sky's fog colour keeps far ridges soft at any time of day.
 import * as THREE from '../vendor/three.module.js';
+import { SKY_SHARED } from './sky.js';
+import { quality } from './quality.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -73,7 +75,11 @@ const mixC = (out, a, b, t) => out.copy(a).lerp(b, clamp(t, 0, 1));
 
 // Ring of far terrain around a circuit. kind: mountains | hills | dunes | mesas.
 // waterSide: the side kept open for sea or lake. colour: the theme's backdrop tint.
-export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSide, seed = 7, seg = 300 }) {
+// Also scatters forests (by theme), rock outcrops and ledges, small villages whose windows light up at night and
+// two communication masts with blinking beacons on the surface (pass decor: false to skip; trees: a TREE_SETS
+// key or null to override the theme's choice). The mesh gets heightAt(x, z) (the drawn surface; -Infinity off
+// the grid) and noiseHeight(x, z); mesh.userData.decor reports counts.
+export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSide, seed = 7, seg = 300, trees, decor }) {
   const N = makeNoise(seed);
   const R0 = span * 0.5 + 900, R1 = R0 + 3200;
   const tint = C(color);
@@ -134,13 +140,362 @@ export function buildBackdrop(scene, { kind, color, snow, cx, cz, span, waterSid
       out.multiplyScalar(lerp(1.08, 0.72, wood * (1 - smooth(0.3, 0.55, slope))));
     }
     if (kind === 'dunes') out.multiplyScalar(0.9 + 0.12 * Math.sin((x * 0.7 + z * 0.3) * 0.35));  // wind ripples
-    if (pal.snow && snow) out.lerp(pal.snow, smooth(snowLine + v * 160, snowLine + 120 + v * 160, y) * (1 - smooth(0.35, 0.6, slope)));
+    if (pal.snow && snow) {
+      out.lerp(pal.snow, smooth(snowLine + v * 160, snowLine + 120 + v * 160, y) * (1 - smooth(0.35, 0.6, slope)));
+      // soft snowfields lower down: drifts lying in hollows and on gentle north-ish slopes, feathered edges
+      const drift = smooth(0.02, 0.22, N.fbm(x * 0.0028 + 17, z * 0.0028 - 5, 4)) * smooth(360, 500, y) * (1 - smooth(0.25, 0.5, slope));
+      out.lerp(pal.snow, drift * 0.85);
+    }
     out.multiplyScalar(0.93 + v * 0.18);
   };
   const mesh = terrainPatch({ x0: cx - R1, z0: cz - R1, x1: cx + R1, z1: cz + R1, nx: seg, nz: seg, height: H, paint, base: -14 });
   mesh.name = 'backdrop';
   scene.add(mesh);
+  // Height of the rendered surface (exact on the triangles), and the smooth noise height it came from.
+  mesh.heightAt = gridSampler(mesh.geometry, cx - R1, cz - R1, (2 * R1) / seg, (2 * R1) / seg, seg);
+  mesh.noiseHeight = (x, z) => -14 + H(x, z);
+  mesh.userData.heightAt = mesh.heightAt;
+  if (decor !== false) mesh.userData.decor = decorateBackdrop(scene, mesh, { kind, color, snow, cx, cz, R0, R1, mask, N, trees, seed });
   return mesh;
+}
+
+// Height sampler for a terrainPatch grid: matches PlaneGeometry's triangulation exactly, so props sit on the
+// surface that is drawn. Outside the grid it returns -Infinity. Also gives the vertex normal's y (flatness).
+function gridSampler(geo, x0, z0, dx, dz, nx) {
+  const pos = geo.attributes.position.array, nrm = geo.attributes.normal.array, W = nx + 1;
+  const f = (x, z) => {
+    const gx = (x - x0) / dx, gz = (z - z0) / dz;
+    const ix = Math.floor(gx), iz = Math.floor(gz);
+    if (ix < 0 || iz < 0 || ix >= nx || iz >= nx) return -Infinity;
+    const u = gx - ix, v = gz - iz;
+    const ha = pos[(iz * W + ix) * 3 + 1], hb = pos[((iz + 1) * W + ix) * 3 + 1], hc = pos[((iz + 1) * W + ix + 1) * 3 + 1], hd = pos[(iz * W + ix + 1) * 3 + 1];
+    return u + v <= 1 ? ha + u * (hd - ha) + v * (hb - ha) : hc + (1 - u) * (hb - hc) + (1 - v) * (hd - hc);
+  };
+  f.flat = (x, z) => {
+    const ix = Math.round((x - x0) / dx), iz = Math.round((z - z0) / dz);
+    if (ix < 0 || iz < 0 || ix > nx || iz > nx) return 0;
+    return nrm[(iz * W + ix) * 3 + 1];
+  };
+  return f;
+}
+
+// ---- glow sprites: camera-facing soft dots for lit windows, beacons and phone screens (one draw per set) ----
+// points: [{ x, y, z, color, size, phase, rate, mode }]
+//   mode 0: lit after dark (fades in with the sky's night value)   mode 1: blinking beacon (always, brighter at night)
+//   mode 2: phone screen at night, with the odd camera flash
+// grow: how fast a sprite's size grows with distance (keeps far lights a few pixels wide).
+export function buildGlows(scene, points, { grow = 0.002, fade = [900, 7500] } = {}) {
+  const n = points.length;
+  if (!n) return null;
+  const geo = new THREE.InstancedBufferGeometry();
+  const quad = new THREE.PlaneGeometry(1, 1);
+  geo.index = quad.index; geo.setAttribute('position', quad.attributes.position); geo.setAttribute('uv', quad.attributes.uv);
+  const P = new Float32Array(n * 3), Cc = new Float32Array(n * 3), Q = new Float32Array(n * 4), c = new THREE.Color();
+  points.forEach((p, k) => {
+    P.set([p.x, p.y, p.z], k * 3);
+    c.set(p.color ?? 0xffd890); Cc.set([c.r, c.g, c.b], k * 3);
+    Q.set([p.size ?? 1, p.phase ?? Math.random() * 6.283, p.rate ?? 1, p.mode ?? 0], k * 4);
+  });
+  geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(P, 3));
+  geo.setAttribute('iCol', new THREE.InstancedBufferAttribute(Cc, 3));
+  geo.setAttribute('iP', new THREE.InstancedBufferAttribute(Q, 4));
+  geo.instanceCount = n;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: SKY_SHARED.uTime, uNight: SKY_SHARED.uNight, uGrow: { value: grow } },
+    transparent: true, depthWrite: false, fog: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    vertexShader: `
+      attribute vec3 iPos, iCol; attribute vec4 iP; uniform float uTime, uNight, uGrow;
+      varying vec2 vUv; varying vec3 vCol;
+      float h1(float x){ return fract(sin(x * 127.1) * 43758.5453); }
+      void main(){
+        vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+        float dist = -mv.z;
+        float sz = iP.x * max(1.0, dist * uGrow);
+        float I = 0.0;
+        if (iP.w < 0.5) I = smoothstep(0.15, 0.7, uNight) * 3.2;
+        else if (iP.w < 1.5) I = (0.6 + 2.4 * uNight) * step(fract(uTime * iP.z + iP.y), 0.22);
+        else {
+          float f = step(0.985, h1(floor(uTime * 5.0) + iP.y * 13.7));
+          I = smoothstep(0.3, 0.8, uNight) * (0.5 + 9.0 * f);
+          sz *= 1.0 + 2.5 * f;
+        }
+        I *= 1.0 - 0.6 * smoothstep(${fade[0].toFixed(1)}, ${fade[1].toFixed(1)}, dist);
+        mv.xy += position.xy * sz * step(0.001, I);
+        gl_Position = projectionMatrix * mv;
+        vUv = uv; vCol = iCol * I;
+      }`,
+    fragmentShader: `
+      varying vec2 vUv; varying vec3 vCol;
+      void main(){
+        float r = length(vUv - 0.5) * 2.0;
+        float a = 1.0 - smoothstep(0.0, 1.0, r); a *= a;
+        a += 0.6 * (1.0 - smoothstep(0.0, 0.25, r));
+        if (a < 0.003) discard;
+        gl_FragColor = vec4(vCol * a, 0.0);
+      }`,
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.frustumCulled = false; m.renderOrder = 2;
+  scene.add(m);
+  return m;
+}
+
+// Lambert with instance colours and the same long-range haze as the far terrain (trees, rocks, houses on it).
+function hazeLambert(o = {}) {
+  const m = new THREE.MeshLambertMaterial({ fog: true, ...o });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>',
+      `#ifdef USE_FOG
+         float hz = smoothstep(900.0, 7500.0, vFogDepth) * 0.62;
+         gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, hz);
+       #endif`);
+  };
+  m.customProgramCacheKey = () => 'haze-lambert-' + (o.vertexColors ? 'v' : '') + (o.flatShading ? 'f' : '');
+  return m;
+}
+
+// Merge simple indexed geometries (position + normal), giving each piece a flat vertex colour.
+function mergeColored(parts) {
+  let nv = 0, ni = 0;
+  for (const [g] of parts) { nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), idx = new Uint32Array(ni);
+  let ov = 0, oi = 0;
+  for (const [g, c] of parts) {
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array, ov * 3); nor.set(g.attributes.normal.array, ov * 3);
+    for (let k = 0; k < n; k++) col.set(c, (ov + k) * 3);
+    if (g.index) for (let k = 0; k < g.index.count; k++) idx[oi + k] = g.index.array[k] + ov;
+    else for (let k = 0; k < n; k++) idx[oi + k] = ov + k;
+    oi += g.index ? g.index.count : n; ov += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+const TREE_SETS = {
+  pine: [0x2c4f2a, 0x24452a, 0x355a30, 0x2f5530],
+  broadleaf: [0x3f6b2a, 0x4d7a30, 0x35602a, 0x5b7f2f],
+  autumn: [0xc8531e, 0xe0a020, 0xa8331e, 0xb9702a, 0x6b7f2f, 0x8a5a24, 0xd88a22],
+  palm: [0x4f8a35, 0x3f7a2f, 0x5a9a3a],
+  tropical: [0x2f6b2a, 0x3a7d2e, 0x286024, 0x4a8a34],
+  scrub: [0x7a7f4a, 0x6b6a3e, 0x8a8050, 0x5f6a3a],
+  dry: [0x6b7a3a, 0x7a7a42, 0x5d6b33, 0x8a8a4a],
+  fynbos: [0x55663a, 0x4a5a36, 0x6d7552],
+};
+function treeGeometry(kind, low = false) {
+  const trunk = [0.32, 0.24, 0.17], leaf = [1, 1, 1];
+  if (low) {
+    // Low detail (<= 24 tris): an open 3-sided trunk and a single crown.
+    const stem = (r, h) => new THREE.CylinderGeometry(r * 0.7, r, h, 3, 1, true).translate(0, h / 2, 0);
+    if (kind === 'pine') return mergeColored([[stem(0.5, 4), trunk], [new THREE.ConeGeometry(4.2, 15, 6, 1, true).translate(0, 10.5, 0), leaf]]);
+    if (kind === 'palm') return mergeColored([[stem(0.45, 13), trunk], [new THREE.ConeGeometry(4.4, 2.6, 6, 1, false).translate(0, 13, 0), leaf]]);
+    if (kind === 'scrub' || kind === 'fynbos' || kind === 'dry') return mergeColored([[new THREE.OctahedronGeometry(2.4, 0).scale(1.4, 0.7, 1.4).translate(0, 1.2, 0), leaf]]);
+    return mergeColored([[stem(0.6, 6), trunk], [new THREE.OctahedronGeometry(5.4, 0).scale(1, 0.9, 1).translate(0, 9, 0), leaf]]);
+  }
+  const cyl = (r0, r1, h, y) => new THREE.CylinderGeometry(r0, r1, h, 5).translate(0, y, 0);
+  if (kind === 'pine') return mergeColored([[cyl(0.35, 0.5, 4, 2), trunk], [new THREE.ConeGeometry(4.2, 10, 6).translate(0, 8, 0), leaf], [new THREE.ConeGeometry(3, 8, 6).translate(0, 13, 0), leaf]]);
+  if (kind === 'palm') return mergeColored([[cyl(0.3, 0.45, 13, 6.5), trunk], [new THREE.IcosahedronGeometry(4.6, 0).scale(1, 0.42, 1).translate(0, 13.4, 0), leaf], [new THREE.ConeGeometry(4.2, 2.2, 7).translate(0, 12.2, 0), leaf]]);
+  if (kind === 'scrub' || kind === 'fynbos' || kind === 'dry') return mergeColored([[new THREE.IcosahedronGeometry(2.4, 0).scale(1.3, 0.75, 1.3).translate(0, 1.2, 0), leaf], [new THREE.IcosahedronGeometry(1.6, 0).scale(1.2, 0.8, 1.2).translate(1.6, 1.0, 0.6), leaf]]);
+  return mergeColored([[cyl(0.4, 0.6, 6, 3), trunk], [new THREE.IcosahedronGeometry(5, 0).scale(1, 0.85, 1).translate(0, 9, 0), leaf], [new THREE.IcosahedronGeometry(3.4, 0).translate(2.4, 7.5, 1.2), leaf]]);
+}
+function inferTrees(kind, color) {
+  if (kind === 'mountains') return 'pine';
+  if (kind === 'dunes') return null;
+  if (kind === 'mesas') return 'scrub';
+  return { 0x3c7a3a: 'palm', 0x7b6a3a: 'autumn', 0x9a7b4f: 'dry', 0x6b7058: 'fynbos' }[color] || 'broadleaf';
+}
+
+// Forests, rock outcrops, villages with lit windows and communication masts with beacons, scattered on the
+// backdrop's surface. Scales with the graphics level. Returns counts and the meshes it added.
+function decorateBackdrop(scene, mesh, { kind, color, cx, cz, R0, R1, mask, N, trees, seed }) {
+  const lvl = quality().level, L = lvl === 'low' ? 0 : lvl === 'medium' ? 1 : 2;
+  const hAt = mesh.heightAt;
+  let s0 = (seed * 2654435761) >>> 0 || 7;
+  const rnd = () => ((s0 = (Math.imul(s0, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const R = (a, b) => a + rnd() * (b - a);
+  const pickR = (a) => a[Math.floor(rnd() * a.length)];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+  const out = { meshes: [], trees: 0, rocks: 0, houses: 0, masts: 0 };
+  const ring = (a, b, pow = 1) => { const ang = rnd() * 6.283, r = a + (b - a) * Math.pow(rnd(), pow); return [cx + Math.cos(ang) * r, cz + Math.sin(ang) * r]; };
+  const ground = (x, z) => { const h = hAt(x, z); return h; };
+
+  // --- forests: clustered by a low-frequency noise, thinning out up the slopes and above the tree line ---
+  const tk = trees === undefined ? inferTrees(kind, color) : trees;
+  if (tk) {
+    const want = Math.round([1200, 6000, 12000][L] * (tk === 'scrub' || tk === 'fynbos' || tk === 'dry' ? 0.8 : 1));
+    // a second kind mixed in: jungle round the palms, evergreens among the autumn maples, pines in the fynbos
+    const mix = { palm: ['tropical', 0.55], autumn: ['pine', 0.15], fynbos: ['pine', 0.25], dry: ['broadleaf', 0.3] }[tk];
+    const kinds = mix ? [tk, mix[0]] : [tk];
+    const inst = kinds.map((k) => new THREE.InstancedMesh(treeGeometry(k === 'tropical' ? 'broadleaf' : k, L < 2), hazeLambert({ vertexColors: true, flatShading: true }), want));
+    const cnt = kinds.map(() => 0);
+    const tline = kind === 'mountains' ? 430 : 9999;
+    let n = 0;
+    // two thirds of the trees grow in dense woods around seed points, the rest are scattered singly
+    let wood = null, woodLeft = 0;
+    for (let tries = 0; tries < want * 25 && n < want; tries++) {
+      let x, z;
+      if (woodLeft > 0 && wood) {
+        woodLeft--;
+        const a = rnd() * 6.283, r = Math.sqrt(rnd()) * wood[2];
+        x = wood[0] + Math.cos(a) * r * 1.3; z = wood[1] + Math.sin(a) * r;
+      } else {
+        [x, z] = ring(R0 + 120, R1 - 500, 1.7);
+        if (n < want * 0.67 && rnd() < 0.5) { wood = [x, z, R(90, 260)]; woodLeft = Math.round(R(25, 90)); }
+      }
+      if (mask(x, z) < 0.2) continue;
+      const h = ground(x, z); if (!(h > 4)) continue;
+      const fl = hAt.flat(x, z); if (fl < 0.7) continue;                     // too steep
+      const forest = N.fbm(x * 0.0017 + 3.1, z * 0.0017 - 1.7, 4) + (tk === 'palm' ? 0.05 : 0);
+      if (forest < -0.1 + rnd() * 0.14) continue;                           // clearings between woods
+      if (h > tline + N.fbm(x * 0.004, z * 0.004, 3) * 140) continue;
+      if (rnd() > (fl - 0.7) * 5) continue;                                 // fewer on the steeper ground
+      const far = Math.hypot(x - cx, z - cz) - R0;
+      const ki = mix && rnd() < mix[1] ? 1 : 0, kk = kinds[ki];
+      const s = R(0.8, 1.4) * (kk === 'palm' ? 1.1 : 1) * (1.1 + Math.min(1, far / 2500) * 0.8);   // a little larger further out so woods still read
+      q.setFromAxisAngle(up, rnd() * 6.283);
+      sc.set(s * R(0.9, 1.1), s * R(0.85, 1.2), s * R(0.9, 1.1));
+      m4.compose(p.set(x, h - 0.8, z), q, sc); inst[ki].setMatrixAt(cnt[ki], m4);
+      inst[ki].setColorAt(cnt[ki], col.setHex(pickR(TREE_SETS[kk] || TREE_SETS.broadleaf)).offsetHSL(R(-0.015, 0.015), R(-0.05, 0.05), R(-0.05, 0.04)));
+      cnt[ki]++; n++;
+    }
+    out.trees = n;
+    inst.forEach((m, k) => { m.count = cnt[k]; if (cnt[k]) { scene.add(m); out.meshes.push(m); } });
+  }
+
+  // --- rock outcrops and ledges on the steeper ground ---
+  if (kind !== 'dunes') {
+    const want = [40, 110, 180][L];
+    const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), hazeLambert({ flatShading: true }), want);
+    const rockCol = kind === 'mesas' ? [0x8a4528, 0x9a5634, 0x7a3c22] : kind === 'mountains' ? [0x8a8680, 0x96918a, 0x7a766f] : [0x8d867a, 0x9a9283, 0x7e796e];
+    let n = 0;
+    for (let tries = 0; tries < want * 40 && n < want; tries++) {
+      const [x, z] = ring(R0 + 200, R1 - 600, 1.4);
+      if (mask(x, z) < 0.6) continue;
+      const h = ground(x, z); if (!(h > 10)) continue;
+      const fl = hAt.flat(x, z); if (fl > 0.9 || fl < 0.45) continue;      // on slopes
+      const ledge = rnd() < 0.35;                                           // a flatter slab: a ledge in the slope
+      const s = R(8, 24) * (kind === 'mountains' ? 1.3 : 1);
+      q.setFromEuler(new THREE.Euler(R(-0.25, 0.25), rnd() * 6.283, R(-0.25, 0.25)));
+      sc.set(s * (ledge ? 1.7 : R(0.8, 1.3)), s * (ledge ? 0.55 : R(0.6, 1.0)), s * (ledge ? 1.2 : R(0.8, 1.3)));
+      // sit on the lowest ground under the rock, sunk well in, so it never overhangs a slope
+      const lo = Math.min(h, hAt(x + sc.x * 0.7, z), hAt(x - sc.x * 0.7, z), hAt(x, z + sc.z * 0.7), hAt(x, z - sc.z * 0.7));
+      m4.compose(p.set(x, lo + sc.y * 0.15, z), q, sc); rocks.setMatrixAt(n, m4);
+      rocks.setColorAt(n, col.setHex(pickR(rockCol)).offsetHSL(0, 0, R(-0.05, 0.05)));
+      n++;
+    }
+    rocks.count = n; out.rocks = n;
+    if (n) { scene.add(rocks); out.meshes.push(rocks); }
+  }
+
+  // --- villages: little houses on gentle low ground, windows lit after dark ---
+  const glows = [];
+  const nVill = [2, 4, 5][L];
+  const villages = [];
+  for (let tries = 0; tries < 600 && villages.length < nVill; tries++) {
+    const [x, z] = ring(R0 + 250, R0 + 1900, 1.2);
+    if (mask(x, z) < 0.85) continue;
+    const h = ground(x, z); if (!(h > 6 && h < 170)) continue;
+    if (Math.abs(hAt(x + 60, z) - hAt(x - 60, z)) > 14 || Math.abs(hAt(x, z + 60) - hAt(x, z - 60)) > 14) continue;
+    if (villages.some((v) => Math.hypot(v[0] - x, v[1] - z) < 900)) continue;
+    villages.push([x, z]);
+  }
+  if (villages.length) {
+    const maxH = villages.length * 20;
+    const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+    // gable roof: unit footprint, ridge along z, base at y = 0, apex at y = 1
+    const roofG = new THREE.BufferGeometry();
+    roofG.setAttribute('position', new THREE.Float32BufferAttribute([
+      -0.5, 0, -0.5, 0, 1, -0.5, 0, 1, 0.5, -0.5, 0, -0.5, 0, 1, 0.5, -0.5, 0, 0.5,     // west slope
+      0.5, 0, -0.5, 0.5, 0, 0.5, 0, 1, 0.5, 0.5, 0, -0.5, 0, 1, 0.5, 0, 1, -0.5,         // east slope
+      -0.5, 0, -0.5, 0.5, 0, -0.5, 0, 1, -0.5, -0.5, 0, 0.5, 0, 1, 0.5, 0.5, 0, 0.5,     // gables
+    ], 3));
+    roofG.computeVertexNormals();
+    const walls = new THREE.InstancedMesh(box, hazeLambert(), maxH);
+    const roofs = new THREE.InstancedMesh(roofG, hazeLambert({ flatShading: true, side: THREE.DoubleSide }), maxH);
+    const wallCols = kind === 'dunes' || color === 0x9a7b4f ? [0xe3cfa3, 0xd9b98a, 0xf0e2c4, 0xcf9d6a] : color === 0x3c7a3a ? [0xf3e9d2, 0x9fd3c7, 0xf6c38e, 0xe9a0a0, 0xffffff] : [0xf2efe8, 0xe8dcc4, 0xd9d2c5, 0xb33a2c, 0xf5f2ea];
+    const roofCols = kind === 'mesas' ? [0x8a9096, 0x9aa0a6, 0x6f7479] : kind === 'mountains' ? [0x4a3a2c, 0x5a4636, 0x3e3e44] : [0xa0442c, 0x8a3a2a, 0x5a5c62, 0x7a4a30];
+    let n = 0;
+    for (const [vx, vz] of villages) {
+      const axis = rnd() * Math.PI, count = Math.round(R(9, 19));
+      const toC = Math.atan2(cz - vz, cx - vx);
+      for (let k = 0; k < count && n < maxH; k++) {
+        const r = Math.sqrt(rnd()) * 95, a = rnd() * 6.283;
+        const x = vx + Math.cos(a) * r, z = vz + Math.sin(a) * r;
+        const w = R(7, 10), d = R(8, 12), ht = k === 0 ? R(14, 18) : R(4.5, 7);
+        const hs = [hAt(x - w / 2, z - d / 2), hAt(x + w / 2, z - d / 2), hAt(x - w / 2, z + d / 2), hAt(x + w / 2, z + d / 2)];
+        if (hs.some((v) => !(v > 2))) continue;
+        const y = Math.min(...hs) - 0.5, top = Math.max(...hs);
+        const yaw = axis + (rnd() < 0.5 ? 0 : Math.PI / 2) + R(-0.12, 0.12);
+        q.setFromAxisAngle(up, yaw);
+        const H = ht + (top - y);
+        m4.compose(p.set(x, y, z), q, sc.set(w, H, d)); walls.setMatrixAt(n, m4);
+        walls.setColorAt(n, col.setHex(k === 0 ? 0xf2efe8 : pickR(wallCols)));
+        const flat = kind === 'dunes' || color === 0x9a7b4f;
+        m4.compose(p.set(x, y + H, z), q, sc.set(w * 1.12, flat ? 0.6 : (k === 0 ? 7 : R(2.6, 3.8)), d * 1.08)); roofs.setMatrixAt(n, m4);
+        roofs.setColorAt(n, col.setHex(flat ? 0xcdb48a : pickR(roofCols)));
+        n++;
+        // windows on the two long faces, lit in the evening
+        for (const side of [-1, 1]) {
+          const lit = Math.floor(R(0, 3));
+          for (let j = 0; j < lit; j++) {
+            const along = R(-0.32, 0.32) * w, off = side * (d / 2 + 0.25);
+            const lx = Math.cos(yaw) * along + Math.sin(yaw) * off, lz = -Math.sin(yaw) * along + Math.cos(yaw) * off;
+            glows.push({ x: x + lx, y: y + (top - y) + R(1.6, 2.6) + (k === 0 ? R(0, 8) : 0), z: z + lz, color: pickR([0xffc870, 0xffd590, 0xffb860, 0xfff0c0]), size: 1.3, mode: 0 });
+          }
+        }
+      }
+      // a couple of street lamps
+      for (let j = 0; j < 3; j++) { const a = rnd() * 6.283, r = R(20, 70); const x = vx + Math.cos(a) * r, z = vz + Math.sin(a) * r; const h = hAt(x, z); if (h > 2) glows.push({ x, y: h + 6, z, color: 0xffa64a, size: 1.8, mode: 0 }); }
+      void toC;
+    }
+    walls.count = roofs.count = n; out.houses = n;
+    if (n) { scene.add(walls, roofs); out.meshes.push(walls, roofs); }
+  }
+
+  // --- communication masts on two high points, red-and-white, with blinking red beacons ---
+  {
+    const cands = [];
+    for (let k = 0; k < 500; k++) {
+      const [x, z] = ring(R0 + 400, R0 + 2400, 1);
+      if (mask(x, z) < 0.8) continue;
+      const h = hAt(x, z); if (h > 20) cands.push([h, x, z]);
+    }
+    cands.sort((a, b) => b[0] - a[0]);
+    const masts = [];
+    for (const c of cands) { if (masts.length >= 2) break; if (masts.every((m) => Math.hypot(m[1] - c[1], m[2] - c[2]) > 1500)) masts.push(c); }
+    if (masts.length) {
+      const H = 90;
+      const mg = new THREE.CylinderGeometry(0.35, 1.6, H, 3, 9).translate(0, H / 2, 0);
+      const pc = mg.attributes.position, mc = new Float32Array(pc.count * 3);
+      for (let i = 0; i < pc.count; i++) { const band = Math.floor(pc.getY(i) / (H / 9) - 0.001); const red = band % 2 === 0; mc.set(red ? [0.75, 0.12, 0.1] : [0.92, 0.92, 0.92], i * 3); }
+      mg.setAttribute('color', new THREE.BufferAttribute(mc, 3));
+      mg.deleteAttribute('uv');
+      const dish = new THREE.BoxGeometry(3, 2.2, 0.6).translate(0, H * 0.7, 1.2);
+      const dc = new Float32Array(dish.attributes.position.count * 3).fill(0.85);
+      dish.setAttribute('color', new THREE.BufferAttribute(dc, 3)); dish.deleteAttribute('uv');
+      const merged = mergeColored([[mg, [1, 1, 1]], [dish, [0.85, 0.85, 0.85]]]);
+      // keep the band colours from the mast geometry
+      merged.attributes.color.array.set(mc, 0);
+      const mm = new THREE.InstancedMesh(merged, hazeLambert({ vertexColors: true, flatShading: true }), masts.length);
+      masts.forEach(([h, x, z], k) => {
+        const hh = Math.min(hAt(x - 2, z - 2), hAt(x + 2, z + 2), h) - 1;
+        const s = R(0.85, 1.25);
+        m4.compose(p.set(x, hh, z), q.setFromAxisAngle(up, rnd() * 6.283), sc.set(1, s, 1)); mm.setMatrixAt(k, m4);
+        const ph = rnd() * 6.283;
+        glows.push({ x, y: hh + H * s + 0.6, z, color: 0xff2a1a, size: 1.6, mode: 1, rate: 0.75, phase: ph });
+        glows.push({ x, y: hh + H * s * 0.55, z, color: 0xff2a1a, size: 1.2, mode: 1, rate: 0.75, phase: ph + 0.5 });
+      });
+      scene.add(mm); out.meshes.push(mm); out.masts = masts.length;
+    }
+  }
+  if (glows.length) { const g = buildGlows(scene, glows, { grow: 0.005 }); out.meshes.push(g); out.glows = glows.length; }
+  return out;
 }
 
 // The Cape's flat-topped mountain, its front facing -x (toward the circuit): a level sandstone summit,

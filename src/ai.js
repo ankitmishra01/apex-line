@@ -32,15 +32,19 @@ function brain(c, drv) {
 // Speed profile for a vehicle spec on track T: corner speed from its grip, then braking zones from its
 // brakes (same method as track.js uses for T.vmax). The car's spec returns T.vmax itself. Cached per track.
 const profiles = new WeakMap();
-export function speedProfile(T, S = P) {
-  if (S === P) return T.vmax;
+// g < 1 (rain): corner speeds from the reduced grip and longer braking zones; cached in steps of 0.02.
+export function speedProfile(T, S = P, g = 1) {
+  g = g >= 0.995 ? 1 : Math.max(0.4, Math.round(g * 50) / 50);
+  if (S === P && g === 1) return T.vmax;
   let m = profiles.get(T);
   if (!m) { m = new Map(); profiles.set(T, m); }
-  let vm = m.get(S);
+  let byG = m.get(S);
+  if (!byG) { byG = new Map(); m.set(S, byG); }
+  let vm = byG.get(g);
   if (vm) return vm;
   const n = T.n;
   vm = new Float64Array(n);
-  const mu = S.MU * 0.96;
+  const mu = S.MU * 0.96 * g;
   for (let i = 0; i < n; i++) {
     const c = Math.abs(T.curvS[i]) * 0.9;
     const den = c - mu * S.DF;
@@ -49,11 +53,11 @@ export function speedProfile(T, S = P) {
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
-      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * 0.8 * T.ds;
+      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * g * 0.8 * T.ds;
       if (vm[i] ** 2 > v2) vm[i] = Math.sqrt(v2);
     }
   }
-  m.set(S, vm);
+  byG.set(g, vm);
   return vm;
 }
 
@@ -85,7 +89,10 @@ function vCorner(cv, mu, S = P) {
 export function aiInput(c, T, drv, cars) {
   const st = brain(c, drv);
   const now = c.t || 0, dt = clamp(now - st.lastT, 0, 0.1); st.lastT = now;
-  const S = c.spec || P, VM = speedProfile(T, S);
+  const S = c.spec || P;
+  // in the rain the AI plans with the grip on the racing line (drier once a line forms)
+  const g = T.wet > 0 ? 1 - (S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27)) * 1.12 * T.wet * (1 - 0.6 * (T.lineDry || 0)) : 1;   // a little margin: wet grip is less predictable
+  const VM = speedProfile(T, S, g);
   // A fallen bike: the rider is off, no input until the physics remounts it.
   if (c.fallen > 0) {
     st.reverseT = 0; st.slowT = 0; st.mistake = null; st.attack = 0; st.defend = 0; st.ext = 0;

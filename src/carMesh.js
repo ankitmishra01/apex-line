@@ -4,13 +4,17 @@
 //
 // Shapes are lofted from superellipse cross-sections (tapered nose, sculpted sidepods, engine cover), the wings
 // are extruded aerofoil sections, and the livery, race number and tyre sidewalls are drawn on canvas textures.
-// Geometry that is the same for every car is built once and shared; only livery materials are per car.
+// Geometry that is the same for every car is built once and shared; only livery materials are per car. After
+// building, static parts are baked (bake()) into one mesh per material per moving group, about 32 meshes a car.
 //
 // userData used elsewhere: wheels [{pivot, spin, front}], frontWing (Group, hidden when the wing is lost),
-// rearLight (material). The cockpit camera in main.js sits at (-0.15, 0.92, 0): that point is inside the
+// rearLight (material), sprung (the body group that pitches and rolls on its suspension), rainLight (material).
+// setRainLights(on, night) switches the rear rain lights of every car and bike (shared state, read each frame).
+// The cockpit camera in main.js sits at (-0.15, 0.92, 0): that point is inside the
 // driver's helmet (all of it closer than the camera's near plane), with the halo and wheel below the eye line.
 import * as THREE from '../vendor/three.module.js';
 import { useSkyEnv } from './sky.js';
+import { quality } from './quality.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
@@ -156,6 +160,239 @@ function tex(c, srgb = true) {
   return t;
 }
 
+// ---------- shared state and shader helpers (used by bikeMesh.js too) ----------
+
+// Rain lights: one switch for every car and bike, read each frame by updateCarMesh / updateBikeMesh.
+// night (0..1) makes the rain lights and the illuminated race numbers a little brighter after dark.
+export const RAIN = { on: false, night: 0 };
+export function setRainLights(on, night = 0) {
+  RAIN.on = !!on;
+  RAIN.night = Math.max(0, Math.min(1, +night || 0));
+}
+// Gentle pulse for a rain light (seconds, per-vehicle phase): never fully off, peaks about twice a second.
+export function rainPulse(t, phase = 0) {
+  if (!RAIN.on) return 0;
+  const p = 0.5 + 0.5 * Math.sin((t + phase) * Math.PI * 2 * 2.1);
+  return (1.1 + 0.9 * RAIN.night) * (0.4 + 0.6 * p * p);
+}
+
+// Grime: lower panels pick up a dusty, streaky film. u = { value: 0..1 } (one per vehicle), height range in
+// metres above the road (world Y, the road is at y = 0). Patches the standard/physical shader.
+const GRIME_COL = new THREE.Color(0x4a4236);
+export function addGrime(material, u, y0 = 0.12, y1 = 0.42) {
+  if (!material) return material;
+  material.onBeforeCompile = (sh) => {
+    sh.uniforms.uGrime = u; sh.uniforms.uGrimeCol = { value: GRIME_COL }; sh.uniforms.uGrimeY = { value: new THREE.Vector2(y0, y1) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGrimeP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrimeP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGrimeP; uniform float uGrime; uniform vec3 uGrimeCol; uniform vec2 uGrimeY;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float gStreak = 0.55 + 0.45 * sin(vGrimeP.x * 21.0 + sin(vGrimeP.z * 13.0) * 2.0 + vGrimeP.y * 9.0);
+        float gk = uGrime * (1.0 - smoothstep(uGrimeY.x, uGrimeY.y, vGrimeP.y)) * gStreak;
+        diffuseColor.rgb = mix(diffuseColor.rgb, uGrimeCol, clamp(gk, 0.0, 0.85));`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, clamp(gk, 0.0, 1.0));');
+  };
+  material.customProgramCacheKey = () => `grime${y0},${y1}`;
+  return material;
+}
+
+// Merge geometries into one indexed BufferGeometry (position, normal, uv, and color when any part has one).
+// list items: [geometry, Matrix4 | null, THREE.Color | null, [u, v] | null]: the colour fills a vertex-colour
+// attribute (white when missing), [u, v] replaces every uv of that part (a flat patch of a shared texture).
+// A mirroring matrix (negative determinant) flips the winding so faces stay outward.
+export function mergeGeos(list) {
+  const pos = [], nor = [], uv = [], col = [], idx = [];
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  const anyCol = list.some((it) => it[2]);
+  for (const [geo, m, c, uvo] of list) {
+    const base = pos.length / 3;
+    const P = geo.attributes.position, N = geo.attributes.normal, U = geo.attributes.uv;
+    if (m) nm.getNormalMatrix(m);
+    for (let k = 0; k < P.count; k++) {
+      v.fromBufferAttribute(P, k); if (m) v.applyMatrix4(m); pos.push(v.x, v.y, v.z);
+      if (N) { v.fromBufferAttribute(N, k); if (m) v.applyMatrix3(nm).normalize(); nor.push(v.x, v.y, v.z); } else nor.push(0, 1, 0);
+      if (uvo) uv.push(uvo[0], uvo[1]); else if (U) uv.push(U.getX(k), U.getY(k)); else uv.push(0, 0);
+      if (anyCol) col.push(c ? c.r : 1, c ? c.g : 1, c ? c.b : 1);
+    }
+    const flip = m && m.determinant() < 0;
+    const n = geo.index ? geo.index.count : P.count, at = (k) => (geo.index ? geo.index.getX(k) : k);
+    for (let k = 0; k < n; k += 3) {
+      if (flip) idx.push(base + at(k), base + at(k + 2), base + at(k + 1));
+      else idx.push(base + at(k), base + at(k + 1), base + at(k + 2));
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  if (anyCol) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+// Bake every static mesh under `group` into one mesh per material (and per cast-shadow flag), placed in the
+// group's frame. vmap: Map(material -> [vertex-colour material, THREE.Color]) folds plain-colour parts into a
+// shared vertex-coloured material. Meshes flagged userData.keep (animated) or already baked are left alone.
+// shadow: true / false forces the cast-shadow flag of every merged mesh. Returns Map(material -> [meshes]).
+const _inv = new THREE.Matrix4();
+export function bake(group, vmap = null, shadow = undefined) {
+  group.updateMatrixWorld(true);
+  _inv.copy(group.matrixWorld).invert();
+  const buckets = new Map(), kill = [];
+  group.traverse((o) => {
+    if (!o.isMesh || o.userData.keep || o.userData.baked) return;
+    const mapped = vmap && vmap.get(o.material);
+    const m = mapped ? mapped[0] : o.material;
+    const sh = shadow === undefined ? !!o.castShadow : shadow;
+    if (!buckets.has(m)) buckets.set(m, new Map());
+    const bm = buckets.get(m);
+    if (!bm.has(sh)) bm.set(sh, { items: [], order: 0 });
+    const b = bm.get(sh);
+    b.items.push([o.geometry, new THREE.Matrix4().multiplyMatrices(_inv, o.matrixWorld), mapped ? mapped[1] : null, o.userData.uv || null]);
+    b.order = Math.max(b.order, o.renderOrder || 0);
+    kill.push(o);
+  });
+  for (const o of kill) o.parent.remove(o);
+  const out = new Map();
+  for (const [m, bm] of buckets) {
+    for (const [sh, b] of bm) {
+      const mesh = new THREE.Mesh(mergeGeos(b.items), m);
+      mesh.castShadow = sh; mesh.renderOrder = b.order; mesh.userData.baked = true;
+      group.add(mesh);
+      if (!out.has(m)) out.set(m, []);
+      out.get(m).push(mesh);
+    }
+  }
+  return out;
+}
+const M4 = (x, y, z, rz = 0, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+  new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1));
+
+// Engraved panel line on a canvas: a dark groove with a faint highlight on one edge.
+function groove(x, pts, w = 1.6) {
+  x.lineCap = 'round';
+  for (const [col, off, lw] of [['rgba(255,255,255,0.16)', 1.2, w * 0.7], ['rgba(0,0,0,0.5)', 0, w]]) {
+    x.strokeStyle = col; x.lineWidth = lw; x.beginPath();
+    pts.forEach(([a, b], k) => (k ? x.lineTo(a, b + off) : x.moveTo(a, b + off)));
+    x.stroke();
+  }
+}
+function fasteners(x, pts) {
+  for (const [a, b] of pts) {
+    x.fillStyle = 'rgba(0,0,0,0.45)'; x.beginPath(); x.arc(a, b, 2.1, 0, Math.PI * 2); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.35)'; x.beginPath(); x.arc(a - 0.5, b - 0.5, 0.9, 0, Math.PI * 2); x.fill();
+  }
+}
+// Body panel layout in loft UV (u along X: -2.36 .. 2.88 m, v round the section), drawn on a W x H canvas.
+const BODY_U = (xm) => (xm + 2.36) / 5.24;
+function bodyPanels(x, W, H, bump = false) {
+  const row = (v) => (1 - v) * H;
+  const lw = bump ? 3 : 1.6;
+  const draw = bump ? (pts) => { x.strokeStyle = '#000'; x.lineWidth = lw; x.beginPath(); pts.forEach(([a, b], k) => (k ? x.lineTo(a, b) : x.moveTo(a, b))); x.stroke(); }
+    : (pts) => groove(x, pts, lw);
+  // ring seams: nose to tub, cockpit front, engine cover front, gearbox cover
+  for (const xm of [1.28, 0.55, -0.58, -1.62]) draw([[BODY_U(xm) * W, row(0.06)], [BODY_U(xm) * W, row(0.94)]]);
+  // lower side seams (tub to floor fairing) and the engine-cover hatch
+  for (const v of [0.17, 0.83]) draw([[BODY_U(-1.62) * W, row(v)], [BODY_U(1.28) * W, row(v)]]);
+  for (const v of [0.36, 0.64]) draw([[BODY_U(-1.62) * W, row(v)], [BODY_U(-0.58) * W, row(v)]]);
+  // a small service hatch on each side of the nose
+  for (const v of [0.3, 0.7]) {
+    const a = BODY_U(1.5) * W, b = BODY_U(1.85) * W;
+    draw([[a, row(v) - 8], [b, row(v) - 8], [b, row(v) + 8], [a, row(v) + 8], [a, row(v) - 8]]);
+  }
+  if (!bump) {
+    const pts = [];
+    for (const v of [0.36, 0.64]) for (let k = 0; k < 6; k++) pts.push([(BODY_U(-1.55) + k * 0.035) * W, row(v) + (v < 0.5 ? -5 : 5)]);
+    for (const v of [0.3, 0.7]) for (const xm of [1.52, 1.83]) pts.push([BODY_U(xm) * W, row(v)]);
+    fasteners(x, pts);
+  }
+}
+// Shared bump map of the body panel seams (same UV layout as the livery).
+let BODY_BUMP = null, POD_BUMP = null;
+function bodyBump() {
+  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  if (BODY_BUMP) return BODY_BUMP;
+  const [c, x] = canvas(1024, 256);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 1024, 256);
+  bodyPanels(x, 1024, 256, true);
+  BODY_BUMP = tex(c, false);
+  return BODY_BUMP;
+}
+// Sidepod loft: u along X -1.7 .. 0.88 m.
+const POD_U = (xm) => (xm + 1.7) / 2.58;
+function podPanels(x, W, H, bump = false) {
+  const row = (v) => (1 - v) * H;
+  const draw = bump ? (pts) => { x.strokeStyle = '#000'; x.lineWidth = 3; x.beginPath(); pts.forEach(([a, b], k) => (k ? x.lineTo(a, b) : x.moveTo(a, b))); x.stroke(); }
+    : (pts) => groove(x, pts, 1.4);
+  draw([[POD_U(0.62) * W, row(0.05)], [POD_U(0.62) * W, row(0.95)]]);      // inlet surround
+  draw([[POD_U(-0.85) * W, row(0.05)], [POD_U(-0.85) * W, row(0.95)]]);    // rear bodywork
+  for (const v of [0.14, 0.86]) draw([[POD_U(-0.85) * W, row(v)], [POD_U(0.62) * W, row(v)]]);
+  if (!bump) {
+    const pts = [];
+    for (const v of [0.3, 0.5, 0.7]) pts.push([POD_U(0.58) * W, row(v)], [POD_U(-0.81) * W, row(v)]);
+    fasteners(x, pts);
+  }
+}
+function podBump() {
+  if (typeof document === 'undefined') return null;
+  if (POD_BUMP) return POD_BUMP;
+  const [c, x] = canvas(256, 256);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 256, 256);
+  podPanels(x, 256, 256, true);
+  POD_BUMP = tex(c, false);
+  return POD_BUMP;
+}
+
+// Motion-blurred wheel face for high speed: the sidewall lettering smears into a ring, the spokes into a
+// translucent grey disc you can half see the brake through. Shared; faded in per car by opacity.
+let BLUR_TEX = null;
+function wheelBlurTexture() {
+  if (typeof document === 'undefined') return null;
+  if (BLUR_TEX) return BLUR_TEX;
+  const [c, x] = canvas(256, 256), C = 128;
+  x.fillStyle = '#131313'; x.beginPath(); x.arc(C, C, 128, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = 'rgba(150,150,150,0.28)'; x.lineWidth = 12; x.beginPath(); x.arc(C, C, 110, 0, Math.PI * 2); x.stroke();  // smeared lettering
+  x.strokeStyle = '#1d1d1d'; x.lineWidth = 3; for (const r of [120, 90]) { x.beginPath(); x.arc(C, C, r, 0, Math.PI * 2); x.stroke(); }
+  x.strokeStyle = '#f2c230'; x.lineWidth = 5; x.beginPath(); x.arc(C, C, 99, 0, Math.PI * 2); x.stroke();
+  // rim lip stays solid; the spoked area turns into a translucent blur, darker toward the hub
+  const g = x.createRadialGradient(C, C, 10, C, C, 84);
+  g.addColorStop(0, '#5a5f66'); g.addColorStop(0.75, '#2b2e33'); g.addColorStop(1, '#8b9097');
+  x.fillStyle = g; x.beginPath(); x.arc(C, C, 84, 0, Math.PI * 2); x.fill();
+  x.save(); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill(); x.restore();
+  const s = x.createRadialGradient(C, C, 14, C, C, 76);
+  s.addColorStop(0, 'rgba(110,116,124,0.75)'); s.addColorStop(0.5, 'rgba(84,88,95,0.5)'); s.addColorStop(1, 'rgba(70,74,80,0.35)');
+  x.fillStyle = s; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#9aa0a8'; x.beginPath(); x.arc(C, C, 20, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#d23a2a'; x.beginPath(); x.arc(C, C, 9, 0, Math.PI * 2); x.fill();
+  BLUR_TEX = tex(c);
+  return BLUR_TEX;
+}
+// Carbon brake disc seen through the spokes: dark ring with rows of cooling holes on a carrier bell.
+// The emissive map is the friction ring only, hottest at the outer edge, so the glow sits where it should.
+let DISC_TEX = null, DISC_HEAT = null;
+function discTextures() {
+  if (typeof document === 'undefined') return [null, null];
+  if (DISC_TEX) return [DISC_TEX, DISC_HEAT];
+  const [c, x] = canvas(128, 128), C = 64;
+  x.fillStyle = '#17181b'; x.fillRect(0, 0, 128, 128);
+  x.fillStyle = '#3b3d42'; x.beginPath(); x.arc(C, C, 64, 0, Math.PI * 2); x.arc(C, C, 36, 0, Math.PI * 2, true); x.fill();
+  x.fillStyle = '#0d0e10';
+  for (let r = 40; r < 62; r += 5) for (let k = 0; k < 40; k++) {
+    const a = (k / 40) * Math.PI * 2 + r * 0.05;
+    x.beginPath(); x.arc(C + Math.cos(a) * r, C + Math.sin(a) * r, 1.1, 0, Math.PI * 2); x.fill();
+  }
+  x.fillStyle = '#55585e';
+  for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; x.beginPath(); x.arc(C + Math.cos(a) * 26, C + Math.sin(a) * 26, 3.5, 0, Math.PI * 2); x.fill(); }
+  DISC_TEX = tex(c);
+  const [h, y] = canvas(128, 128);
+  y.fillStyle = '#000'; y.fillRect(0, 0, 128, 128);
+  const g = y.createRadialGradient(C, C, 36, C, C, 64);
+  g.addColorStop(0, '#3a3a3a'); g.addColorStop(0.6, '#c8c8c8'); g.addColorStop(1, '#ffffff');
+  y.fillStyle = g; y.beginPath(); y.arc(C, C, 64, 0, Math.PI * 2); y.arc(C, C, 36, 0, Math.PI * 2, true); y.fill();
+  DISC_HEAT = tex(h);
+  return [DISC_TEX, DISC_HEAT];
+}
+
 // Wheel face: sidewall with a compound band and lettering, a dark ten-spoke rim and a centre nut. Shared.
 let WHEEL_TEX = null;
 function wheelTexture() {
@@ -179,7 +416,8 @@ function wheelTexture() {
   const g = x.createRadialGradient(C, C, 10, C, C, 84);
   g.addColorStop(0, '#5a5f66'); g.addColorStop(0.75, '#2b2e33'); g.addColorStop(1, '#8b9097');
   x.fillStyle = g; x.beginPath(); x.arc(C, C, 84, 0, Math.PI * 2); x.fill();
-  x.fillStyle = '#0c0d0f'; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill();
+  // open between the spokes (alpha-tested), so the brake disc behind shows through
+  x.save(); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill(); x.restore();
   x.fillStyle = '#6d727a';
   for (let k = 0; k < 10; k++) {
     x.save(); x.translate(C, C); x.rotate((k * Math.PI * 2) / 10);
@@ -255,6 +493,7 @@ function bodyTexture(livery, num) {
     x.beginPath(); x.moveTo(W * 0.08, row(v) - 3); x.lineTo(W * 0.32, row(v) - 14); x.lineTo(W * 0.32, row(v) - 4); x.lineTo(W * 0.08, row(v) + 5); x.fill();
   }
   x.fillStyle = acc; x.fillRect(W * 0.965, 0, W * 0.035, H);   // nose tip
+  bodyPanels(x, W, H);
   // race number on top of the nose at x = 1.95 m (u = 0.8225), reading from behind: text up = +u, right = +Z
   x.save(); x.translate(W * 0.8225, row(0.5)); x.rotate(Math.PI / 2);
   x.fillStyle = '#f5f5f2'; x.beginPath(); x.roundRect(-30, -14, 60, 28, 8); x.fill();
@@ -278,6 +517,7 @@ function podTexture(livery) {
     x.moveTo(0, row(v - 0.06 * s)); x.lineTo(W * 0.55, row(v - 0.02 * s)); x.lineTo(W, row(v + 0.1 * s));
     x.lineTo(W, row(v + 0.16 * s)); x.lineTo(W * 0.55, row(v + 0.04 * s)); x.lineTo(0, row(v - 0.02 * s)); x.closePath(); x.fill();
   }
+  podPanels(x, W, H);
   return tex(c);
 }
 
@@ -393,6 +633,28 @@ function shared() {
   G.glove = new THREE.SphereGeometry(0.042, 8, 6); G.glove.scale(1.2, 1, 0.9);
   G.decalNose = new THREE.PlaneGeometry(0.3, 0.19).rotateZ(-Math.PI / 2).rotateX(-Math.PI / 2);
   G.decalFin = new THREE.PlaneGeometry(0.34, 0.2);
+  // ---- detail ----
+  // cooling louvres on the falling rear of each sidepod: a dark recess with six raked fins (one merged mesh)
+  const louvre = [[new THREE.BoxGeometry(0.4, 0.012, 0.15), M4(0, -0.002, 0)]];
+  for (let k = 0; k < 6; k++) louvre.push([new THREE.BoxGeometry(0.05, 0.008, 0.14), M4(-0.15 + k * 0.06, 0.012, 0, 0.55)]);
+  G.louvreBase = louvre[0][0].clone().applyMatrix4(louvre[0][1]);
+  G.louvreFins = mergeGeos(louvre.slice(1));
+  // bargeboards: a tall turning vane ahead of each sidepod with two small slotted vanes outboard
+  G.barge = plate([[1.38, 0.1], [0.98, 0.1], [0.94, 0.36], [1.04, 0.4], [1.2, 0.3], [1.36, 0.16]], 0.012);
+  G.bargeVane = plate([[1.2, 0.1], [0.98, 0.1], [0.98, 0.24], [1.08, 0.24]], 0.01);
+  // onboard camera pod on top of the airbox: a small bullet on a blade
+  G.camPod = new THREE.SphereGeometry(1, 8, 5); G.camPod.scale(0.075, 0.03, 0.03);
+  G.camBlade = plate([[-0.06, 0], [0.04, 0], [0.02, 0.05], [-0.05, 0.05]], 0.012);
+  G.camLens = new THREE.CircleGeometry(0.016, 8).rotateY(Math.PI / 2);
+  // exhaust tailpipe under the rear wing, with a dark bore
+  G.exhaust = new THREE.CylinderGeometry(0.05, 0.045, 0.16, 12, 1, true).rotateZ(Math.PI / 2);
+  G.exhaustBore = new THREE.CircleGeometry(0.044, 12).rotateY(-Math.PI / 2);
+  // rain light strips on the trailing edge of each rear-wing endplate
+  G.rainLight = new THREE.BoxGeometry(0.018, 0.2, 0.022);
+  // wheel internals: carbon disc behind the spokes, caliper, valve stem, motion-blur face
+  G.disc = new THREE.CircleGeometry(0.21, 20);
+  G.caliper = new THREE.BoxGeometry(0.07, 0.13, 0.03);
+  G.valve = new THREE.CylinderGeometry(0.0055, 0.0055, 0.03, 5).rotateX(Math.PI / 2);
   return G;
 }
 
@@ -409,7 +671,13 @@ function sharedMats() {
     hole: mat(0x0a0b0d, 0.9, 0), glass: shiny(mat(0x8fa6bb, 0.05, 0.8)), visor: shiny(mat(0x0b1116, 0.05, 0.6)),
     glove: mat(0x1e2024, 0.75, 0.05),
     screen: shiny(new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x2aff7a, emissiveIntensity: 0.6, roughness: 0.05, metalness: 0.6 })),
+    caliper: shiny(mat(0x2c2f35, 0.35, 0.7)), titanium: shiny(mat(0x9a8f86, 0.3, 0.85)),
   };
+  M.face.alphaTest = 0.5;
+  // vertex-coloured materials that the baked (merged) meshes use for plain-colour parts
+  M.vcarbon = paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12 }, 0.45, 0.35, 0.45);
+  M.vmatte = mat(0xffffff, 0.82, 0.05, { vertexColors: true });
+  M.susp = mat(0x15161a, 0.8, 0.1);                   // uprights and ducts (folded into vmatte)
   return M;
 }
 
@@ -421,29 +689,50 @@ function add(parent, geo, m, x = 0, y = 0, z = 0, shadow = false) {
   return mesh;
 }
 
+// The wheel texture's hub and rim lip, as flat uv patches for the nut and the valve stem (merged into the face).
+const UV_HUB = [0.5 + 15 / 256, 0.5], UV_RIM = [0.5 + 79 / 256, 0.5];
+
 export function buildCarMesh(livery) {
-  const g = new THREE.Group();
+  const root = new THREE.Group();
+  const g = new THREE.Group(); root.add(g);           // sprung mass: pitches and rolls on the suspension
   const G = shared(), M = sharedMats();
   const num = raceNumber(livery);
-  const body = paint(0xffffff, { map: bodyTexture(livery, num) });
-  const podM = paint(0xffffff, { map: podTexture(livery) });
-  const main = paint(livery.main);
-  const accent = paint(livery.accent, {}, 0.38, 0.2);
-  const suit = mat(livery.main, 0.7, 0.05);
+  const grime = { value: 0 };                          // lower panels get dirtier with damage and laps
+  const body = addGrime(paint(0xffffff, { map: bodyTexture(livery, num), bumpMap: bodyBump(), bumpScale: 1.2 }), grime, 0.1, 0.4);
+  const podM = addGrime(paint(0xffffff, { map: podTexture(livery), bumpMap: podBump(), bumpScale: 1.2 }), grime, 0.16, 0.44);
+  // plain-colour parts are built with these stand-in materials, then baked into vertex-coloured meshes
+  const main = mat(livery.main), accent = mat(livery.accent), helmetM = mat(livery.helmet), suit = mat(livery.main);
+  const vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.1, 0.45);   // per car (grime is per car)
+  const C = (h) => new THREE.Color(h);
+  const vmap = new Map([
+    [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
+    [M.glass, [vpaint, C(0x8fa6bb)]], [M.titanium, [vpaint, C(0x9a8f86)]],
+    [M.carbon, [M.vcarbon, C(0x0f1114)]], [M.carbon2, [M.vcarbon, C(0x1a1c20)]],
+    [suit, [M.vmatte, C(livery.main)]], [M.glove, [M.vmatte, C(0x1e2024)]], [M.tyre, [M.vmatte, C(0x141414)]],
+    [M.caliper, [M.vmatte, C(0x2c2f35)]], [M.susp, [M.vmatte, C(0x15161a)]], [M.visor, [M.visor, null]],
+  ]);
   const numTex = numberTexture(num, livery);
-  const decal = paint(0xffffff, { map: numTex, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  // race numbers on the fin are lit panels: they glow a little after dark (see setRainLights' night)
+  const decal = paint(0xffffff, { map: numTex, emissive: 0xffffff, emissiveMap: numTex, emissiveIntensity: 0,
+    transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
   // ---- chassis ----
   add(g, G.body, body, 0, 0, 0, true);
   add(g, G.airbox, body, 0, 0, 0, true);
-  const intake = add(g, G.intake, M.hole, -0.415, 0.905, 0); intake.scale.set(1, 1, 1);
+  add(g, G.intake, M.hole, -0.415, 0.905, 0);
   add(g, G.fin, body, 0, 0, 0, true);
   add(g, G.floor, M.carbon, 0, 0, 0, true);
-  const diff = add(g, G.diffuser, M.carbon, 0, 0, 0); diff.scale.z = 1;
+  add(g, G.diffuser, M.carbon, 0, 0, 0);
   for (const z of [-0.45, -0.2, 0.2, 0.45]) add(g, G.diffFence, M.carbon, 0, 0, z);
   for (const s of [-1, 1]) {
     const pod = add(g, G.pod, podM, 0, 0, 0, true); pod.scale.z = s;
     add(g, G.podInlet, M.hole, 0.885, 0.375, s * 0.53);
+    // louvred cooling exit on the falling rear of the sidepod: dark recess, raked fins
+    const lb = add(g, G.louvreBase, M.hole, -0.5, 0.449, s * 0.47); lb.rotation.z = 0.17;
+    const lf = add(g, G.louvreFins, M.carbon2, -0.5, 0.449, s * 0.47); lf.rotation.z = 0.17;
+    // bargeboards ahead of the sidepod
+    add(g, G.barge, M.carbon, 0, 0, s * 0.585, true);
+    const bv = add(g, G.bargeVane, M.carbon2, 0, 0, s * 0.665); bv.rotation.y = -s * 0.12;
     // mirrors on stalks, glass facing the driver
     const st = new THREE.Mesh(ROD, M.carbon); rodBetween(st, V(0.6, 0.6, s * 0.3), V(0.62, 0.73, s * 0.47), 0.012); g.add(st);
     add(g, G.mirror, main, 0.63, 0.75, s * 0.5);
@@ -451,6 +740,10 @@ export function buildCarMesh(livery) {
     // nose pylons down to the front wing
     add(g, G.fwPylon, M.carbon, 2.33, 0.08, s * 0.07);
   }
+  // onboard camera pod on the airbox
+  add(g, G.camBlade, M.carbon, -0.6, 0.975, 0);
+  add(g, G.camPod, M.carbon2, -0.6, 1.03, 0, true);
+  add(g, G.camLens, M.hole, -0.524, 1.03, 0);
   // cockpit: padded rim and dark opening
   add(g, G.cockpitHole, M.hole, 0.02, 0.622, 0);
   add(g, G.cockpitRim, M.carbon, 0.02, 0.63, 0);
@@ -472,34 +765,44 @@ export function buildCarMesh(livery) {
   }
   g.add(fw);
 
-  // ---- rear wing, beam wing, crash structure light ----
+  // ---- rear wing, beam wing, exhaust, lights ----
   add(g, G.rwMain, M.carbon, -2.54, 0.84, 0, true);
   add(g, G.rwFlap, accent, -2.63, 0.97, 0, true);
   add(g, G.rwBeam, M.carbon, -2.44, 0.5, 0);
   for (const s of [-1, 1]) { add(g, G.rwPlate, main, 0, 0, s * 0.5, true); add(g, G.rwPlateStripe, accent, 0, 0, s * 0.5); }
   add(g, G.rwPylon, M.carbon, 0, 0, 0);
+  const pipe = add(g, G.exhaust, M.titanium, -2.33, 0.6, 0); pipe.scale.x = 1.6;
+  add(g, G.exhaustBore, M.hole, -2.455, 0.6, 0);
   const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
   add(g, new THREE.BoxGeometry(0.03, 0.07, 0.14), lightMat, -2.38, 0.42, 0);
+  // rain lights: LED strips on the endplate trailing edges, off until setRainLights(true)
+  const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
+  for (const s of [-1, 1]) add(g, G.rainLight, rainMat, -2.65, 0.84, s * 0.5);
 
-  // ---- wheels: pivot (steer) -> spinner (roll); suspension to the chassis ----
+  // ---- wheels ----
+  // Each front wheel: pivot (steer) -> squash (loaded tyre) -> spinner. The two rear wheels share one axle group
+  // (same spin, no steer). The tyre is round, so it sits on the squash (not spinning); the spinner carries the
+  // faces with nut and valve (one mesh), the motion-blur faces and the brake discs. Wheels stay on the root;
+  // the wishbones ride on the sprung body (the motion is a centimetre or two).
+  const blurMat = new THREE.MeshStandardMaterial({ map: wheelBlurTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.7, metalness: 0.3 });
+  const [dTex, dHeat] = discTextures();
+  const discMat = new THREE.MeshStandardMaterial({ map: dTex, emissive: 0xff5a14, emissiveMap: dHeat, emissiveIntensity: 0, roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide });
   const wheels = [];
-  const mkWheel = (x, z, w, front) => {
-    const s = Math.sign(z);
-    const pivot = new THREE.Group(); pivot.position.set(x, R, z);
-    const spin = new THREE.Group();
-    const t = add(spin, front ? G.tyreF : G.tyreR, M.tyre, 0, 0, 0, true);
-    t.receiveShadow = false;
-    const outer = add(spin, G.face, M.face, 0, 0, w / 2 + 0.002); if (s < 0) outer.rotation.y = Math.PI;
-    const inner = add(spin, G.face, M.face, 0, 0, -w / 2 - 0.002); if (s > 0) inner.rotation.y = Math.PI;
-    if (s < 0) { outer.position.z = -outer.position.z; inner.position.z = -inner.position.z; }
-    const nut = add(spin, G.nut, M.metal, 0, 0, s * (w / 2 - 0.012));
-    nut.rotation.y = 0;
-    pivot.add(spin);
-    add(pivot, G.upright, M.carbon, 0, 0, -s * (w / 2 + 0.04));
-    if (front) add(pivot, G.duct, M.carbon, -0.02, 0.02, -s * (w / 2 + 0.06));
-    g.add(pivot);
-    // wishbones (A-arms), push rod and track / toe link
-    const hubZ = s * (Math.abs(z) - w / 2 - 0.05), cz = s * (front ? 0.17 : 0.16);
+  const wheelParts = (pivot, squash, spin, z0, w, s, front) => {
+    add(squash, front ? G.tyreF : G.tyreR, M.tyre, 0, 0, z0, true);
+    const outer = add(spin, G.face, M.face, 0, 0, z0 + s * (w / 2 + 0.002)); if (s < 0) outer.rotation.y = Math.PI;
+    const inner = add(spin, G.face, M.face, 0, 0, z0 - s * (w / 2 + 0.002)); if (s > 0) inner.rotation.y = Math.PI;
+    const blur = add(spin, G.face, blurMat, 0, 0, z0 + s * (w / 2 + 0.006)); if (s < 0) blur.rotation.y = Math.PI;
+    blur.renderOrder = 1;
+    add(spin, G.valve, M.face, 0, 0.222, z0 + s * (w / 2 + 0.012)).userData.uv = UV_RIM;
+    const disc = add(spin, G.disc, discMat, 0, 0, z0 + s * (w / 2 - 0.05)); if (s < 0) disc.rotation.y = Math.PI;
+    add(spin, G.nut, M.face, 0, 0, z0 + s * (w / 2 - 0.012)).userData.uv = UV_HUB;
+    const cal = add(squash, G.caliper, M.caliper, -0.11, 0.11, z0 + s * (w / 2 - 0.028)); cal.rotation.z = -0.785;
+    add(pivot, G.upright, M.susp, 0, 0, z0 - s * (w / 2 + 0.04));
+    if (front) add(pivot, G.duct, M.susp, -0.02, 0.02, z0 - s * (w / 2 + 0.06));
+  };
+  const wishbones = (x, z, w, front) => {
+    const s = Math.sign(z), hubZ = s * (Math.abs(z) - w / 2 - 0.05), cz = s * (front ? 0.17 : 0.16);
     const arms = [
       [V(x + 0.28, R + 0.15, cz), V(x, R + 0.11, hubZ)], [V(x - 0.24, R + 0.15, cz), V(x, R + 0.11, hubZ)],
       [V(x + 0.3, R - 0.1, cz), V(x, R - 0.13, hubZ)], [V(x - 0.26, R - 0.1, cz), V(x, R - 0.13, hubZ)],
@@ -507,21 +810,42 @@ export function buildCarMesh(livery) {
       [V(x + (front ? 0.08 : -0.1), R - 0.0, cz), V(x + (front ? 0.08 : -0.1), R - 0.01, hubZ)],
     ];
     for (const [a, b] of arms) { const m = new THREE.Mesh(ROD, M.carbon2); rodBetween(m, a, b, 0.016); g.add(m); }
-    wheels.push({ pivot, spin, front });
   };
-  mkWheel(XF, 0.85, 0.3, true);
-  mkWheel(XF, -0.85, 0.3, true);
-  mkWheel(XR, 0.8, 0.4, false);
-  mkWheel(XR, -0.8, 0.4, false);
+  const axle = (x, zc) => {
+    const pivot = new THREE.Group(); pivot.position.set(x, R, zc);
+    const squash = new THREE.Group(); squash.scale.set(1, 0.986, 1.035); squash.position.y = -0.005; pivot.add(squash);
+    const spin = new THREE.Group(); squash.add(spin);
+    root.add(pivot);
+    return { pivot, squash, spin };
+  };
+  const finish = (a) => {
+    const m = bake(a.spin, vmap);
+    bake(a.pivot, vmap, true);
+    return { face: m.get(M.face)[0], blur: m.get(blurMat)[0] };
+  };
+  for (const z of [0.85, -0.85]) {
+    const a = axle(XF, z);
+    wheelParts(a.pivot, a.squash, a.spin, 0, 0.3, Math.sign(z), true);
+    wishbones(XF, z, 0.3, true);
+    const f = finish(a);
+    wheels.push({ pivot: a.pivot, spin: a.spin, front: true, face: f.face, blur: f.blur, valve: f.face });
+  }
+  {
+    const a = axle(XR, 0);
+    for (const z of [0.8, -0.8]) { wheelParts(a.pivot, a.squash, a.spin, z, 0.4, Math.sign(z), false); wishbones(XR, z, 0.4, false); }
+    const f = finish(a);
+    for (let k = 0; k < 2; k++) wheels.push({ pivot: a.pivot, spin: a.spin, front: false, face: f.face, blur: f.blur, valve: f.face });
+  }
+  for (const w of wheels) w.blur.visible = false;
 
   // ---- driver ----
   const driver = new THREE.Group(); g.add(driver);
   add(driver, G.shoulders, suit, -0.3, 0.66, 0, true);
   add(driver, G.collar, M.carbon, -0.27, 0.74, 0);
   const helmet = new THREE.Group(); helmet.position.set(-0.24, 0.88, 0); driver.add(helmet);
-  add(helmet, G.helmet, paint(livery.helmet, {}, 0.3, 0.3), 0, 0, 0, true);
+  add(helmet, G.helmet, helmetM, 0, 0, 0, true);
   add(helmet, G.visor, M.visor);
-  const hs = add(helmet, G.hStripe, accent); hs.rotation.x = 0;
+  add(helmet, G.hStripe, accent);
   const hs2 = add(helmet, G.hStripe2, accent, 0, 0, 0.04); const hs3 = add(helmet, G.hStripe2, accent, 0, 0, -0.04);
   hs2.scale.set(0.98, 0.98, 1); hs3.scale.set(0.98, 0.98, 1);
   add(helmet, G.spoiler, accent, -0.15, 0.08, 0).rotation.z = 0.35;
@@ -532,40 +856,72 @@ export function buildCarMesh(livery) {
   add(sw, G.screen, M.screen, -0.02, 0.01, 0);
   const gloves = [];
   for (const s of [-1, 1]) {
-    const gp = add(sw, G.grip, M.carbon, -0.005, 0, s * 0.115);
-    gp.rotation.z = 0;
-    gloves.push(add(sw, G.glove, M.glove, -0.02, 0.0, s * 0.115));
+    add(sw, G.grip, M.carbon, -0.005, 0, s * 0.115);
+    // glove marker (poseArms aims the forearm at it); its mesh is baked into the steering wheel
+    const gm = new THREE.Object3D(); gm.position.set(-0.02, 0.0, s * 0.115); sw.add(gm);
+    add(gm, G.glove, M.glove);
+    gloves.push(gm);
   }
-  // arms: shoulder -> elbow -> glove (re-aimed as the wheel turns)
-  const armParts = [-1, 1].map((s) => ({
-    s, up: (() => { const m = new THREE.Mesh(ROD, suit); driver.add(m); return m; })(),
-    lo: (() => { const m = new THREE.Mesh(ROD, suit); driver.add(m); return m; })(),
-  }));
+  // arms: shoulder -> elbow -> glove, re-aimed as the wheel turns. The four rods share one mesh whose
+  // vertices poseArms rewrites; up / lo are the (invisible) transforms it reads.
+  const armParts = [-1, 1].map((s) => ({ s, up: new THREE.Object3D(), lo: new THREE.Object3D() }));
+  const armGeo = mergeGeos([0, 1, 2, 3].map(() => [ROD, null, C(livery.main), null]));
+  const armMesh = new THREE.Mesh(armGeo, M.vmatte); armMesh.userData.keep = true; armMesh.frustumCulled = false;
+  driver.add(armMesh);
+  bake(helmet, vmap, true);
+  bake(sw, vmap, false);
+  bake(fw, vmap, true);
+  bake(driver, vmap, true);
+  bake(g, vmap);
 
-  g.userData.wheels = wheels;
-  g.userData.frontWing = fw;
-  g.userData.rearLight = lightMat;
-  g.userData.steeringWheel = sw; g.userData.steeringTilt = swT;
-  g.userData.gloves = gloves;
-  g.userData.arms = armParts;
-  g.userData.number = num;
-  poseArms(g, 0);
-  return g;
+  const d = root.userData;
+  d.wheels = wheels;
+  d.frontWing = fw;
+  d.rearLight = lightMat;
+  d.rainLight = rainMat;
+  d.steeringWheel = sw; d.steeringTilt = swT;
+  d.gloves = gloves;
+  d.arms = armParts; d.armMesh = armMesh;
+  d.number = num;
+  d.sprung = g; d.helmet = helmet;
+  d.blurMat = blurMat; d.discMat = discMat; d.numMat = decal; d.grime = grime;
+  d.phase = (num % 7) * 0.13;
+  Object.assign(d, { _t: null, _v: 0, _ax: 0, _ay: 0, _heat: 0, _hy: 0 });
+  poseArms(root, 0);
+  return root;
 }
 
 const _g = new THREE.Vector3(), _sh = new THREE.Vector3(), _el = new THREE.Vector3();
+const _v3 = new THREE.Vector3(), _n3 = new THREE.Matrix3();
 function poseArms(mesh, wheelAngle) {
   const d = mesh.userData;
   d.steeringWheel.rotation.x = wheelAngle;
   d.steeringWheel.updateMatrix(); d.steeringTilt.updateMatrix();
+  const P = d.armMesh.geometry.attributes.position, N = d.armMesh.geometry.attributes.normal;
+  const RP = ROD.attributes.position, RN = ROD.attributes.normal, n = RP.count;
+  let k0 = 0;
   d.arms.forEach((a, k) => {
     _g.copy(d.gloves[k].position).applyMatrix4(d.steeringWheel.matrix).applyMatrix4(d.steeringTilt.matrix);
     _sh.set(-0.3, 0.68, a.s * 0.19);
     _el.set(0.0, 0.6, a.s * 0.25);
     rodBetween(a.up, _sh, _el, 0.045);
     rodBetween(a.lo, _el, _g, 0.038);
+    for (const o of [a.up, a.lo]) {
+      o.updateMatrix(); _n3.getNormalMatrix(o.matrix);
+      for (let i = 0; i < n; i++) {
+        _v3.fromBufferAttribute(RP, i).applyMatrix4(o.matrix); P.setXYZ(k0 + i, _v3.x, _v3.y, _v3.z);
+        _v3.fromBufferAttribute(RN, i).applyMatrix3(_n3).normalize(); N.setXYZ(k0 + i, _v3.x, _v3.y, _v3.z);
+      }
+      k0 += n;
+    }
   });
+  P.needsUpdate = true; N.needsUpdate = true;
 }
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth01 = (x) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); };
+// Wheel faces cross-fade to the motion-blurred face between these speeds (m/s; ~100 -> 140 km/h).
+export const BLUR_V0 = 28, BLUR_V1 = 39;
 
 export function updateCarMesh(mesh, c) {
   mesh.position.set(c.x, c.airY || 0, c.z);
@@ -579,7 +935,49 @@ export function updateCarMesh(mesh, c) {
   d.frontWing.visible = wd < 0.9;
   d.frontWing.rotation.z = -wd * 0.35;          // a damaged wing droops
   d.frontWing.rotation.x = wd * 0.25;
-  d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 ? 3.5 : 0.6;
+  const brake = c.input?.brake || 0;
+  d.rearLight.emissiveIntensity = brake > 0.1 ? 3.5 : 0.6;
   const wa = Math.max(-1.6, Math.min(1.6, (c.steer || 0) * 5));
   if (Math.abs(wa - (d._wa || 0)) > 0.01) { d._wa = wa; poseArms(mesh, wa); }
+
+  // time step from the car's own sim clock (0 while parked in the menu or paused)
+  const t = c.t || 0;
+  let dt = d._t === null ? 0 : t - d._t;
+  d._t = t;
+  if (!(dt > 0) || dt > 0.25) dt = 0;
+  const v = c.v || 0, sp = Math.abs(v);
+  if (dt > 0) {
+    // ---- suspension: dive under braking, squat on throttle, roll out of the corner, settle at speed ----
+    const ax = clamp((v - d._v) / dt, -60, 30), ay = clamp(v * (c.yawRate || 0), -60, 60);
+    const k = 1 - Math.exp(-dt * 7);
+    d._ax += (ax - d._ax) * k; d._ay += (ay - d._ay) * k;
+    // ---- brakes heat up with hard braking at speed and cool over ~1.5 s ----
+    const heatIn = brake * clamp((sp - 12) / 40, 0, 1);
+    d._heat = heatIn > 0.05 ? Math.min(1, d._heat + heatIn * 1.3 * dt) : Math.max(0, d._heat - dt / 1.5);
+    // ---- the driver looks into the corner; the head is pushed out by the lateral g ----
+    const hy = -clamp((c.steer || 0) * 2.5 + d._ay * 0.006, -0.42, 0.42);
+    d._hy += (hy - d._hy) * (1 - Math.exp(-dt * 5));
+  }
+  d._v = v;
+  const sprung = d.sprung;
+  sprung.rotation.z = clamp(d._ax * 0.00042, -0.022, 0.012);
+  sprung.rotation.x = clamp(-d._ay * 0.00038, -0.02, 0.02);
+  sprung.position.y = -0.012 * clamp(sp / 80, 0, 1);          // aero load pulls the car down at speed
+  d.helmet.rotation.set(clamp(-d._ay * 0.0025, -0.13, 0.13), d._hy, 0);
+  d.discMat.emissiveIntensity = Math.pow(d._heat, 1.5) * 4.5;
+
+  // ---- wheels: cross-fade to the motion-blurred face (not on Low quality) ----
+  const bk = quality().level === 'low' ? 0 : smooth01((sp - BLUR_V0) / (BLUR_V1 - BLUR_V0));
+  d.blurMat.opacity = bk;
+  for (const w of d.wheels) {
+    w.blur.visible = bk > 0.01;
+    w.face.visible = bk < 0.9;
+    if (w.valve !== w.face) w.valve.visible = bk < 0.5;   // the valve stem is baked into the face mesh
+  }
+
+  // ---- rain light, lit numbers, grime ----
+  d.rainLight.emissiveIntensity = rainPulse(t, d.phase);
+  d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
+  d.numMat.emissiveIntensity = RAIN.night * 0.45;
+  d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
 }

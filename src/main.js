@@ -3,10 +3,15 @@ import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { Post } from './post.js';
+import { createWeather } from './weather.js';
+import { createRain } from './rain.js';
+import { createSkids } from './skids.js';
+import { buildTrackPeople } from './people.js';
+import { setCrowdRain } from './crowd.js';
 import { setQuality, quality, detail, autoTick } from './quality.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
 import { aiInput, autoRecover } from './ai.js';
-import { buildCarMesh, updateCarMesh } from './carMesh.js';
+import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
 import { buildWorld } from './world.js';
 import { CIRCUITS } from './circuits.js';
 import { THEMES } from './themes.js';
@@ -62,6 +67,7 @@ let circuit, T, world, fx, theme;
 let freeCam = null;
 let timeMode = 'circuit', timeNow = 0;
 let arcade = null, arcadeOn = true;
+let weather = createWeather({ mode: 'dry' }), rainFx = null, skids = null, towerT = 0, people = null;
 const engine = new Engine();
 
 // ---------- DOM ----------
@@ -71,7 +77,7 @@ const el = {
   lights: [...document.querySelectorAll('#lights i')], lightsBox: $('lights'), msg: $('msg'),
   menu: $('menu'), results: $('results'), resultsBody: $('results-body'), pause: $('pause'),
   map: $('map'), lapsSel: $('laps'), diffSel: $('difficulty'), recordLine: $('record'), hud: $('hud'),
-  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), qualitySel: $('quality'), item: $('item'), ammo: $('ammo'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
+  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), qualitySel: $('quality'), weatherSel: $('weather'), wx: $('wx'), item: $('item'), ammo: $('ammo'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
 };
 const fmt = (t) => {
   if (!isFinite(t)) return '--:--.---';
@@ -121,6 +127,9 @@ function loadCircuit(id) {
   T = buildTrack(circuit.layout, circuit);
   world = buildWorld(scene, T, circuit, theme);
   fx = new Effects(scene, theme);
+  people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
+  skids = createSkids(scene, { low: 1500, medium: 3000, high: 5000 }[quality().level] || 3000);
+  rainFx = createRain(scene, { low: 900, medium: 2200, high: 4000 }[quality().level] || 2200);
   post.setGrade(theme.grade);
   applyQuality();
   makeArcade();
@@ -197,6 +206,15 @@ function resetRace() {
     c.updMesh(m, c);
   });
   player = cars.find((c) => c.player);
+  skids?.clear();
+  // weather for this race: changeable (rain may come part-way through, ~1 race in 3), dry or wet
+  const seedP = params.get('seed');
+  weather = createWeather({
+    mode: el.weatherSel?.value || 'changeable', seed: seedP ? +seedP : undefined,
+    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35,
+  });
+  if (params.get('rain') === 'soon' && weather.plan) { weather.plan.start = 8; weather.plan.end = Infinity; }
+  T.wet = weather.wet; T.lineDry = weather.lineDry;
   arcade?.reset(cars);
   el.feed && (el.feed.innerHTML = '');
   raceT = 0;
@@ -272,6 +290,12 @@ function update(dt) {
   }
   if (state !== 'race' && state !== 'done') return;
   raceT += dt;
+  {
+    const ev = weather.update(dt, state === 'race');
+    T.wet = weather.wet; T.lineDry = weather.lineDry;
+    if (ev === 'rain') flash('Rain! Grip is dropping', 2.4);
+    else if (ev === 'clearing') flash('Rain easing: a dry line will form', 2.2);
+  }
   const human = readInput(dt);
   for (const c of cars) {
     let inp;
@@ -367,6 +391,11 @@ function updateCamera(dt) {
 }
 
 function updateHud() {
+  if (el.wx) {
+    const lbl = weather.rain > 0.12 ? 'Rain' : weather.label();
+    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
+    el.wx.className = lbl === 'Dry' ? '' : 'wet';
+  }
   const c = player; if (!c) return;
   const order = [...cars].sort((a, b) => progress(b) - progress(a));
   el.pos.innerHTML = `${order.indexOf(c) + 1}<small>/${cars.length}</small>`;
@@ -434,6 +463,7 @@ el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit
 if (params.get('time')) el.timeSel.value = params.get('time');
 if (params.get('mode')) el.modeSel.value = params.get('mode');
 if (params.get('vehicle')) el.vehicleSel.value = params.get('vehicle');
+if (params.get('weather') && el.weatherSel) el.weatherSel.value = params.get('weather');
 el.vehicleSel.addEventListener('change', () => { if (state === 'menu') resetRace(); });
 arcadeOn = el.modeSel.value === 'arcade';
 timeMode = el.timeSel.value;
@@ -483,6 +513,35 @@ function frame(now) {
     world.setExcite(e);
   }
   world.update(real, player);
+  if (!paused && (state === 'race' || state === 'done')) {
+    for (const c of cars) skids.add(c, real * TIME_SCALE);
+    // timing tower by the pits: running order, refreshed once a second
+    towerT -= real;
+    if (towerT <= 0 && world.setTower) {
+      towerT = 1;
+      const order = [...cars].sort((a, b) => progress(b) - progress(a));
+      const lead = order[0];
+      world.setTower(order.map((c, k) => {
+        const nm = c.name.split(' ').pop().toUpperCase().slice(0, 8);
+        if (k === 0) return `${nm}  L${Math.max(1, Math.min(totalLaps, c.laps + 1))}`;
+        const gap = c.finished && lead.finished ? c.finishTime - lead.finishTime : (progress(lead) - progress(c)) / Math.max(20, c.v || 20);
+        return `${nm}  +${gap.toFixed(1)}`;
+      }));
+    }
+  }
+  skids.update();
+  people.update(paused ? 0 : real, cars);
+  {
+    // weather visuals: rain, darker sky, wet road, spray, rain lights, umbrellas in the stands
+    const night = world.sky.state.night || 0;
+    rainFx.update(paused ? 0 : real, camera, weather.rain, 1 - 0.8 * night);
+    world.sky.setOvercast?.(weather.overcast);
+    world.setWet?.(weather.wet * (1 - 0.35 * weather.lineDry));
+    fx.setWet?.(weather.wet);
+    setRainLights?.(weather.rain > 0.1 || weather.wet > 0.5, night);
+    setCrowdRain(weather.rain);
+    post.rain = camMode === 'cockpit' ? weather.rain : 0;
+  }
   post.night = world.sky.state.night || 0;
   const kmh = player && state === 'race' ? Math.max(0, player.v) * 3.6 : 0;
   post.render(scene, camera, { speed: Math.min(1, Math.max(0, (kmh - 190) / 140)), t: now / 1000 });
@@ -523,6 +582,7 @@ window.__apex = {
   setVehicle: (v) => { el.vehicleSel.value = v; },
   get player() { return player; },
   get quality() { return { ...quality(), frameMs }; },
+  get weather() { return weather; },
   get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
 };

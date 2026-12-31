@@ -61,6 +61,8 @@
   #place { position: absolute; top: 106px; left: 16px; color: rgba(255,255,255,.85); font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
   #damage { position: absolute; bottom: 150px; right: 16px; color: #ffd166; font-weight: 700; font-size: 16px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
   #damage.bad { color: #ff5a4e; }
+  #wx { position: absolute; top: 130px; left: 16px; color: rgba(255,255,255,.85); font-size: 14px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+  #wx.wet { color: #9fd3ff; }
   #item { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(12,14,18,.78); border: 2px solid #3a404b;
     border-radius: 12px; padding: 8px 16px; font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
   #item .ic { font-size: 28px; }
@@ -110,6 +112,7 @@
   <div id="ammo" class="hidden"></div>
   <div id="feed"></div>
   <div id="damage"></div>
+  <div id="wx"></div>
   <div id="keys">Arrows / WASD drive · Space brake · F fire · X item · C camera · R reset · P pause · M sound on/off</div>
 </div>
 
@@ -125,6 +128,7 @@
       <label>Vehicle <select id="vehicle"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option></select></label>
       <label>Circuit <select id="circuit"></select></label>
       <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
+      <label>Weather <select id="weather"><option value="changeable" selected>Changeable: rain may come</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
       <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     </div>
     <p id="blurb" class="blurb"></p>

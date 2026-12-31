@@ -8,7 +8,9 @@
 //
 // userData for the camera: camHeight (eye height above the road, follows the tuck), camFwd (eye ahead
 // of the bike centre), camLean (roll angle for a cockpit camera: the bike's lean plus the rider's lean in),
-// eye (world position of the rider's eyes, or null while fallen).
+// eye (world position of the rider's eyes, or null while fallen). rainLight (material, see setRainLights).
+// Draw calls: static parts are baked (carMesh.js bake) into one mesh per material per moving group, and the
+// posed rider parts are proxies drawn by one rebuilt "skin" mesh (userData.skin): about 39 meshes a bike.
 //
 // Detail: lofted nose cone with twin headlights and a ram-air intake, rounded fairing flanks and tank with a
 // canvas livery, smoked screen and dash, round-profile tyres, split spokes, drilled twin front discs and
@@ -17,6 +19,10 @@
 // and knee armour, knee sliders, gloves, boots with toe sliders, full-face helmet with visor and spoiler.
 import * as THREE from '../vendor/three.module.js';
 import { useSkyEnv } from './sky.js';
+import { quality } from './quality.js';
+import { RAIN, rainPulse, addGrime, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
+// Rain lights are one switch for cars and bikes; re-exported here for convenience.
+export { setRainLights };
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
@@ -72,6 +78,40 @@ function setLimb(mesh, a, b) {
   mesh.position.addVectors(a, b).multiplyScalar(0.5);
   mesh.quaternion.setFromUnitVectors(Y, _d.multiplyScalar(1 / len));
   mesh.scale.set(1, len, 1);
+}
+
+// Rider "skin": the posed parts (limbs, joints, gloves, boots, sliders, pelvis) are invisible Object3D proxies
+// that the pose code moves as before; one vertex-coloured mesh is rebuilt from them after each pose.
+function skinPart(parent, geo, colour, list) {
+  const o = new THREE.Object3D(); parent.add(o);
+  list.push([o, geo, new THREE.Color(colour)]);
+  return o;
+}
+function skinLimb(r, colour, parent, list, taper = 0.85) {
+  const key = r + ':' + taper;
+  const g = LIMB[key] || (LIMB[key] = new THREE.CylinderGeometry(r, r * taper, 1, 7, 1, true));
+  return skinPart(parent, g, colour, list);
+}
+function buildSkin(list, material) {
+  const mesh = new THREE.Mesh(mergeGeos(list.map(([, g, c]) => [g, null, c, null])), material);
+  mesh.castShadow = true; mesh.frustumCulled = false; mesh.userData.keep = true;
+  mesh.userData.parts = list;
+  return mesh;
+}
+const _sv = new THREE.Vector3(), _sn = new THREE.Matrix3();
+function updateSkin(mesh) {
+  const P = mesh.geometry.attributes.position, N = mesh.geometry.attributes.normal;
+  let k0 = 0;
+  for (const [o, g] of mesh.userData.parts) {
+    o.updateMatrix(); _sn.getNormalMatrix(o.matrix);
+    const GP = g.attributes.position, GN = g.attributes.normal;
+    for (let i = 0; i < GP.count; i++) {
+      _sv.fromBufferAttribute(GP, i).applyMatrix4(o.matrix); P.setXYZ(k0 + i, _sv.x, _sv.y, _sv.z);
+      _sv.fromBufferAttribute(GN, i).applyMatrix3(_sn).normalize(); N.setXYZ(k0 + i, _sv.x, _sv.y, _sv.z);
+    }
+    k0 += GP.count;
+  }
+  P.needsUpdate = true; N.needsUpdate = true;
 }
 
 // A side-profile polygon [[x, y], ...] extruded across the bike (depth in Z, centred), bevelled.
@@ -180,6 +220,21 @@ function discTexture() {
   return DISC_TEX;
 }
 
+// Motion-blurred spokes: a translucent disc, denser toward the hub (where the spokes crowd together).
+// White, tinted by the per-bike material colour (the spoke colour). Shared.
+let SPOKE_BLUR = null;
+function spokeBlurTexture() {
+  if (typeof document === 'undefined') return null;
+  if (SPOKE_BLUR) return SPOKE_BLUR;
+  const [c, x] = canvas(128, 128), C = 64;
+  const g = x.createRadialGradient(C, C, 12, C, C, 64);
+  g.addColorStop(0, 'rgba(255,255,255,0.8)'); g.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  g.addColorStop(0.92, 'rgba(255,255,255,0.22)'); g.addColorStop(1, 'rgba(255,255,255,0.0)');
+  x.fillStyle = g; x.beginPath(); x.arc(C, C, 64, 0, Math.PI * 2); x.fill();
+  SPOKE_BLUR = tex(c);
+  return SPOKE_BLUR;
+}
+
 // The race number: derived from the livery, not tied to anyone.
 const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
 function raceNumber(livery) {
@@ -217,6 +272,20 @@ function flankTexture(livery) {
     const X = 0.42 - k * 0.07;
     x.beginPath(); x.moveTo(px(X), py(0.6 - k * 0.035)); x.lineTo(px(X - 0.1), py(0.52 - k * 0.035)); x.lineTo(px(X - 0.1), py(0.505 - k * 0.035));
     x.lineTo(px(X), py(0.585 - k * 0.035)); x.closePath(); x.fill();
+  }
+  // panel seams: upper fairing to belly pan, the side panel split and its fasteners
+  const seam = (pts) => {
+    for (const [col, off, lw] of [['rgba(255,255,255,0.18)', 1.2, 1.1], ['rgba(0,0,0,0.55)', 0, 1.6]]) {
+      x.strokeStyle = col; x.lineWidth = lw; x.beginPath();
+      pts.forEach(([a, b], k) => (k ? x.lineTo(px(a), py(b) + off) : x.moveTo(px(a), py(b) + off))); x.stroke();
+    }
+  };
+  seam([[-0.1, 0.31], [0.42, 0.29], [0.66, 0.42]]);
+  seam([[0.5, 0.94], [0.36, 0.78], [0.3, 0.33]]);
+  seam([[0.03, 0.62], [0.12, 0.45], [0.1, 0.32]]);
+  for (const [a, b] of [[0.47, 0.88], [0.4, 0.8], [0.34, 0.55], [0.31, 0.38], [0.0, 0.31], [0.25, 0.3], [0.55, 0.35]]) {
+    x.fillStyle = 'rgba(0,0,0,0.5)'; x.beginPath(); x.arc(px(a), py(b), 2.4, 0, Math.PI * 2); x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.4)'; x.beginPath(); x.arc(px(a) - 0.6, py(b) - 0.6, 1, 0, Math.PI * 2); x.fill();
   }
   const t = tex(c);
   t.repeat.set(1 / (FX1 - FX0), 1 / (FY1 - FY0));
@@ -300,6 +369,7 @@ function shared() {
   G.glove = new THREE.SphereGeometry(1, 7, 4); G.glove.scale(0.055, 0.035, 0.045);
   G.boot = new THREE.SphereGeometry(1, 7, 4); G.boot.scale(0.12, 0.05, 0.048);
   G.slider = new THREE.CylinderGeometry(0.045, 0.045, 0.02, 8).rotateX(Math.PI / 2);
+  G.blur = new THREE.CircleGeometry(R - 0.105, 16);
   return G;
 }
 
@@ -315,6 +385,10 @@ function sharedMats() {
     screen: shiny(new THREE.MeshStandardMaterial({ color: 0x2c3a46, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.6, side: THREE.DoubleSide })),
     lcd: shiny(new THREE.MeshStandardMaterial({ color: 0x102018, emissive: 0x7dffb0, emissiveIntensity: 0.5, roughness: 0.05, metalness: 0.6 })),
     slider: mat(0xe6e6e2, 0.5, 0.05), glove: mat(0x1e2024, 0.75, 0.05), boot: mat(0x18191c, 0.55, 0.1),
+    // vertex-coloured materials for the baked (merged) meshes
+    vmatte: mat(0xffffff, 0.65, 0.1, { vertexColors: true }),
+    vmetal: shiny(mat(0xffffff, 0.3, 0.85, { vertexColors: true })),
+    vcarbon: paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12 }, 0.45, 0.35, 0.5),
   };
   return SM;
 }
@@ -324,13 +398,21 @@ function wheel(m, front) {
   const t = add(spin, front ? G.tyreF : G.tyreR, m.tyre); t.receiveShadow = false;
   add(spin, G.rimBand, m.rim, 0, 0, 0, false);
   add(spin, G.hub, m.metal, 0, 0, 0, false);
-  // three split spokes (six blades): you can see the wheel turn
+  // three split spokes (six blades): you can see the wheel turn; at speed they blur into a disc
+  const spokes = [], blurs = [];
   for (let k = 0; k < 3; k++) {
     for (const o of [-0.13, 0.13]) {
       const sp = add(spin, G.spoke, m.spoke, 0, 0, 0, false);
       sp.rotation.z = (k * 2 * Math.PI) / 3 + o;
+      spokes.push(sp);
     }
   }
+  for (const z of [-0.056, 0.056]) {
+    const b = add(spin, G.blur, m.blur, 0, 0, z, false);
+    if (z < 0) b.rotation.y = Math.PI;
+    b.visible = false; b.renderOrder = 1; blurs.push(b);
+  }
+  spin.userData.spokes = spokes; spin.userData.blurs = blurs;
   if (front) {
     for (const z of [-0.075, 0.075]) add(spin, G.disc, m.disc, 0, 0, z, false);
   } else {
@@ -361,6 +443,9 @@ export function buildBikeMesh(livery) {
     main: paint(livery.main), accent: paint(livery.accent, {}, 0.38, 0.2),
     spoke: paint(livery.accent, {}, 0.3, 0.6), helmet: paint(livery.helmet, {}, 0.3, 0.3),
     flank: paint(0xffffff, { map: flankTexture(livery) }),
+    // per-bike brake discs (they glow when hot) and spoke blur
+    disc: shiny(mat(0xffffff, 0.35, 0.8, { map: discTexture(), side: THREE.DoubleSide, emissive: 0xff5a14, emissiveMap: discTexture(), emissiveIntensity: 0 })),
+    blur: new THREE.MeshStandardMaterial({ color: livery.accent, map: spokeBlurTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.4, metalness: 0.5 }),
     nose: paint(0xffffff, { map: noseTexture(livery) }),
     suit: mat(livery.main, 0.55, 0.1), suit2: mat(0x1b1d22, 0.7, 0.05),
     panel: mat(luma(livery.main) > 0.6 ? 0x1b1d22 : (luma(livery.accent) > 0.35 ? livery.accent : 0xf0f0ec), 0.55, 0.1),
@@ -368,6 +453,11 @@ export function buildBikeMesh(livery) {
   };
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6dd, emissive: 0xfff1c4, emissiveIntensity: 1.4 });
   const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
+  const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
+  // grime on the lower fairing, belly pan and mudguard, rising with damage and laps
+  const grime = { value: 0 };
+  addGrime(m.flank, grime, 0.22, 0.55);
+  m.vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.25, 0.6);   // main / accent / helmet, baked
 
   const root = new THREE.Group();
   const roll = new THREE.Group(); root.add(roll);
@@ -405,6 +495,8 @@ export function buildBikeMesh(livery) {
   box(0.14, 0.04, 0.16, m.dark, -0.62, 0.86, 0, body);          // hugger
   const rearLight = box(0.03, 0.05, 0.12, lightMat, -0.765, 0.995, 0, body);
   rearLight.rotation.z = 0.25; rearLight.castShadow = false;
+  // rain light: a second lamp under the tail, off until setRainLights(true)
+  const rain = box(0.02, 0.03, 0.08, rainMat, -0.755, 0.94, 0, body); rain.rotation.z = 0.25; rain.castShadow = false;
   const plate = box(0.02, 0.07, 0.1, m.dark, -0.74, 0.86, 0, body); plate.rotation.z = -0.4;
 
   // ---- middle: engine, frame, tank, pegs ----
@@ -466,7 +558,9 @@ export function buildBikeMesh(livery) {
 
   // ---- riding rider ----
   const rider = new THREE.Group(); body.add(rider);
-  const pelvis = add(rider, G.pelvis, m.suit2);
+  const skin = [];
+  const col = { suit: livery.main, suit2: 0x1b1d22, panel: m.panel.color.getHex(), glove: 0x1e2024, boot: 0x18191c, slider: 0xe6e6e2 };
+  const pelvis = skinPart(rider, G.pelvis, col.suit2, skin);
   const torso = new THREE.Group(); rider.add(torso);
   add(torso, G.chest, m.suit, 0.02, 0.25, 0);                         // leathers
   for (const s of [-1, 1]) add(torso, G.panel, m.panel, 0.02, 0.18, s * 0.012);  // contrasting side panels
@@ -474,22 +568,25 @@ export function buildBikeMesh(livery) {
   add(torso, G.hump, m.suit, -0.1, 0.42, 0);                          // aero hump
   add(torso, G.hump, m.accent, -0.105, 0.43, 0, false).scale.set(1.04, 0.6, 0.4);
   const helmet = helmetMesh(m); helmet.position.set(0.08, 0.64, 0); torso.add(helmet);
+  helmet.rotation.order = 'ZYX';                       // pitch in the torso frame, then turn the head, then tilt
   const shoulderL = new THREE.Object3D(); shoulderL.position.set(0.04, 0.47, -0.18); torso.add(shoulderL);
   const shoulderR = new THREE.Object3D(); shoulderR.position.set(0.04, 0.47, 0.18); torso.add(shoulderR);
   for (const s of [-1, 1]) add(torso, G.joint, m.panel, 0.04, 0.46, s * 0.175).scale.set(0.06, 0.05, 0.05);   // shoulder armour
   const eyeMark = new THREE.Object3D(); eyeMark.position.set(0.16, 0.66, 0); torso.add(eyeMark);
   const arms = [-1, 1].map(() => {
-    const elbow = add(rider, G.joint, m.panel); elbow.scale.setScalar(0.042);
-    const hand = add(rider, G.glove, m.glove);
-    return { up: limb(0.05, m.suit, rider), lo: limb(0.043, m.suit, rider, 0.8), hand, elbow };
+    const elbow = skinPart(rider, G.joint, col.panel, skin); elbow.scale.setScalar(0.042);
+    const hand = skinPart(rider, G.glove, col.glove, skin);
+    return { up: skinLimb(0.05, col.suit, rider, skin), lo: skinLimb(0.043, col.suit, rider, skin, 0.8), hand, elbow };
   });
   const legs = [-1, 1].map(() => {
-    const kneeCap = add(rider, G.joint, m.suit); kneeCap.scale.setScalar(0.068);
-    const knee = add(rider, G.slider, m.slider);
-    const boot = add(rider, G.boot, m.boot);
-    const toe = add(rider, G.slider, m.slider, 0, 0, 0, false); toe.scale.set(0.5, 0.5, 0.8);
-    return { up: limb(0.072, m.suit, rider), lo: limb(0.058, m.suit, rider, 0.8), shaft: limb(0.055, m.boot, rider, 0.9), boot, knee, kneeCap, toe };
+    const kneeCap = skinPart(rider, G.joint, col.suit, skin); kneeCap.scale.setScalar(0.068);
+    const knee = skinPart(rider, G.slider, col.slider, skin);
+    const boot = skinPart(rider, G.boot, col.boot, skin);
+    const toe = skinPart(rider, G.slider, col.slider, skin); toe.scale.set(0.5, 0.5, 0.8);
+    return { up: skinLimb(0.072, col.suit, rider, skin), lo: skinLimb(0.058, col.suit, rider, skin, 0.8),
+      shaft: skinLimb(0.055, col.boot, rider, skin, 0.9), boot, knee, kneeCap, toe };
   });
+  const skinMesh = buildSkin(skin, m.vmatte); rider.add(skinMesh);
 
   // ---- thrown rider (used while fallen) ----
   const thrown = new THREE.Group(); thrown.visible = false; root.add(thrown);
@@ -504,10 +601,35 @@ export function buildBikeMesh(livery) {
     const bt = add(tb, G.boot, m.boot, -0.8, 0.05, s * 0.29); bt.rotation.z = Math.PI / 2;
   }
 
+  // ---- bake static parts: one mesh per material in each moving group (wheels, steering, helmet, torso, body) ----
+  const C = (h) => new THREE.Color(h);
+  const vmap = new Map([
+    [m.main, [m.vpaint, C(livery.main)]], [m.accent, [m.vpaint, C(livery.accent)]], [m.helmet, [m.vpaint, C(livery.helmet)]],
+    [m.dark, [m.vmatte, C(0x15171c)]], [m.tyre, [m.vmatte, C(0x141414)]], [m.boot, [m.vmatte, C(0x18191c)]],
+    [m.glove, [m.vmatte, C(0x1e2024)]], [m.slider, [m.vmatte, C(0xe6e6e2)]], [m.suit, [m.vmatte, C(livery.main)]],
+    [m.suit2, [m.vmatte, C(0x1b1d22)]], [m.panel, [m.vmatte, m.panel.color.clone()]],
+    [m.frame, [m.vmetal, C(0x8a9098)]], [m.metal, [m.vmetal, C(0xb8bcc2)]], [m.rim, [m.vmetal, C(0x2a2d32)]],
+    [m.gold, [m.vmetal, C(0xc9a24a)]], [m.chain, [m.vmetal, C(0x3a3a3a)]], [m.titanium, [m.vmetal, C(0x8d96a2)]],
+    [m.carbon, [m.vcarbon, C(0x121418)]],
+  ]);
+  for (const sp of [rearSpin, frontSpin]) {
+    const out = bake(sp, vmap, false);
+    sp.userData.spokes = out.get(m.spoke); sp.userData.blurs = out.get(m.blur);
+    for (const b of sp.userData.blurs) { b.visible = false; b.renderOrder = 1; }
+  }
+  // the tyres cast the wheel shadows; the spinner's baked tyre/rim mesh is the only one that needs to
+  for (const sp of [rearSpin, frontSpin]) for (const o of sp.children) if (o.material === m.vmatte) o.castShadow = true;
+  bake(steer, vmap);
+  bake(helmet, vmap, true);
+  bake(torso, vmap, true);
+  bake(body, vmap);
+  bake(tb, vmap, true);
+
   root.userData = {
     kind: 'bike', roll, wheelieP, stoppieP, body, rearSpin, frontSpin, forkP, steer, gripL, gripR,
-    rider, pelvis, torso, helmet, shoulderL, shoulderR, eyeMark, arms, legs, thrown, tb,
-    rearLight: lightMat, headLight: headMat, number: num,
+    rider, pelvis, torso, helmet, shoulderL, shoulderR, eyeMark, arms, legs, thrown, tb, skin: skinMesh,
+    rearLight: lightMat, headLight: headMat, number: num, rainLight: rainMat, discMat: m.disc, blurMat: m.blur, grime,
+    phase: (num % 7) * 0.13, _t: null, _heat: 0, _look: 0,
     camHeight: 1.22, camFwd: 0.1, camLean: 0, eye: new THREE.Vector3(), eyeValid: false,
   };
   root.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
@@ -540,6 +662,24 @@ export function updateBikeMesh(mesh, c) {
   d.frontSpin.rotation.z = -RAKE - (c.wheelRot || 0);
   d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 || (c.stoppie || 0) > 0.2 ? 3.5 : 0.6;
   d.headLight.emissiveIntensity = fallen ? 0.4 : 1.4;
+  // brake discs heat with hard braking at speed and cool over ~1.5 s; spokes blur at speed; rain light; grime
+  const t = c.t || 0;
+  let dt = d._t === null ? 0 : t - d._t;
+  d._t = t;
+  if (!(dt > 0) || dt > 0.25) dt = 0;
+  const sp = Math.abs(c.v || 0);
+  const heatIn = fallen ? 0 : (c.input?.brake || 0) * clamp((sp - 12) / 40, 0, 1);
+  if (dt > 0) d._heat = heatIn > 0.05 ? Math.min(1, d._heat + heatIn * 1.3 * dt) : Math.max(0, d._heat - dt / 1.5);
+  d.discMat.emissiveIntensity = Math.pow(d._heat, 1.5) * 2.2;
+  const bk = quality().level === 'low' ? 0 : clamp((sp - BLUR_V0) / (BLUR_V1 - BLUR_V0), 0, 1);
+  d.blurMat.opacity = bk * bk * (3 - 2 * bk);
+  for (const w of [d.rearSpin, d.frontSpin]) {
+    for (const b of w.userData.blurs) b.visible = bk > 0.01;
+    for (const s of w.userData.spokes) s.visible = bk < 0.85;
+  }
+  d.rainLight.emissiveIntensity = rainPulse(t, d.phase) * 1.2;
+  d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
+  d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
 
   d.rider.visible = !fallen;
   d.thrown.visible = fallen && !!c.rider;
@@ -568,7 +708,11 @@ export function updateBikeMesh(mesh, c) {
   // pitch forward (0.75 rad sitting up on the brakes ... 1.25 rad flat on the tank), lean in further than the bike
   const pitch = 0.8 + 0.32 * tuck - 0.2 * (c.stoppie || 0) + 0.1 * (c.wheelie || 0);
   d.torso.rotation.set(side * 0.28 * hang, -side * 0.15 * hang, -pitch);
-  d.helmet.rotation.set(0, 0, pitch - 0.35 - 0.25 * tuck);   // head up, eyes on the road
+  // head up, eyes on the road: tucked low behind the screen on the straights, turned to look through the
+  // corner (toward the apex) and tilted back toward level as the bike leans
+  if (dt > 0) d._look += (-side * 0.5 * hang - d._look) * (1 - Math.exp(-dt * 4));
+  d.helmet.position.set(0.08 + 0.03 * tuck, 0.64 - 0.045 * tuck, 0);
+  d.helmet.rotation.set(-lean * 0.3, d._look, pitch - 0.35 - 0.3 * tuck);
   d.torso.updateMatrix();
   // arms: shoulder -> elbow (out and down) -> grip
   [d.gripL, d.gripR].forEach((grip, k) => {
@@ -600,6 +744,7 @@ export function updateBikeMesh(mesh, c) {
     L.knee.position.set(knee.x + 0.02, knee.y - 0.01, knee.z + s * 0.065);
     L.knee.rotation.set(-s * 0.5 * inside, 0, 0);
   }
+  updateSkin(d.skin);
   // camera helpers
   mesh.updateMatrixWorld(true);
   d.eyeMark.getWorldPosition(d.eye);
@@ -615,6 +760,7 @@ export function updateBikeMesh(mesh, c) {
 const SPARK = new THREE.Color(0xffb347), SPARK2 = new THREE.Color(0xfff1b0), SMOKE = new THREE.Color(0xd9dcdf);
 export function emitBikeFx(fx, c) {
   if (!fx || !fx.sparks) return;
+  if (fx.vehicle) fx.vehicle(c, true);              // exhaust haze and pops, wet-weather spray
   const fx_ = Math.cos(c.h), fz = Math.sin(c.h), rx = -fz, rz = fx_;
   const sp = Math.hypot(c.v, c.vy || 0);
   if (c.fallen > 0) {

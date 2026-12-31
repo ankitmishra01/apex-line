@@ -299,6 +299,15 @@ function step(c, inp, dt, T) {
   if (!airborne) c.steer += clamp(target - c.steer, -dt * S.STEER_RATE, dt * S.STEER_RATE);
   const d = c.steer, cd = Math.cos(d), sd = Math.sin(d);
 
+  // ---- rain: water on the track (T.wet, set by weather.js) costs grip and braking for every car.
+  // A dry line forms on the racing line as the rain stops (T.lineDry); off it the track stays wet.
+  let wetK = 0;
+  if (T.wet > 0) {
+    const off = Math.min(1, Math.abs((c.lat || 0) - (T.line ? T.line[c.idx] || 0 : 0)) / 3);
+    wetK = T.wet * (1 - (T.lineDry || 0) * 0.85 * (1 - off));
+  }
+  const WM = S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27);
+
   // ---- longitudinal command ----
   const dmgEng = 1 - S.DMG_ENGINE * (c.damage || 0);
   let a = 0, reversing = false, drive = 0, braking = 0;
@@ -316,7 +325,7 @@ function step(c, inp, dt, T) {
   if (brakeIn > 0) {
     if (airborne) { /* no tyre contact */ }
     else if (v > 0.5) {
-      braking = brakeIn * brakeDecel(v, S);
+      braking = brakeIn * brakeDecel(v, S) * (1 - 0.85 * WM * wetK);
       if (c.onGrass) braking *= tarmacRunoff ? S.RUNOFF_BRAKE : S.GRASS_BRAKE;   // wheels lock on grass
       a -= braking;
     }
@@ -334,6 +343,7 @@ function step(c, inp, dt, T) {
   if (c.onGrass) mu *= tarmacRunoff ? S.RUNOFF_MU : S.GRASS_MU;
   else if (c.kerb) mu *= S.KERB_GRIP;
   mu *= 1 - S.DIRTY_GRIP * (c.dirty || 0);
+  mu *= 1 - WM * wetK;
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
   const load = S.G + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1); // vertical load per unit mass

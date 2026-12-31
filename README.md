@@ -23,6 +23,15 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 
 Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
+## Weather
+
+Pick it in the menu. **Changeable** (the default) brings rain part-way through about one race in three:
+clouds roll in first, then "Rain! Grip is dropping". A shower may pass or set in for the rest of the race.
+When it stops, the track dries over a couple of minutes and the racing line dries first. **Dry** and **Wet**
+are also available. Rain affects every driver, cars and bikes alike: less grip, longer braking (laps about
+11-19% slower in full wet), spray behind every car, a darker sky, a glossy road with puddles, rain lights,
+umbrellas in the stands and drops on the screen in the cockpit view.
+
 ## Arcade guns
 
 Every car carries twin guns with 20 rounds. Hold **F** (or Ctrl, or the right bumper) to fire at the cars ahead. Each round that lands costs the target a little speed, and a burst of six quick hits spins it. The magazine refills every time you cross the start line, so spend it. Shields shrug off bullets, and nobody can fire in the first 4 seconds of a race. The computer drivers shoot too, when a rival is lined up in front of them. A computer car stuck for 3 seconds is put back on the track.
@@ -91,6 +100,10 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
 | `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
+| `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
+| `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
+| `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
+| `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
@@ -99,7 +112,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`.
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
 
 ## Tests
 
@@ -107,6 +120,8 @@ Debug URL options:
 node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, six-car race
 node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
+node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
+node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 

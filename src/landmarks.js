@@ -5,6 +5,7 @@
 //               a lighthouse, penguins on the beach, protea bushes and fishing boats.
 import * as THREE from '../vendor/three.module.js';
 import { buildTableMountain, buildRockyHill } from './terrain.js';
+import { SKY_SHARED } from './sky.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -180,27 +181,40 @@ function cape(scene, T, circuit, ctx, upd, lamps) {
   const puff = (() => {
     const c = document.createElement('canvas'); c.width = c.height = 128;
     const g = c.getContext('2d');
-    for (let k = 0; k < 9; k++) {
-      const x = 64 + rnd(-26, 26), y = 64 + rnd(-14, 14), r = rnd(26, 44);
-      const gr = g.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    // one soft ellipse with a little texture inside: overlapping sprites blend into a continuous blanket
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 63);
+    gr.addColorStop(0, 'rgba(255,255,255,.7)'); gr.addColorStop(0.55, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    for (let k = 0; k < 14; k++) {
+      const x = 64 + rnd(-30, 30), y = 64 + rnd(-18, 18), r = rnd(10, 22);
+      const gs = g.createRadialGradient(x, y, 0, x, y, r);
+      gs.addColorStop(0, 'rgba(255,255,255,.12)'); gs.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gs; g.fillRect(0, 0, 128, 128);
     }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   })();
-  const clothMat = new THREE.SpriteMaterial({ map: puff, transparent: true, opacity: 0.9, depthWrite: false, fog: false });
+  const clothMat = new THREE.SpriteMaterial({ map: puff, transparent: true, opacity: 0.75, depthWrite: false, fog: false });
+  const wispMat = new THREE.SpriteMaterial({ map: puff, transparent: true, opacity: 0.22, depthWrite: false, fog: false });
   const cloth = new THREE.Group(); scene.add(cloth);
-  for (let k = 0; k < 70; k++) {
-    const sp = new THREE.Sprite(clothMat), w = rnd(260, 480);
-    sp.scale.set(w, w * rnd(0.22, 0.32), 1);
+  for (let k = 0; k < 110; k++) {
+    const sp = new THREE.Sprite(clothMat), w = rnd(420, 760);
+    sp.scale.set(w, w * rnd(0.16, 0.22), 1);
     sp.position.set(mx + rnd(-tm.depth, tm.depth * 0.6), tm.top + rnd(25, 60), mz + rnd(-tm.half + 100, tm.half - 100)); cloth.add(sp);
   }
-  for (let k = 0; k < 40; k++) {                    // wisps pouring over the western edge
-    const sp = new THREE.Sprite(clothMat), drop = rnd(0, 1), w = rnd(140, 260);
-    sp.scale.set(w * 0.8, w * (0.5 + drop * 0.6), 1);
+  for (let k = 0; k < 16; k++) {                    // a few wisps pouring over the western edge
+    const sp = new THREE.Sprite(wispMat), drop = rnd(0, 1), w = rnd(140, 260);
+    sp.scale.set(w * 1.1, w * (0.7 + drop * 0.5), 1);   // thin streaks running down the cliff
     sp.position.set(mx - tm.depth - 60 - drop * 120, tm.top - 10 - drop * 230, mz + rnd(-tm.half + 150, tm.half - 150)); cloth.add(sp);
   }
-  upd.push((dt, t) => { cloth.position.x = Math.sin(t * 0.05) * 40; });
+  // the tablecloth takes the light of the sky: grey and heavier under overcast, dim blue-grey at night
+  const clothDay = new THREE.Color(0xffffff), clothGrey = new THREE.Color(0x6c7077), clothNight = new THREE.Color(0x39415a);
+  upd.push((dt, t, night) => {
+    cloth.position.x = Math.sin(t * 0.05) * 40;
+    const oc = SKY_SHARED.uOvercast.value;
+    clothMat.color.copy(clothDay).lerp(clothGrey, oc * 0.9).lerp(clothNight, night || 0);
+    clothMat.opacity = 0.75 - 0.3 * (night || 0);
+    wispMat.color.copy(clothMat.color); wispMat.opacity = 0.22 - 0.1 * (night || 0);
+  });
 
   // --- Rows of brightly painted terrace houses inland (east of the circuit) ---
   const paints = [0xff6fa5, 0x7ed957, 0x3fc1c9, 0xffd23f, 0x8f6bff, 0xff8c42, 0x4d96ff, 0xf25f5c];
