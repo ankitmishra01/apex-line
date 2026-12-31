@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Apex Line: 3D open-wheel racing in your browser</title>
 <meta name="description" content="A free 3D open-wheel racing game that runs in the browser. Built with three.js and Claude Code.">
 <style>
@@ -112,11 +114,14 @@
   .setup { display: flex; flex-direction: column; gap: 14px; }
   .brand { position: relative; padding-bottom: 6px; }
   .brand .sub { margin-top: 30px; }
+  .setup:has(#champ:not(.hidden)) .brand .sub { display: none; }   /* room for the season panel */
   h1.wordmark { margin: 0; font-family: var(--display); font-size: 70px; font-weight: 700; line-height: .86; letter-spacing: -.005em; position: relative; }
   h1.wordmark svg { position: absolute; left: -6px; bottom: -30px; width: 290px; height: 40px; overflow: visible; pointer-events: none; }
   .sub { color: var(--graphite); margin: 12px 0 0; font-size: 14px; line-height: 1.45; max-width: 46ch; }
   .flabel { display: block; font-size: 12px; color: var(--graphite); margin-bottom: 6px; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .seg.seg3 { grid-template-columns: repeat(3, 1fr); }
+  .seg + #champ { margin-top: 6px; }
   .seg button, .vcards button { text-align: left; background: rgba(26, 36, 49, .9); color: var(--chalk); border: 1px solid var(--rule); padding: 8px 12px; border-radius: 3px; }
   .seg button b, .vcards button b { display: block; font-family: var(--display); font-size: 21px; font-weight: 700; line-height: 1; padding-top: 2px; }
   .seg button small, .vcards button small { display: block; color: var(--graphite); font-size: 12px; margin-top: 3px; }
@@ -141,7 +146,7 @@
   .foot a { color: var(--graphite); }
 
   /* circuit preview: the hero */
-  .preview { position: relative; display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+  .preview { position: sticky; top: 26px; height: calc(100vh - 48px); display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
   .cmeta { justify-self: end; text-align: right; max-width: 520px; }
   .cregion { font-size: 14px; color: var(--amber); }
   #c-name { margin: 2px 0 6px; font-family: var(--display); font-size: 64px; line-height: .9; font-weight: 700; text-shadow: 0 2px 20px rgba(0,0,0,.6); }
@@ -227,6 +232,8 @@
     #msg { font-size: 44px; top: 30%; }
     #lights { top: 12%; padding: 8px 12px; gap: 8px; } #lights i { width: 28px; height: 28px; }
     .menu-grid { grid-template-columns: minmax(300px, 360px) 1fr; padding: 12px 18px; gap: 16px; }
+    .preview { top: 12px; height: calc(100vh - 24px); }
+    #champ { padding: 6px 8px; font-size: 12px; } #champ .actions { margin-top: 4px; }
     h1.wordmark { font-size: 44px; } h1.wordmark svg { width: 180px; height: 26px; bottom: -20px; } .setup .brand { margin-bottom: 14px; }
     .brand .sub { display: none; }
     .setup { gap: 8px; }
@@ -245,10 +252,88 @@
   }
   @media (max-width: 720px) and (min-height: 521px) {
     .menu-grid { grid-template-columns: 1fr; }
-    .preview { min-height: 340px; }
+    .preview { min-height: 340px; position: static; height: auto; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  /* ---------------- ghost delta, championship (src/ghost.js, src/championship.js) ---------------- */
+  #gdelta { font-family: var(--num); font-variant-numeric: tabular-nums; }
+  #gdelta.ahead { color: #4be08a; } #gdelta.behind { color: var(--bad); }
+  #hud:has(#gd-row:not(.hidden)) #place { top: 140px; }
+  #hud:has(#gd-row:not(.hidden)) #wx { top: 160px; }
+  #champ { padding: 10px 12px; background: rgba(26, 36, 49, .7); border: 1px solid var(--rule); border-radius: 3px; font-size: 13px; color: rgba(238,241,244,.86); line-height: 1.4; }
+  #champ .actions { margin-top: 8px; gap: 8px; }
+  #champ label { display: flex; align-items: center; gap: 6px; color: var(--graphite); font-size: 12px; }
+  #champ select { width: auto; }
+  #champ-continue { font-family: var(--display); font-size: 19px; font-weight: 700; padding: 7px 16px 5px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; }
+  #champ-new { font-size: 14px; padding: 6px 12px; }
+  #champ-results h2 { margin: 4px 0 0; font-family: var(--display); font-size: 26px; font-weight: 700; }
+  #champ-results table { font-size: 14px; margin: 6px 0 10px; }
+  #champ-results .champion { font-family: var(--display); font-size: 32px; font-weight: 700; color: var(--amber); margin: 6px 0; }
+  #champ-results .foot { margin: 0 0 12px; }
+  #champ-next { font-family: var(--display); font-size: 26px; font-weight: 700; padding: 11px 26px 8px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; clip-path: var(--notch); }
+  .touch-only { display: none; }
+  body.touch .touch-only { display: revert; }
+  body.touch .kb-only { display: none; }
+
+  /* ---------------- touch controls: only with body.touch (a touch device, until a key or gamepad is used) ---------------- */
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #app canvas { touch-action: none; }
+  #touch { display: none; position: fixed; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+  body.touch #touch { display: block; }
+  #touch .tb { position: absolute; display: grid; place-items: center; border-radius: 50%; color: rgba(255,255,255,.92);
+    font-family: var(--display); font-weight: 700; letter-spacing: .03em; background: rgba(16,23,32,.4); border: 2px solid rgba(238,241,244,.34);
+    text-shadow: 0 1px 3px rgba(0,0,0,.6); transition: transform .06s, background .06s; }
+  #touch .tb.on { transform: scale(.93); background: rgba(238,241,244,.28); border-color: #fff; }
+  #t-gas { right: calc(14px + env(safe-area-inset-right)); bottom: 14px; width: 104px; height: 104px; font-size: 20px; border-color: rgba(120,230,140,.75); }
+  #t-brake { right: calc(130px + env(safe-area-inset-right)); bottom: 14px; width: 86px; height: 86px; font-size: 18px; border-color: rgba(255,110,100,.75); }
+  #t-fire { right: calc(22px + env(safe-area-inset-right)); bottom: 132px; width: 70px; height: 70px; font-size: 17px; border-color: rgba(255,178,31,.85); }
+  #t-item { right: calc(114px + env(safe-area-inset-right)); bottom: 116px; width: 64px; height: 64px; font-size: 17px; border-color: rgba(143,208,255,.85); }
+  #hud:not(.arcade) #t-fire, #hud:not(.arcade) #t-item { display: none; }
+  #t-small { position: absolute; right: calc(10px + env(safe-area-inset-right)); top: 92px; display: flex; gap: 8px; }
+  #t-small .tb { position: static; width: 44px; height: 44px; border-radius: 4px; font-size: 14px; }
+  #stick { position: absolute; left: calc(78px + env(safe-area-inset-left)); bottom: 30px; width: 0; height: 0; pointer-events: none; }
+  #stick .ring { position: absolute; left: -62px; top: -62px; width: 124px; height: 124px; border-radius: 50%; border: 2px dashed rgba(238,241,244,.3); }
+  #stick #knob { position: absolute; left: -28px; top: -28px; width: 56px; height: 56px; border-radius: 50%; background: rgba(238,241,244,.22); border: 2px solid rgba(238,241,244,.55); }
+  #stick small { position: absolute; left: -60px; width: 120px; top: 66px; text-align: center; font-size: 12px; color: rgba(238,241,244,.6); }
+  #stick:not(.on) { bottom: 100px; opacity: .55; }
+  #stick.on { opacity: 1; }
+  #stick.on small { display: none; }
+  #rotate { display: none; position: fixed; left: 50%; top: 42%; transform: translateX(-50%); padding: 8px 14px; border-radius: 3px;
+    background: var(--panel); font-size: 15px; color: var(--chalk); pointer-events: none; white-space: nowrap; }
+  @media (orientation: portrait) { body.touch #rotate { display: block; } }
+
+  /* HUD with touch controls: speed to the bottom centre (between the stick and the pedals), map top right under
+     Cam/Reset/Pause on tall screens; on short (phone landscape) screens the map takes the running order's place */
+  body.touch #keys, body.touch #place, body.touch #dbg { display: none; }
+  body.touch #br { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; width: 176px; padding: 7px 10px; }
+  body.touch #ammo { bottom: 92px; } body.touch #ammo small { display: none; }
+  body.touch #damage { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; white-space: nowrap; }
+  body.touch #bl { left: auto; right: calc(10px + env(safe-area-inset-right)); top: 146px; bottom: auto; padding: 3px; }
+  body.touch #map { width: 132px; height: auto; }
+  body.touch #wx { top: 256px; right: 12px; }
+  body.touch #tr .row { line-height: 1.15; }
+  body.touch #item small { display: none; }
+  @media (max-height: 520px) {
+    body.touch #tower { display: none; }
+    body.touch #bl { right: auto; left: calc(8px + env(safe-area-inset-left)); top: 58px; }
+    body.touch #map { width: 124px; }
+    body.touch #wx { top: 160px; left: 10px; right: auto; }
+    body.touch #tr { padding: 3px 10px; }
+    body.touch #tr .row { line-height: 1.1; }
+  }
+  @media (orientation: portrait) {
+    body.touch #br { bottom: 214px; }
+    body.touch #ammo { bottom: 300px; }
+    body.touch #damage { bottom: 334px; }
+    body.touch #lights { top: 30%; }
+  }
+  @media (pointer: coarse) {
+    .screen { -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
+    button, select { min-height: 40px; }
+    .rp-bar button { min-height: 36px; }
   }
 </style>
 </head>
@@ -265,6 +350,7 @@
     <div class="row cur"><span>Current</span><span id="cur">--:--.---</span></div>
     <div class="row"><span>Last</span><span id="last">--:--.---</span></div>
     <div class="row"><span>Best</span><span id="best">--:--.---</span></div>
+    <div class="row hidden" id="gd-row"><span>Ghost</span><span id="gdelta"></span></div>
   </div>
   <div class="box" id="br">
     <div id="revs" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -278,6 +364,19 @@
   <div id="damage"></div>
   <div id="wx"></div>
   <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, R resets, P pauses, M toggles sound</div>
+  <div id="touch" aria-hidden="true">
+    <div id="stick"><div class="ring"></div><div id="knob"></div><small>Drag to steer</small></div>
+    <div class="tb" id="t-gas" data-hold="throttle">GAS</div>
+    <div class="tb" id="t-brake" data-hold="brake">BRAKE</div>
+    <div class="tb" id="t-fire" data-hold="fire">FIRE</div>
+    <div class="tb" id="t-item" data-key="KeyX">ITEM</div>
+    <div id="t-small">
+      <div class="tb" data-key="KeyC">CAM</div>
+      <div class="tb" data-key="KeyR">RESET</div>
+      <div class="tb" data-key="KeyP">II</div>
+    </div>
+  </div>
+  <div id="rotate">Turn your phone sideways for a wider view</div>
 </div>
 
 <div id="lights" class="hidden"><i></i><i></i><i></i><i></i><i></i></div>
@@ -292,11 +391,17 @@
       </header>
       <div>
         <span class="flabel" id="mode-l">Race type</span>
-        <div class="seg" data-for="mode" role="group" aria-labelledby="mode-l">
-          <button type="button" data-v="arcade"><b>Arcade</b><small>Items, guns and hazards</small></button>
+        <div class="seg seg3" data-for="mode" role="group" aria-labelledby="mode-l">
+          <button type="button" data-v="arcade"><b>Arcade</b><small>Items and guns</small></button>
           <button type="button" data-v="gp"><b>Grand Prix</b><small>Pure racing</small></button>
+          <button type="button" data-v="championship"><b>Championship</b><small>A season, points</small></button>
         </div>
-        <select id="mode" class="sr" tabindex="-1" aria-hidden="true"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option></select>
+        <div id="champ" class="hidden">
+          <div id="champ-status"></div>
+          <div class="actions"><label>Season <select id="champ-len"><option value="full" selected>Full season</option><option value="short">Short: 4 races</option></select></label>
+            <button id="champ-continue">Continue season</button><button class="ghost" id="champ-new">New season</button></div>
+        </div>
+        <select id="mode" class="sr" tabindex="-1" aria-hidden="true"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option><option value="championship">Championship: a season, Grand Prix rules</option></select>
       </div>
       <div>
         <span class="flabel" id="veh-l">Vehicle</span>
@@ -317,7 +422,8 @@
         <label>Weather <select id="weather"><option value="changeable" selected>Changeable</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
         <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
         <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
-        <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option></select></label>
+        <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option><option value="tt">None (time trial)</option></select></label>
+        <label>Ghost <select id="ghost"><option value="best" selected>Best lap</option><option value="off">Off</option></select></label>
       </div>
       <div class="go">
         <button id="start">Start race</button>
@@ -334,9 +440,10 @@
           <b>C</b><span>Chase or cockpit camera</span>
           <b>R, P, M</b><span>Reset to track, pause, engine sound (off by default)</span>
           <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
+          <b>Touch</b><span>Drag on the left half to steer; Gas and Brake on the right. Arcade adds Fire and Item. Cam, Reset and Pause sit top right</span>
         </div>
       </details>
-      <p class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. Press Enter to start.</p>
+      <p class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. <span class="kb-only">Press Enter to start.</span></p>
     </section>
 
     <section class="preview" aria-label="Circuit">
@@ -367,7 +474,8 @@
   <div class="card">
     <h1>Results</h1>
     <table><tbody id="results-body"></tbody></table>
-    <div class="actions"><button id="again">Race again</button><button class="ghost" id="watch-replay">Watch replay</button><button class="ghost" id="to-menu">Menu</button></div>
+    <div id="champ-results"></div>
+    <div class="actions"><button id="champ-next" class="hidden">Next race</button><button id="again">Race again</button><button class="ghost" id="watch-replay">Watch replay</button><button class="ghost" id="to-menu">Menu</button></div>
   </div>
 </div>
 
@@ -385,7 +493,8 @@
 </div>
 
 <div id="pause" class="screen hidden">
-  <div class="card"><h1>Paused</h1><p class="sub">Press P to carry on.</p><button id="resume">Resume</button></div>
+  <div class="card"><h1>Paused</h1><p class="sub"><span class="kb-only">Press P to carry on.</span><span class="touch-only">Tap Resume to carry on.</span></p>
+    <div class="actions"><button id="resume">Resume</button><button class="ghost" id="sound">Sound on/off</button><button class="ghost" id="quit">Menu</button></div></div>
 </div>
 
 <script type="module" src="src/main.js"></script>

@@ -50,6 +50,16 @@ for (const N of [6, 12]) {
   pb.follow = 'player'; pb.shot = null; pb.apply(px);
   check(pb.targetIndex(px) === N - 1, `${N} cars: follow-you targets the player`);
 }
+{
+  // near-tied finishers: the director must still follow the real winner (Float32 storage)
+  const cars = [0, 1, 2].map((k) => ({ kind: 'car', name: `F${k}`, livery: { main: 0 }, x: k, z: 0, h: 0, v: 40, s: 10, laps: 3,
+    finished: k < 2, finishTime: [80.0021, 80.0019][k] ?? 0, input: {} }));
+  const rec = new ReplayRecorder(3);
+  rec.sample(0, cars, T.L); rec.sample(1, cars, T.L);
+  const pb = new ReplayPlayer(rec, T, cars), px = makeProxies(cars);
+  pb.seek(0.5); pb.apply(px);
+  check(pb.targetIndex(px) === 1, `tied finish: leader is the car that finished 0.2 ms earlier (index ${pb.targetIndex(px)})`);
+}
 for (const c of CIRCUITS) {
   const Tc = buildTrack(c.layout, c);
   const cams = tracksideCameras(Tc, Math.max(8, Math.min(12, Math.round(Tc.L / 450))));

@@ -75,7 +75,7 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
   }
   g.add(conf);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1);
-  let time = 0, burst = 1;
+  let time = 0, burst = 1, drawn = false;
 
   // world position of a local point
   const toWorld = (lx, ly, lz) => {
@@ -108,6 +108,8 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
       camera.fov = 36; camera.updateProjectionMatrix();
     },
     update(dt) {
+      if (!(dt > 0) && drawn) return;         // frozen (reduced motion): keep the first frame's confetti
+      drawn = true;
       time += dt; burst = Math.max(0.15, burst - dt * 0.08);
       for (let i = 0; i < N; i++) {
         const b = i * 7;
@@ -126,6 +128,7 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
     setVisible(v) { g.visible = v; },
     dispose() {
       scene.remove(g);
+      conf.dispose();
       g.traverse((m) => m.geometry?.dispose());
       mats.forEach((m) => { m.map?.dispose(); m.dispose(); });
     },

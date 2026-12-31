@@ -29,6 +29,8 @@ export class ReplayRecorder {
   // trackLen: lap length, to give each frame a running-order value (laps x L + s)
   sample(t, cars, trackLen) {
     if (t < this.nextT) return;
+    // finishers rank above everyone still racing, in finishing order; small integers stay exact in a Float32
+    const fin = cars.filter((c) => c?.finished).sort((a, b) => (a.finishTime || 0) - (b.finishTime || 0));
     this.nextT = t + 1 / HZ - 1e-6;
     const o = this.head * this.stride, b = this.buf;
     b[o] = t;
@@ -44,7 +46,7 @@ export class ReplayRecorder {
       const r = c.fallen > 0 && c.rider;
       b[p + F.rx] = r ? r.x : 0; b[p + F.ry] = r ? r.y : -99; b[p + F.rz] = r ? r.z : 0;
       b[p + F.rrot] = r ? r.rot : 0; b[p + F.rvx] = r ? r.vx : 0; b[p + F.rvz] = r ? r.vz : 0;
-      b[p + F.prog] = c.finished ? 1e7 - (c.finishTime || 0) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
+      b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
     }
     this.head = (this.head + 1) % this.cap;
@@ -156,7 +158,7 @@ export class ReplayPlayer {
       // wheels: integrate distance so the spin looks right at any playback speed
       c.wheelRot = ((c._wr ?? b[pa + F.wheelRot]) + (this.playing ? (c.v * (this._dt || 0) * this.speed) / 0.33 : 0)) % TAU;
       c._wr = c.wheelRot;
-      if (c.fallen > 0 && b[pa + F.ry] > -50) {
+      if (c.fallen > 0 && b[pa + F.ry] > -50 && b[pb + F.ry] > -50) {
         c.rider = c.rider || {};
         Object.assign(c.rider, { x: L(F.rx), y: L(F.ry), z: L(F.rz), rot: L(F.rrot), vx: b[pa + F.rvx], vz: b[pa + F.rvz] });
       } else c.rider = null;
@@ -190,6 +192,7 @@ export class ReplayPlayer {
       const forced = this.forceShot;                                        // debug / screenshots: hold one shot type
       if (forced === 'trackside' && next) return { type: 'trackside', cam: next, len: 9 };
       if (forced && forced !== 'trackside') return { type: forced, len: 6, side: 1 };
+      if (this.calm) return next ? { type: 'trackside', cam: next, len: 14 } : { type: 'heli', len: 14, side: 1 };   // reduced motion
       if (roll < 0.55 && next) return { type: 'trackside', cam: next, len: 9 };
       if (roll < 0.75) return { type: 'heli', len: 6, side: this.cut % 2 ? 1 : -1 };
       if (roll < 0.9) return { type: 'onboard', len: 5 };
