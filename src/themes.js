@@ -95,13 +95,13 @@ export const THEMES = {
   // East African savanna: golden grass, flat-topped acacias, red-earth run-off, termite mounds, herds on the
   // plain and a lone snow-capped volcano on the horizon. Golden hour by default. Scenery: landmarks.js savanna().
   savanna: {
-    grade: { lift: [0.014, 0.006, 0], gain: [1.06, 1.0, 0.9], sat: 1.1, bloom: 0.62 },
+    grade: { lift: [0.006, 0.003, 0], gain: [1.03, 1.0, 0.95], sat: 1.0, bloom: 0.62 },
     ground: '#b69a52', groundSpread: 55, water: null,
     barrier: ['#d2691e', '#f2f2f2'], kerb: ['#b5402a', '#f4f4f4'],
     trees: { kind: 'umbrella', colors: [0x5f6e2e, 0x6b7a34, 0x55652a], count: 160 },
     backdrop: { kind: 'savanna', color: 0xa88a4a },
     landmarks: 'savanna',
-    tint: { day: [0x3f8ad6, 0xe6dcc0], sunset: [0x3a2f6a, 0xffa24c] },
+    tint: { day: [0x3f8ad6, 0xe6dcc0], sunset: [0x6a84ac, 0xf4c27c] },   // golden hour: dusty blue overhead, warm gold low
   },
   // Aegean hill town: whitewashed houses with blue doors stacked up the hill, narrow walled streets, a covered
   // section under the old town, a harbour with a lighthouse, cypresses and a bright midday sea. Street circuit.

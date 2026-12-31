@@ -625,19 +625,24 @@ export function buildFjordWalls(scene, b, { seed = 31, seg } = {}) {
     if (z > shoreZ - 25 && dN < 0) return dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12;
     return Math.max(wallH(dN, x, z), dEnd > 0 ? wallH(dEnd * 1.6, x, z) : 0);
   };
-  const rock = C(0x5d6166), rockDark = C(0x45494e), moss = C(0x4a6638), spruce = C(0x2a4430), heath = C(0x6e6846), snow = C(0xeef3f8), wet = C(0x34383c);
+  const rock = C(0x666a6e), rockWarm = C(0x72675a), rockDark = C(0x45494e), moss = C(0x4a6638), spruce = C(0x2a4430),
+    lichen = C(0x6f6b62), snow = C(0xeef3f8), wet = C(0x34383c), tmp = C(0);
   const paint = (x, y, z, slope, out) => {
     const v = N.fbm(x * 0.005, z * 0.005, 3);
-    mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss and heath higher
-    out.lerp(heath, smooth(380, 640, y) * 0.7);
-    out.lerp(rock, smooth(0.2, 0.42, slope));                               // steep: bare rock
-    out.lerp(rockDark, smooth(0.5, 0.8, slope) * (0.5 + 0.5 * N.n2(x * 0.02, z * 0.01)));
-    out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.7);   // wet streaks
+    mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss on the lower ledges
+    out.lerp(lichen, smooth(300, 480, y));                                  // grey lichen and bare rock on the high plateau
+    // rock: warm and cool slabs side by side, darker water-stained streaks running down the faces
+    mixC(tmp, rock, rockWarm, smooth(-0.25, 0.3, N.n2(x * 0.004 + 2, z * 0.004)));
+    tmp.multiplyScalar(0.8 + 0.3 * smooth(-0.4, 0.5, N.n2(x * 0.045 + z * 0.01, y * 0.0035)));
+    out.lerp(tmp, smooth(0.2, 0.42, slope));                                // steep: bare rock
+    out.lerp(rockDark, smooth(0.55, 0.85, slope) * (0.3 + 0.4 * N.n2(x * 0.02, z * 0.01)));
+    out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.6);   // wet streaks
+    // striation: tilted sedimentary-looking bands across the steep faces
+    const band = 0.5 + 0.5 * Math.sin(y * 0.11 + x * 0.004 + N.n2(x * 0.008, z * 0.008) * 2.5);
+    out.multiplyScalar(lerp(1, 0.78 + 0.34 * band * band, smooth(0.35, 0.65, slope)));
     const sl = 900 + v * 220;                                               // snow on the summits, patches on the plateau
     out.lerp(snow, smooth(sl, sl + 80, y) * (1 - smooth(0.3, 0.5, slope)));
     out.lerp(snow, smooth(0.12, 0.3, N.fbm(x * 0.003 + 5, z * 0.003, 4)) * smooth(620, 760, y) * (1 - smooth(0.2, 0.4, slope)) * 0.85);
-    // horizontal rock bands and moss on ledges break up the faces
-    out.multiplyScalar(lerp(1, 0.86 + 0.24 * (0.5 + 0.5 * Math.sin(y * 0.09 + N.n2(x * 0.01, z * 0.01) * 2)), smooth(0.4, 0.7, slope)));
     if (y < 1) out.copy(rockDark);
     out.multiplyScalar(0.9 + v * 0.16);
   };
