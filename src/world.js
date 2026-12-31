@@ -2,7 +2,7 @@
 // stands, floodlights, skyline or far hills, trees, and the sky (see sky.js, themes.js).
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
-import { createSky, useSkyEnv } from './sky.js';
+import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
@@ -325,6 +325,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
   ground.rotation.x = -Math.PI / 2; ground.position.set((gx0 + gx1) / 2, -0.08, (gz0 + gz1) / 2);
   ground.receiveShadow = true;
+  addCloudShadows(ground.material, 0.5);   // moving cloud shade (Medium/High)
   scene.add(ground);
 
   // Sea or lake beyond one edge of the circuit

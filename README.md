@@ -70,6 +70,8 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 
 Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
+The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
+
 ## Weather
 
 Pick it in the menu. **Changeable** (the default) brings rain part-way through about one race in three:
@@ -77,7 +79,7 @@ clouds roll in first, then "Rain! Grip is dropping". A shower may pass or set in
 When it stops, the track dries over a couple of minutes and the racing line dries first. **Dry** and **Wet**
 are also available. Rain affects every driver, cars and bikes alike: less grip, longer braking (laps about
 11-19% slower in full wet), spray behind every car, a darker sky, a glossy road with puddles, rain lights,
-umbrellas in the stands and drops on the screen in the cockpit view.
+umbrellas in the stands and drops on the screen in the cockpit view. In the rain a grey stratus deck closes in with low scud under it, you can see rain curtains in the distance, visibility drops and the mountains fade, and drops splash on the ground around you. Heavy storms sometimes bring lightning (visual only). When a shower clears and the sun is low enough, a faint rainbow may appear.
 
 ## Arcade guns
 
@@ -170,7 +172,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | File | What it does |
 |---|---|
 | `src/circuits.js` | The twelve circuits: layout points, width, run-off, region, time of day |
-| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky, with the fjord's aurora |
+| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky: an analytic dome with sun glow, sunset colours, stars, the Milky Way and the moon's phase. It also draws cirrus, a stratus deck, scud, distant ranges (`FAR_RANGES`), rain curtains, lightning and rainbows, plus lit billboard cumulus and cloud shadows (`addCloudShadows`), and the fjord's aurora |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
@@ -178,11 +180,11 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
 | `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
-| `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, fjord cliffs, granite spires with a glacier, the savanna plain and its volcano, the Aegean hill, coloured by height and slope with distance haze |
+| `src/terrain.js` | Sculpted far terrain: warped ridged noise, carved valleys and thermal erosion. Mountains, hills, dunes and mesas are kinds in a registry (`registerTerrain`). Colour comes from height, slope and curvature. The shader adds triplanar rock detail with bump, cloud shadows and aerial perspective (height fog that turns bluer with distance). Circuit kinds also include the Cape's flat-topped mountain and the fort hill, fjord cliffs, granite spires with a glacier, the savanna plain and its volcano, the Aegean hill |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
 | `src/landmarks.js` | Local scenery: the Rajasthan fort, Cape Town, fjord waterfalls and timber houses, Andes wind-bent shrubs and flags, savanna acacias, termite mounds and herds, the Aegean town, tunnel and harbour |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
-| `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
+| `src/rain.js` | Rain computed on the GPU: streaks round the camera, splashes on the ground, rain sheets in the middle distance (Medium/High) and lightning in heavy storms |
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
