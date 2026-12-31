@@ -131,6 +131,7 @@ node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
+node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 
