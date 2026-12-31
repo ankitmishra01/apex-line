@@ -415,14 +415,13 @@ export class Effects {
     // gravel trap: a dust plume off every wheel that hangs behind the car, and stones flicked up
     const gravel = c.onGrass && (c.surface === 'gravel' || (this.surfaceAt ? this.surfaceAt(c.idx, c.lat >= 0 ? 1 : -1) === 'gravel' : false));
     c.inGravel = gravel;
-    if (gravel && Math.abs(c.v) > 4 && Math.random() < 0.85 * (0.25 + 0.75 * dry)) {
+    if (gravel && Math.abs(c.v) > 4 && Math.random() < 0.3 * (0.25 + 0.75 * dry)) {
       const k = Math.min(1, Math.abs(c.v) / 30);
-      for (const s of [-1, 1]) {
-        this.smoke.emit(c.x - fx * 1.6 + rx * s * 0.9, 0.3, c.z - fz * 1.6 + rz * s * 0.9,
-          fx * c.v * 0.35 + (Math.random() - 0.5) * 3, 1.2 + Math.random() * 2 * k, fz * c.v * 0.35 + (Math.random() - 0.5) * 3,
-          1.6 + Math.random() * 1.4, 1.1 + k, 5 + 3 * k, 0.15, GRAVEL_DUST, 0.42 * (0.4 + 0.6 * dry));
-      }
-      if (Math.random() < 0.7) {
+      const s = Math.random() < 0.5 ? -1 : 1;
+      this.smoke.emit(c.x - fx * 1.6 + rx * s * 0.9, 0.3, c.z - fz * 1.6 + rz * s * 0.9,
+        fx * c.v * 0.3 + (Math.random() - 0.5) * 3, 0.8 + Math.random() * 1.6 * k, fz * c.v * 0.3 + (Math.random() - 0.5) * 3,
+        1.2 + Math.random() * 1.2, 0.8 + 0.6 * k, 3 + 2 * k, 0.1, GRAVEL_DUST, 0.26 * (0.4 + 0.6 * dry));
+      if (Math.random() < 0.6) {
         const s = Math.random() < 0.5 ? -1 : 1;
         this.smoke.emit(c.x + fx * 1.4 + rx * s * 0.9, 0.15, c.z + fz * 1.4 + rz * s * 0.9, fx * c.v * 0.4 + (Math.random() - 0.5) * 3, 2 + Math.random() * 3,
           fz * c.v * 0.4 + (Math.random() - 0.5) * 3, 0.5, 0.1, 0.02, 9.8, DUST, 0.95);

@@ -76,13 +76,13 @@
   #speedbox { text-align: right; }
   #speed { font-family: var(--num); font-size: 56px; font-weight: 700; line-height: .86; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
   #speedbox .label { display: block; margin-top: 2px; }
-  #damage { position: fixed; bottom: 134px; right: 66px; color: var(--amber); font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #damage { position: fixed; bottom: 132px; right: 86px; color: var(--amber); font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
   #damage.bad { color: var(--bad); }
   /* FEEL: damage diagram (src/feel.js), the player's vehicle from above; parts tinted by damage, lost parts dashed */
-  #dmgmap { right: 14px; bottom: 128px; width: 30px; height: 54px; padding: 7px 9px; opacity: .72; }
+  #dmgmap { right: 14px; bottom: 124px; width: 44px; height: 80px; padding: 9px 10px; opacity: .8; }   /* above the speed box */
   #dmgmap.hurt { opacity: 1; }
   #dmgmap svg { display: block; width: 100%; height: 100%; }
-  #dmgmap [data-p] { fill: rgba(238, 241, 244, .42); }
+  #dmgmap [data-p] { fill: rgba(238, 241, 244, .5); }
   #dmgmap [data-p].hurt { fill: var(--amber); }
   #dmgmap [data-p].bad { fill: var(--bad); }
   #dmgmap [data-p].lost { fill: none; stroke: var(--bad); stroke-width: 1.2; stroke-dasharray: 2 1.6; }
@@ -233,7 +233,7 @@
     #bl { left: auto; right: 8px; bottom: 100px; padding: 3px; }
     #map { width: 140px; height: auto; }
     #damage { bottom: auto; top: 104px; right: 10px; font-size: 12px; }
-    #dmgmap { display: none; }
+    #dmgmap { right: 192px; bottom: 8px; width: 30px; height: 54px; padding: 6px 8px; }
     #keys { display: none; }
     #ammo { bottom: 8px; font-size: 14px; padding: 3px 8px; } #ammo .bars i { width: 3px; height: 11px; } #ammo small { display: none; }
     #item { top: 8px; font-size: 14px; padding: 3px 10px; } #item .ic { font-size: 20px; } #item small { display: none; }
@@ -316,7 +316,9 @@
 
   /* HUD with touch controls: speed to the bottom centre (between the stick and the pedals), map top right under
      Cam/Reset/Pause on tall screens; on short (phone landscape) screens the map takes the running order's place */
-  body.touch #keys, body.touch #place, body.touch #dbg, body.touch #dmgmap { display: none; }
+  body.touch #keys, body.touch #place, body.touch #dbg { display: none; }
+  /* damage diagram: just right of the centred speed box, clear of Brake */
+  body.touch #dmgmap { right: auto; left: calc(50% + 96px); bottom: 8px; width: 30px; height: 54px; padding: 6px 8px; }
   body.touch #br { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; width: 176px; padding: 7px 10px; }
   body.touch #ammo { bottom: 92px; } body.touch #ammo small { display: none; }
   body.touch #damage { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; white-space: nowrap; }
@@ -335,6 +337,7 @@
   }
   @media (orientation: portrait) {
     body.touch #br { bottom: 214px; }
+    body.touch #dmgmap { bottom: 214px; }
     body.touch #ammo { bottom: 300px; }
     body.touch #damage { bottom: 334px; }
     body.touch #lights { top: 30%; }
