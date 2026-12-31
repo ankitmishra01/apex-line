@@ -1,11 +1,11 @@
 // Vehicle level of detail for Low graphics. Twelve cars or bikes double the vehicle draw calls, and the
 // shadow pass draws them all again, so on Low:
 //   - only the NEAR_SHADOWS vehicles nearest the camera cast shadows;
-//   - beyond FAR metres the small parts (wheel nuts, valves, brake discs, arms, gloves, mirrors, numbers,
-//     chain, levers ...) are hidden: at that range they are a pixel or two.
+//   - beyond FAR metres the small parts (meshes under SMALL_R: nuts, valves, gloves, lights, mirrors,
+//     levers ...) are hidden: at that range they are a pixel or two. Bodies, wheels and riders stay.
 // Medium and High draw everything. Call once a frame after the vehicles' mesh updates (they set their own
 // wheel / wing / rider visibility each frame, which this then overrides for distant vehicles).
-export const LOD = { FAR: 120, NEAR_SHADOWS: 4, SMALL_R: 0.3 };
+export const LOD = { FAR: 120, NEAR_SHADOWS: 4, SMALL_R: 0.2 };   // SMALL_R: bounding radius (m) of a "small" part
 
 function prep(root) {
   const ud = root.userData;
