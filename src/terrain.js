@@ -749,21 +749,28 @@ export function buildVolcano(scene, vx, vz, H = 1500, r = 2700, { seed = 59, seg
     let h = H * (0.62 * Math.pow(k, 2.4) + 0.38 * Math.pow(k, 0.9) * k);
     h += N.ridged(x * 0.002, z * 0.002, 4) * 90 * k * (1 - k);          // gullies on the flanks
     // radial ribs and ravines running down from the summit (seam-free: noise sampled on the unit circle)
-    const rib = N.ridged(Math.cos(a) * 5 + 7, Math.sin(a) * 5 + d * 0.0004, 3);
-    h += (rib - 0.45) * H * 0.11 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+    const rib = N.ridged(Math.cos(a) * 9 + 7, Math.sin(a) * 9 + d * 0.0004, 3);
+    h += (rib - 0.45) * H * 0.2 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+    // a few deep erosion barrancos and a parasitic shoulder break the perfect cone
+    const bar = N.ridged(Math.cos(a) * 2.2 - 3, Math.sin(a) * 2.2 + 5, 2);
+    h -= smooth(0.55, 0.9, bar) * H * 0.07 * Math.sin(Math.PI * k);
+    h += H * 0.12 * Math.pow(Math.max(0, 1 - Math.hypot(x - vx - r * 0.42, z - vz + r * 0.18) / (r * 0.3)), 2);
     h -= (1 - smooth(0, 340, d)) * 70;                                     // a shallow summit crater
     return Math.max(0, h);
   };
-  const lava = C(0x5a5048), scrub = C(0x6b6a3c), forest = C(0x3f5a2e), snow = C(0xf2f5f8), ash = C(0x76695c);
+  const lavaBand = C(0x3a332e), lava = C(0x5a5048), scrub = C(0x6b6a3c), forest = C(0x3f5a2e), snow = C(0xf2f5f8), ash = C(0x76695c);
   const paint = (x, y, z, slope, out) => {
     const v = N.fbm(x * 0.004, z * 0.004, 3);
     mixC(out, scrub, forest, smooth(150, 450, y) * (1 - smooth(700, 900, y)));   // a forest belt part-way up
     out.lerp(ash, smooth(800, 1050, y));
     out.lerp(lava, smooth(0.3, 0.6, slope) * 0.6);
-    const rib = N.ridged(Math.cos(Math.atan2(z - vz, x - vx)) * 5 + 7, Math.sin(Math.atan2(z - vz, x - vx)) * 5 + Math.hypot(x - vx, z - vz) * 0.0004, 3);
-    out.multiplyScalar(0.8 + 0.35 * smooth(0.25, 0.75, rib));                   // ravines in shade, ribs catching the light
+    const rib = N.ridged(Math.cos(Math.atan2(z - vz, x - vx)) * 9 + 7, Math.sin(Math.atan2(z - vz, x - vx)) * 9 + Math.hypot(x - vx, z - vz) * 0.0004, 3);
+    out.multiplyScalar(0.5 + 0.65 * smooth(0.2, 0.8, rib));                  // strong light/shade so the ribs read through the haze                   // ravines in shade, ribs catching the light
     const a = Math.atan2(z - vz, x - vx);
     const line = H * 0.8 + 70 * N.n2(a * 9, 3.3) + 40 * N.n2(a * 23, 5.1);           // ragged edge of the ice cap
+    // dark lava-rock bands on the upper cone, just under the ice cap
+    const lb = smooth(0.35, 0.8, 0.5 + 0.5 * Math.sin(y * 0.045 + N.n2(a * 4, y * 0.004) * 2.2));
+    out.lerp(lavaBand, lb * smooth(H * 0.45, H * 0.58, y) * 0.9);
     out.lerp(snow, smooth(line, line + 25, y));
     out.multiplyScalar(0.92 + v * 0.14);
   };

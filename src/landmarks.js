@@ -987,10 +987,16 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
   houses.push(...street);
   // --- the town climbing the hill: villages of houses in tight terraces along the contours, stepped lanes
   // running straight up through them, densest near the shore and narrowing toward the top ---
-  const wantHill = byLvl([200, 460, 760]);
+  const wantHill = byLvl([90, 170, 240]);
   // [centre x, half-width at the foot, number of terrace rows]
-  const towns = [[ctx.cx - ctx.span * 0.1, ctx.span * 0.24, 26], [ctx.cx + ctx.span * 0.33, ctx.span * 0.13, 15], [ctx.cx - ctx.span * 0.43, ctx.span * 0.07, 9]];
-  const footH = hAt(ctx.cx, H.footZ - 2);
+  const towns = [[ctx.cx - ctx.span * 0.1, ctx.span * 0.24, 16], [ctx.cx + ctx.span * 0.33, ctx.span * 0.13, 10], [ctx.cx - ctx.span * 0.43, ctx.span * 0.07, 6]];
+  const footH = hAt(ctx.cx, H.footZ - 2), ROW = 9;
+  // cap each village at about two-thirds of the hill's height above it
+  for (const t of towns) {
+    let crest = 0;
+    for (let dz = 100; dz <= 1200; dz += 50) crest = Math.max(crest, hAt(t[0], H.footZ - dz));
+    t[2] = Math.max(2, Math.min(t[2], Math.floor((crest * 0.66 - footH - 4) / ROW)));
+  }
   // z (uphill of the foot) where the hill reaches height lv at x: bisection, the hill rises steadily northward
   const zAtLevel = (x, lv) => {
     let zn = H.footZ - 900, zs = H.footZ;
@@ -1007,7 +1013,7 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
   const churches = [];
   for (let c = 0, tries = 0; c < byLvl([3, 5, 7]) && tries < 400; tries++) {
     const tw = towns[c % towns.length], k = Math.floor(rnd(1, tw[2] * 0.8));
-    const x = tw[0] + rnd(-0.6, 0.6) * tw[1] * (1 - k / tw[2]), z0 = zAtLevel(x, footH + 4 + k * 8);
+    const x = tw[0] + rnd(-0.6, 0.6) * tw[1] * (1 - k / tw[2]), z0 = zAtLevel(x, footH + 4 + k * ROW);
     if (z0 == null) continue;
     const z = z0 - 6, [lo, hi] = footprint(x, z, 15, 11);
     if (hi - lo > 10 || ctx.clearance(x, z) < ctx.WALL + 20 || inTunnel(x, z) || churches.some((q) => Math.hypot(q.x - x, q.z - z) < 60)) continue;
@@ -1015,51 +1021,32 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
     houses.push({ x, y: lo - 1, ground: lo, z, w: 15, h: 0.01, d: 11, yaw: 0, ghost: true });   // keeps houses off the plot
     c++;
   }
-  const lanes = [];
   let nh = 0;
   for (const [tx, hw, rows] of towns) {
     const laneXs = [];
     for (let lx = tx - hw + rnd(15, 40); lx < tx + hw; lx += rnd(32, 55)) laneXs.push(lx);
     for (let k = 0; k < rows && nh < wantHill; k++) {
-      const lv = footH + 4 + k * 8, half = hw * (1 - 0.75 * k / rows) * rnd(0.85, 1.05), fill = 0.97 - 0.4 * k / rows;
+      const lv = footH + 4 + k * ROW, half = hw * (1 - 0.75 * k / rows) * rnd(0.85, 1.05), fill = 0.97 - 0.4 * k / rows;
       let x = tx - half + rnd(0, 6);
       while (x < tx + half && nh < wantHill) {
-        const w = rnd(6, 9.5), d = rnd(6, 8.5), cx = x + w / 2;
-        x += w + (Math.random() < 0.2 ? rnd(0.5, 2) : 0.15);
+        const w = rnd(11, 20), d = rnd(8, 11), cx = x + w / 2;           // terrace blocks: several houses under one run of roofs
+        x += w + (Math.random() < 0.3 ? rnd(1, 3) : 0.3);
         if (laneXs.some((l) => Math.abs(l - cx) < w / 2 + 2.2)) { x += 1; continue; }        // keep the stepped lanes open
         if (Math.random() > fill) continue;
         const z0 = zAtLevel(cx, lv);
         if (z0 == null) continue;
         const z = z0 - d / 2 - 0.5, [lo, hi] = footprint(cx, z, w, d);
-        if (hi - lo > 10 || lo < 0.5 || ctx.clearance(cx, z) < ctx.WALL + 12 || inTunnel(cx, z)) continue;
+        if (hi - lo > 12 || lo < 0.5 || ctx.clearance(cx, z) < ctx.WALL + 12 || inTunnel(cx, z)) continue;
         if (overlaps(cx, z, w, d, lo)) continue;
-        const h = rnd(4, 6.5) + (Math.random() < 0.15 ? 3 : 0);
-        houses.push({ x: cx, y: lo - 1.5, ground: lo, z, w, h: h + (hi - lo) + 1.5, d, yaw: rnd(-0.03, 0.03), wall: Math.random() < 0.1 ? pick(accents) : pick(whites), roof: pick(whites), door: pick(blues) });
+        const h = rnd(5, 7.5) + (Math.random() < 0.2 ? 3 : 0);
+        houses.push({ x: cx, y: lo - 3, ground: lo, z, w, h: h + (hi - lo) + 3, d, yaw: rnd(-0.03, 0.03), wall: Math.random() < 0.1 ? pick(accents) : pick(whites), roof: pick(whites), door: pick(blues) });
         nh++;
       }
     }
-    lanes.push(...laneXs.map((lx) => [lx, rows]));
   }
   const ghosts = houses.filter((h) => h.ghost);
   for (const g of ghosts) houses.splice(houses.indexOf(g), 1);
   buildHouseSet(scene, houses, { gable: false, glows, doorW: 1.2, doorH: 2.2, shutters: LVL() > 0 });
-  // stepped lanes: whitewashed stone stairs straight up between the houses, each step set on the ground
-  if (LVL() > 0) {
-    const steps = [];
-    for (const [lx, rows] of lanes) {
-      const top = zAtLevel(lx, footH + 4 + rows * 8 * 0.85);
-      if (top == null) continue;
-      for (let z = H.footZ - 1; z > top; z -= 2.4) {
-        const gy = hAt(lx, z);
-        if (gy < 0.3 || ctx.clearance(lx, z) < ctx.WALL + 8) continue;
-        steps.push([lx, gy, z]);
-      }
-    }
-    const stair = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 1, 2.6), std(0xe9e3d6, { roughness: 1 }), Math.max(1, steps.length));
-    const sm = new THREE.Matrix4();
-    steps.forEach(([sx, sy, sz], i) => { sm.makeScale(1, 1.2, 1).setPosition(sx, sy - 0.6, sz); stair.setMatrixAt(i, sm); });
-    stair.count = steps.length; stair.receiveShadow = true; scene.add(stair);
-  }
   // --- churches with blue domes and little bell towers, on a plinth that reaches the ground on the downhill side ---
   const domeMat = std(0x1f5fb4, { roughness: 0.5 }), white = std(0xf7f5f0);
   for (const { x, z, lo, hi } of churches) {
