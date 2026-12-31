@@ -8,11 +8,13 @@ import { CIRCUITS } from '../src/circuits.js';
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
 
-const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback', 'south-asia', 'cape-coast'];
+const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback', 'south-asia', 'cape-coast',
+  // space circuits (group 'space')
+  'red-planet', 'ice-moon', 'lava-world', 'crystal-forest', 'orbital-station', 'asteroid'];
 const LAPS = 2;
 const summary = [];
 
-check(CIRCUITS.length === 8, `${CIRCUITS.length} circuits`);
+check(CIRCUITS.length === THEMES.length, `${CIRCUITS.length} circuits`);
 check(THEMES.every((th) => CIRCUITS.filter((c) => c.theme === th).length === 1), 'each theme used exactly once');
 check(new Set(CIRCUITS.map((c) => c.id)).size === CIRCUITS.length, 'circuit ids are unique');
 

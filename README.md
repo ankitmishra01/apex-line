@@ -21,6 +21,29 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 | Maple Ridge | New England | Autumn esses through the forest |
 | Red Gum Downs | Australian outback | Wide and very fast |
 
+### Space circuits
+
+Six invented worlds, grouped under **Space** in the circuit menu. Each has its own sky (starfields, planets,
+moons, rings, nebulae and suns drawn in one dome shader), its own scenery and its own alien spectators.
+
+| Circuit | World | Length | Gravity | Weather | Character |
+|---|---|---|---|---|---|
+| Ochre Mesa | Red desert planet Ruvane | 3.05 km | 0.38 g | Dust storms | Rust dunes and mesas below a vast shield volcano, a butterscotch sky with a small sun and two tiny moons, dust devils |
+| Rimefall | Ice moon Nivra | 4.12 km | 0.25 g | None (airless) | A ringed gas giant fills a third of the black sky; a frozen sea with glowing fissures, geysers, polished-ice sectors with less grip |
+| Cinder Reach | Volcanic world Pyrrhos | 3.16 km | 1.2 g | Ash storms | Night on black basalt between lava lakes and rivers, distant eruptions, falling ash and embers |
+| Prism Grove | Crystal forest world Lumora | 3.39 km | 0.7 g | Rain | Giant translucent crystal spires, glowing plants and floating rocks under a gold sun and a teal sun |
+| Meridian Station | Orbital ring habitat above Calder | 3.03 km | 1.0 g (spin) | None | A metal deck with neon light strips and tunnels through habitat modules; the planet below and the rest of the ring arching overhead |
+| Driftstone | Asteroid belt of the Hesper system | 3.23 km | 0.6 g | None (airless) | Cratered regolith, kicker ramps that throw the cars into long low-gravity jumps, asteroids drifting across a bright nebula |
+
+**Gravity.** A circuit may set `gravity` (a fraction of Earth's, default 1, so the Earth circuits drive exactly as
+before). It scales the tyre load from weight (not downforce), engine traction, braking and how fast an airborne
+car falls, and the computer drivers plan their speeds and braking with it, so low gravity means less grip, longer
+braking and longer airtime. `surface` lowers grip on parts of a lap (polished ice) and `crests` mark jumps.
+Bikes lean against the local gravity. Spectators on these circuits are aliens, one species per world: tall
+long-necked dune striders, squat plated frost hobs with glowing blue spots, rock-skinned magma kin with glowing
+cracks, translucent jellyfish-like drift bells floating over the stands, small many-eyed rock skitters clinging
+to boulders, and a mix of all of them on the station. They wave, bob, jump and hold up glowing signs.
+
 Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
 ## Weather
@@ -88,7 +111,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 
 | File | What it does |
 |---|---|
-| `src/circuits.js` | The eight circuits: layout points, width, run-off, region, time of day |
+| `src/circuits.js` | The circuits (Earth and Space): layout points, width, run-off, region, time of day, gravity, weather type, grip sectors and jumps |
 | `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
@@ -100,6 +123,9 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
 | `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
+| `src/spacesky.js` | Skies of the space circuits: one dome shader with stars, nebula, suns, lit moons and planets (gas bands, oceans, rings with shadows, atmosphere rims) and the station ring; lights and fog per world |
+| `src/space.js` | Scenery of the space circuits: dunes, mesas and the shield volcano, ice fissures and geysers, lava lakes and eruptions, crystal spires, station modules and tunnels, asteroids and jump ramps; dust and ash storms |
+| `src/aliens.js` | Alien spectators for the space circuits: six original species, instanced, animated in the vertex shader |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
 | `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |

@@ -85,27 +85,54 @@ export function buildTrack(layout = DEFAULT_LAYOUT, opts = {}) {
     return out;
   };
   T.curvS = smooth(T.curv, 6);
+  spaceSurface(T, opts);
   // Racing line: drift toward the inside of corners, widely smoothed.
   const wide = smooth(T.curv, 22);
   const lim = width / 2 - 2.2;
   for (let i = 0; i < n; i++) T.line[i] = Math.max(-lim, Math.min(lim, wide[i] * 650));
   T.line = smooth(T.line, 10);
   // Speed profile: corner limit from grip, then a backward pass for braking zones.
-  const mu = P.MU * 0.96;
+  const mu0 = P.MU * 0.96, gF = T.gravity, sm = T.mu;
   for (let i = 0; i < n; i++) {
-    const c = Math.abs(T.curvS[i]) * 0.9; // racing line opens the corner a little
+    const c = Math.abs(T.curvS[i]) * (gF < 1 ? 0.97 : 0.9); // racing line opens the corner a little (less margin needed on Earth)
+    const mu = sm ? mu0 * sm[i] : mu0;
     const den = c - mu * P.DF;
-    T.vmax[i] = den <= 0 ? P.VTOP : Math.min(P.VTOP, Math.sqrt(mu * P.G / den));
+    T.vmax[i] = den <= 0 ? P.VTOP : Math.min(P.VTOP, Math.sqrt(mu * P.G * gF / den));
   }
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
-      const v2 = T.vmax[j] ** 2 + 2 * brakeDecel(T.vmax[j]) * 0.8 * T.ds;
+      const v2 = T.vmax[j] ** 2 + 2 * brakeDecel(T.vmax[j], P, gF) * (sm ? sm[j] : 1) * 0.8 * T.ds;
       if (T.vmax[i] ** 2 > v2) T.vmax[i] = Math.sqrt(v2);
     }
   }
   T.latLimit = latLimit;
   return T;
+}
+
+// Space circuits (circuits.js): gravity as a fraction of Earth's (T.gravity, default 1), polished-ice sectors
+// as a per-sample grip factor (T.mu, only built when a circuit has them; edges eased over 25 m) and crests
+// (T.crests) where fast cars take off. opts.surface: [[s0, s1, grip]], opts.crests: [{ at, angle, radius }],
+// both in metres along the lap from the start line.
+function spaceSurface(T, opts) {
+  T.gravity = opts.gravity ?? 1;
+  if (opts.surface && opts.surface.length) {
+    const n = T.n, mu = new Float64Array(n).fill(1), ease = 25;
+    for (const [a, b, g] of opts.surface) {
+      for (let i = 0; i < n; i++) {
+        let s = T.s[i];
+        if (b > T.L && s < a) s += T.L;
+        const inside = Math.min(s - a, b - s);
+        if (inside <= -ease) continue;
+        const k = Math.max(0, Math.min(1, (inside + ease) / (2 * ease)));
+        mu[i] = Math.min(mu[i], 1 - (1 - g) * k * k * (3 - 2 * k));
+      }
+    }
+    T.mu = mu;
+  }
+  if (opts.crests && opts.crests.length) {
+    T.crests = opts.crests.map((c) => ({ s: ((c.at % T.L) + T.L) % T.L, angle: c.angle ?? 0.06, radius: c.radius ?? 60, maxAir: c.maxAir }));
+  }
 }
 
 // Nearest centreline sample to (x, z). With a hint, searches a local window.

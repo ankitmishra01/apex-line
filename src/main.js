@@ -13,7 +13,7 @@ import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
 import { buildWorld } from './world.js';
-import { CIRCUITS } from './circuits.js';
+import { CIRCUITS, circuitGroup } from './circuits.js';
 import { THEMES } from './themes.js';
 import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
@@ -211,8 +211,9 @@ function resetRace() {
   const seedP = params.get('seed');
   weather = createWeather({
     mode: el.weatherSel?.value || 'changeable', seed: seedP ? +seedP : undefined,
-    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35,
+    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35, precip: circuit.precip || 'rain',
   });
+  world.setWeather?.(weather);
   if (params.get('rain') === 'soon' && weather.plan) { weather.plan.start = 8; weather.plan.end = Infinity; }
   T.wet = weather.wet; T.lineDry = weather.lineDry;
   arcade?.reset(cars);
@@ -293,8 +294,8 @@ function update(dt) {
   {
     const ev = weather.update(dt, state === 'race');
     T.wet = weather.wet; T.lineDry = weather.lineDry;
-    if (ev === 'rain') flash('Rain! Grip is dropping', 2.4);
-    else if (ev === 'clearing') flash('Rain easing: a dry line will form', 2.2);
+    if (ev === 'rain') flash(weather.words.start, 2.4);
+    else if (ev === 'clearing') flash(weather.words.clear, 2.2);
   }
   const human = readInput(dt);
   for (const c of cars) {
@@ -392,8 +393,8 @@ function updateCamera(dt) {
 
 function updateHud() {
   if (el.wx) {
-    const lbl = weather.rain > 0.12 ? 'Rain' : weather.label();
-    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
+    const lbl = weather.rain > 0.12 ? weather.words.now : weather.label();
+    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${weather.precip !== 'rain' && lbl !== 'Dry' ? '≋' : lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
     el.wx.className = lbl === 'Dry' ? '' : 'wet';
   }
   const c = player; if (!c) return;
@@ -457,7 +458,11 @@ $('to-menu').addEventListener('click', () => {
 $('resume').addEventListener('click', () => { paused = false; el.pause.classList.add('hidden'); });
 
 // ---------- main loop ----------
-el.circuitSel.innerHTML = CIRCUITS.map((c) => `<option value="${c.id}">${c.name} (${c.region})</option>`).join('');
+{ // circuits grouped: Earth, then Space
+  const opt = (c) => `<option value="${c.id}">${c.name} (${c.region})</option>`;
+  const groups = [...new Set(CIRCUITS.map(circuitGroup))];
+  el.circuitSel.innerHTML = groups.map((g) => `<optgroup label="${g}">${CIRCUITS.filter((c) => circuitGroup(c) === g).map(opt).join('')}</optgroup>`).join('');
+}
 const savedCircuit = params.get('circuit') || (() => { try { return localStorage.getItem('apex-line-circuit'); } catch { return null; } })();
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
 if (params.get('time')) el.timeSel.value = params.get('time');
@@ -534,13 +539,14 @@ function frame(now) {
   {
     // weather visuals: rain, darker sky, wet road, spray, rain lights, umbrellas in the stands
     const night = world.sky.state.night || 0;
-    rainFx.update(paused ? 0 : real, camera, weather.rain, 1 - 0.8 * night);
+    const rainK = weather.precip === 'rain' ? weather.rain : 0;    // dust and ash storms draw their own particles (space.js)
+    rainFx.update(paused ? 0 : real, camera, rainK, 1 - 0.8 * night);
     world.sky.setOvercast?.(weather.overcast);
     world.setWet?.(weather.wet * (1 - 0.35 * weather.lineDry));
-    fx.setWet?.(weather.wet);
+    fx.setWet?.(weather.precip === 'rain' ? weather.wet : 0);
     setRainLights?.(weather.rain > 0.1 || weather.wet > 0.5, night);
-    setCrowdRain(weather.rain);
-    post.rain = camMode === 'cockpit' ? weather.rain : 0;
+    setCrowdRain(rainK);
+    post.rain = camMode === 'cockpit' ? rainK : 0;
   }
   post.night = world.sky.state.night || 0;
   const kmh = player && state === 'race' ? Math.max(0, player.v) * 3.6 : 0;

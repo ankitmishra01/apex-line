@@ -7,6 +7,9 @@ import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
+import { createSpaceSky } from './spacesky.js';
+import { buildSpaceWorld } from './space.js';
+import { buildAliens } from './aliens.js';
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds() {
@@ -288,7 +291,7 @@ export function buildWorld(scene, T, circuit, theme) {
   const span = Math.max(maxX - minX, maxZ - minZ);
 
   // Sky, sun, clouds and time of day
-  const sky = createSky(scene, theme);
+  const sky = theme.space ? createSpaceSky(scene, theme) : createSky(scene, theme);   // space circuits: spacesky.js
 
   // Ground
   const groundTex = canvasTex(512, 512, (c, w, h) => {
@@ -1208,7 +1211,10 @@ export function buildWorld(scene, T, circuit, theme) {
     inst.castShadow = hi; inst.receiveShadow = true; scene.add(inst);
   }
 
-  const crowd = buildCrowd(scene, fanSpots, [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  // space circuits: alien spectators (aliens.js) in place of people, and their own scenery (space.js)
+  const crowd = theme.aliens ? buildAliens(scene, fanSpots, theme.aliens) : buildCrowd(scene, fanSpots, [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  const space = theme.space ? buildSpaceWorld(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, ground, placedStands }) : null;
+  if (space) updaters.push((dt) => space.update(dt));
   const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) }) : null;
   if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
@@ -1324,7 +1330,7 @@ export function buildWorld(scene, T, circuit, theme) {
   }
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
-  if (!theme.street) {
+  if (!theme.street && theme.tufts !== false) {
     const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5); tuftGeo.translate(0, 0.4, 0);
     const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
     const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
@@ -1376,6 +1382,7 @@ export function buildWorld(scene, T, circuit, theme) {
   const dryMats = wetMats.map(([m]) => ({ m, color: m.color.clone() }));
   function setWet(k) {
     k = Math.max(0, Math.min(1, +k || 0));
+    if (space && space.setWet(k, roadMat)) return;     // dust or ash on the space circuits, not water
     if (wetK >= 0 && Math.abs(k - wetK) <= 0.01 && !(k === 0 && wetK !== 0) && !(k === 1 && wetK !== 1)) return;
     wetK = k;
     const env = sky.envIntensity ?? 1;
@@ -1392,5 +1399,5 @@ export function buildWorld(scene, T, circuit, theme) {
   function setTower(lines) { if (tower) tower.draw(Array.isArray(lines) ? lines : null); }
 
   scene.userData.track = { setWet, setTower };    // debug / headless checks
-  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
+  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, setWeather: (w) => space?.setWeather(w) };
 }

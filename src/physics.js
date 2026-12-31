@@ -118,9 +118,11 @@ export const SPECS = { car: P, bike: { ...P, ...BIKE } };
 P.KIND = 'car';
 const specOf = (c) => c.spec || P;
 
-// Limits for a spec S (default: the car).
-export const latLimit = (v, mu, S = P) => (mu === undefined ? S.MU : mu) * (S.G + S.DF * v * v);
-export const brakeDecel = (v, S = P) => S.BRAKE0 + S.BRAKEDF * v * v;
+// Limits for a spec S (default: the car). gF: the circuit's gravity as a fraction of Earth's (T.gravity,
+// default 1). Low gravity cuts the weight on the tyres, so mechanical grip and tyre-limited braking fall with
+// it; the aero part (downforce) is the same on every world, so fast corners lose much less than slow ones.
+export const latLimit = (v, mu, S = P, gF = 1) => (mu === undefined ? S.MU : mu) * (S.G * gF + S.DF * v * v);
+export const brakeDecel = (v, S = P, gF = 1) => S.BRAKE0 * gF + S.BRAKEDF * v * v;
 export const engineAccel = (v, S = P) => S.ENG0 * Math.max(0, 1 - (S.ENGK * v) / S.VTOP);
 export const maxSteerAt = (v, S = P) => S.STEER0 - S.STEER1 * Math.min(1, Math.abs(v) / S.STEERV);
 
@@ -291,6 +293,7 @@ function step(c, inp, dt, T) {
     if (c.fallen > 0) { fallenStep(c, dt, T, S); return; }
   }
   const v = c.v, sp = Math.abs(v);
+  const gF = T.gravity ?? 1;                            // circuit gravity (space circuits), 1 = Earth
   const throttle = spin ? 0 : clamp(inp.throttle || 0, 0, 1), brakeIn = clamp(inp.brake || 0, 0, 1);
 
   // Steering: the wheels follow the input at a finite rate; a broken wing pulls to one side.
@@ -320,12 +323,14 @@ function step(c, inp, dt, T) {
     const slideR = Math.abs(c.slipAngle || 0) / S.ALPHA_PEAK_R - 1;
     if (slideR > 0) drive *= Math.max(0.3, 1 - S.TC * slideR);
     if (c.onGrass) drive *= tarmacRunoff ? S.RUNOFF_DRIVE : S.GRASS_DRIVE + (1 - S.GRASS_DRIVE) * 0.6 * Math.max(0, 1 - sp / 20); // wheelspin off the track, less when crawling
+    if (gF < 1) drive = Math.min(drive, lowGTraction(c, S, gF, sp, T));   // low gravity: the rear tyres spin up
     a += drive;
   }
   if (brakeIn > 0) {
     if (airborne) { /* no tyre contact */ }
     else if (v > 0.5) {
-      braking = brakeIn * brakeDecel(v, S) * (1 - 0.85 * WM * wetK);
+      braking = brakeIn * brakeDecel(v, S, gF) * (1 - 0.85 * WM * wetK);
+      if (T.mu) braking *= T.mu[c.idx];                 // polished ice (space circuits): less bite
       if (c.onGrass) braking *= tarmacRunoff ? S.RUNOFF_BRAKE : S.GRASS_BRAKE;   // wheels lock on grass
       a -= braking;
     }
@@ -344,9 +349,10 @@ function step(c, inp, dt, T) {
   else if (c.kerb) mu *= S.KERB_GRIP;
   mu *= 1 - S.DIRTY_GRIP * (c.dirty || 0);
   mu *= 1 - WM * wetK;
+  if (T.mu) mu *= T.mu[c.idx];                          // per-sample surface grip (polished ice sectors)
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
-  const load = S.G + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1); // vertical load per unit mass
+  const load = S.G * gF + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1); // vertical load per unit mass
   const dF = clamp((a) * S.TRANSFER, -S.TRANSFER_CAP * load, S.TRANSFER_CAP * load); // + under power: load moves back
   const fzF = load * (S.B / S.WB) - dF, fzR = load * (S.A / S.WB) + dF;
   // Lock-up: hard braking while the front tyres are also asked to turn.
@@ -388,7 +394,7 @@ function step(c, inp, dt, T) {
   // for (oversteer, snap on a direction change), gently pull the yaw rate back. Off during item spins
   // and in the air, and it never adds rotation.
   if (S.ASSIST > 0 && !spin && !airborne && sp > 8) {
-    const rMax = (latLimit(sp, mu, S) / sp) * 1.05;
+    const rMax = (latLimit(sp, mu, S, gF) / sp) * 1.05;
     const rRef = clamp((v * Math.tan(d)) / S.WB, -rMax, rMax);
     const over = Math.sign(c.yawRate) !== Math.sign(rRef) ? c.yawRate : c.yawRate - rRef;
     if (Math.abs(c.yawRate) > Math.abs(rRef) || Math.sign(c.yawRate) !== Math.sign(rRef)) {
@@ -406,25 +412,53 @@ function step(c, inp, dt, T) {
   c.wheelRot += (c.v * dt) / S.WHEEL_R;
   c.slipAngle = Math.abs(c.v) > 2 || Math.abs(c.vy) > 2 ? aR : 0;
   c.slip = clamp(Math.max(exF * 0.8, exR * 1.2, c.lockup), 0, 1);
-  if (S.KIND === 'bike') bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp);
+  if (S.KIND === 'bike') bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp, gF);
 
+  const s0 = c.s;
   const loc = locate(T, c.x, c.z, c.idx);
   c.idx = loc.i; c.lat = loc.lat; c.s = loc.s;
   const alat = Math.abs(loc.lat);
   c.kerb = alat > T.hw && alat <= T.hw + S.KERB_W && Math.abs(T.curvS[loc.i]) > S.KERB_CURV;
   c.onGrass = !c.kerb && alat > T.hw + 0.7;
+  if (T.crests && !airborne) crestLaunch(c, T, s0, gF);
 
   c.hitCool = Math.max(0, c.hitCool - dt);
   wallContact(c, T, loc);
   c._lx = c.x; c._lz = c.z;
 }
 
+// ---- space circuits (see circuits.js: gravity, crests) ----
+// Low gravity: the drive the rear tyres can put down before they spin (weight on the rear axle plus
+// downforce, times grip and the traction circle). Only called when gF < 1, so Earth circuits are unchanged.
+function lowGTraction(c, S, gF, sp, T) {
+  const load = S.G * gF + S.DF * sp * sp;
+  return S.MU * S.MU_R * load * (S.A / S.WB) * 1.3 * (T.mu ? T.mu[c.idx] : 1);
+}
+// Crests (T.crests: [{ s, angle }], arc length in metres): a car that crosses one fast enough to leave the
+// ground flies a ballistic arc. Take-off happens when v^2 / R > g (R = crest radius); the airtime
+// 2 v sin(angle) / g and height (v sin(angle))^2 / 2g both grow as gravity falls. main.js draws c.airY.
+function crestLaunch(c, T, s0, gF) {
+  const g = (specOf(c).G || 9.81) * gF;
+  for (const cr of T.crests) {
+    if (!(s0 < cr.s && c.s >= cr.s && c.s - s0 < 10)) continue;
+    const v = Math.max(0, c.v), R = cr.radius ?? 60;
+    if (v * v < g * R) return;
+    const vy = v * Math.sin(cr.angle ?? 0.06);
+    const air = Math.min(cr.maxAir ?? 2.4, (2 * vy) / g);
+    if (air < 0.15) return;
+    c.air = c.airT = air;
+    c.airH = Math.min(6, (vy * vy) / (2 * g));
+    c.jumps = (c.jumps || 0) + 1;
+    return;
+  }
+}
+
 // Bike visuals: lean from lateral acceleration, wheelie under hard throttle at low speed, stoppie under
 // hard braking, and a tuck on fast straights. All smoothed; lean in radians (+ = to the right), others 0..1.
-function bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp) {
+function bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp, gF = 1) {
   const ease = (cur, want, up, down) => cur + clamp(want - cur, -down * dt, up * dt);
   c.ay = ay;
-  const leanT = clamp(Math.atan(ay / S.G), -S.LEAN_MAX, S.LEAN_MAX);
+  const leanT = clamp(Math.atan(ay / (S.G * gF)), -S.LEAN_MAX, S.LEAN_MAX);   // balance against local gravity
   c.lean += (leanT - c.lean) * Math.min(1, dt * 9);
   const flat = clamp(1 - Math.abs(ay) / 6, 0, 1);       // no wheelies or stoppies at full lean
   const ground = c.onGrass || c.air > 0 ? 0 : 1;
@@ -446,7 +480,7 @@ function fallenStep(c, dt, T, S) {
   c.lean += (c.fallSide * 1.45 - c.lean) * Math.min(1, dt * 6);
   const [vx, vz] = worldVel(c);
   const sp = Math.hypot(vx, vz);
-  const decel = (c.onGrass ? S.SLIDE_MU_GRASS : S.SLIDE_MU) * S.G;
+  const decel = (c.onGrass ? S.SLIDE_MU_GRASS : S.SLIDE_MU) * S.G * (T.gravity ?? 1);
   const k = sp > 0 ? Math.max(0, sp - decel * dt) / sp : 0;
   setWorldVel(c, vx * k, vz * k);
   c.yawRate *= Math.exp(-2 * dt);
@@ -463,7 +497,7 @@ function fallenStep(c, dt, T, S) {
   // The rider: thrown up and along, then rolls and slides to a stop (a little more friction than the bike).
   const r = c.rider;
   if (r) {
-    r.vy -= S.G * dt; r.y += r.vy * dt;
+    r.vy -= S.G * (T.gravity ?? 1) * dt; r.y += r.vy * dt;
     const onGround = r.y <= 0.25;
     if (onGround) { r.y = 0.25; if (r.vy < 0) r.vy = -r.vy * 0.3; if (r.vy < 0.8) r.vy = 0; }
     const rs = Math.hypot(r.vx, r.vz);

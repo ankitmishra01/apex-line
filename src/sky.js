@@ -432,3 +432,6 @@ export function createSky(scene, theme) {
 }
 
 export const TIME_PRESET = { day: 0.1, sunset: 0.52, night: 1 };
+
+// Space circuits (spacesky.js) share the vehicle reflection map plumbing with this sky.
+export const SKY_ENV = { ENV, pmremFor, applyEnvAll };

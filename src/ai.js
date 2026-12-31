@@ -44,16 +44,17 @@ export function speedProfile(T, S = P, g = 1) {
   if (vm) return vm;
   const n = T.n;
   vm = new Float64Array(n);
-  const mu = S.MU * 0.96 * g;
+  const mu0 = S.MU * 0.96 * g, gF = T.gravity ?? 1, sm = T.mu;   // space circuits: gravity and polished ice
   for (let i = 0; i < n; i++) {
-    const c = Math.abs(T.curvS[i]) * 0.9;
+    const c = Math.abs(T.curvS[i]) * (gF < 1 ? 0.97 : 0.9);   // low gravity: no downforce margin, plan the corner tighter
+    const mu = sm ? mu0 * sm[i] : mu0;
     const den = c - mu * S.DF;
-    vm[i] = den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G) / den));
+    vm[i] = den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G * gF) / den));
   }
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
-      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * g * 0.8 * T.ds;
+      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S, gF) * (sm ? sm[j] : 1) * g * 0.8 * T.ds;
       if (vm[i] ** 2 > v2) vm[i] = Math.sqrt(v2);
     }
   }
@@ -81,15 +82,16 @@ function invTyre(u) {
 }
 
 // Cornering speed for path curvature `cv` with grip `mu` (same formula as the track's speed profile).
-function vCorner(cv, mu, S = P) {
+function vCorner(cv, mu, S = P, gF = 1) {
   const den = cv - mu * S.DF;
-  return den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G) / den));
+  return den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G * gF) / den));
 }
 
 export function aiInput(c, T, drv, cars) {
   const st = brain(c, drv);
   const now = c.t || 0, dt = clamp(now - st.lastT, 0, 0.1); st.lastT = now;
   const S = c.spec || P;
+  const gF = T.gravity ?? 1;   // space circuits: gravity as a fraction of Earth's
   // in the rain the AI plans with the grip on the racing line (drier once a line forms)
   const g = T.wet > 0 ? 1 - (S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27)) * 1.12 * T.wet * (1 - 0.6 * (T.lineDry || 0)) : 1;   // a little margin: wet grip is less predictable
   const VM = speedProfile(T, S, g);
@@ -187,7 +189,7 @@ export function aiInput(c, T, drv, cars) {
     // Not past it yet and it is a hazard: brake so we could stop behind it if the gap doesn't open.
     if (hazard && stillInLine) {
       const room = Math.max(0, aheadGap - 9);
-      followCap = Math.min(followCap, Math.sqrt(ahead.v * ahead.v + 2 * S.AI_FOLLOW_DECEL * room));
+      followCap = Math.min(followCap, Math.sqrt(ahead.v * ahead.v + 2 * S.AI_FOLLOW_DECEL * gF * room));
     }
   }
   if (st.attack) { st.attackT -= dt; if (st.attackT <= 0 || !ahead) st.attack = 0; }
@@ -222,7 +224,7 @@ export function aiInput(c, T, drv, cars) {
     }
   }
 
-  const lim = T.hw - 1.6;
+  const lim = T.hw - (gF < 1 ? 2.6 : 1.6);   // low gravity: stay further from the edge, there is little grip to catch a slide
   off = clamp(off, -lim, lim);
 
   // ---------- steering: pure pursuit plus a little counter-steer when the rear slides ----------
@@ -238,7 +240,7 @@ export function aiInput(c, T, drv, cars) {
   let ang = Math.atan(S.WB * kappa);
   // The tyres need slip angles to corner (front more than rear: understeer). Add them, so the car
   // actually follows the curvature asked for instead of drifting wide near the limit.
-  const use = Math.min(0.98, (v * v * Math.abs(kappa)) / Math.max(1, latLimit(v, undefined, S)));
+  const use = Math.min(0.98, (v * v * Math.abs(kappa)) / Math.max(1, latLimit(v, undefined, S, gF)));
   ang += Math.sign(kappa) * (S.ALPHA_PEAK * invTyre(use / S.MU_F) - S.ALPHA_PEAK_R * invTyre(use / S.MU_R));
   const saX = Math.abs(c.slipAngle || 0) - 0.08;   // counter-steer only once the rear is really sliding
   if (saX > 0) ang += 0.8 * Math.sign(c.slipAngle) * saX;
@@ -256,27 +258,29 @@ export function aiInput(c, T, drv, cars) {
     // Big steering angles tilt the front tyre force backwards, so slow corners give a bit less grip.
     const steerCost = Math.cos(S.WB * cv + S.ALPHA_PEAK) * 0.985;
     const mu = S.MU * 0.96 * steerCost * (1 - S.DIRTY_GRIP * (c.dirty || 0)) * warm * (1 - 0.3 * S.WING_GRIP * (c.wingDamage || 0));
-    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu, S) / vCorner(cv, S.MU * 0.96, S);
+    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu, S, gF) / vCorner(cv, S.MU * 0.96, S, gF);
     target *= Math.min(1, ratio);
   }
   target *= 1 - 0.05 * (c.damage || 0) - 0.07 * (c.wingDamage || 0);
+  if (gF < 1) target *= 1 - 0.03 * (1 - gF) * (T.mu ? 2 - T.mu[k] : 1);   // low gravity / polished ice: a little more in hand
   if (st.mistake === 'wide') target *= 1.015;
   target = Math.min(target, followCap);
   let throttle = 0, brake = 0;
   if (v < target - 0.6) throttle = 1;
-  else if (v > target + 1.2) brake = clamp((v - target) / 7, 0.2, 1);
-  else throttle = 0.45;
+  else if (v > target + 1.2) brake = clamp((v - target) / (gF < 1 ? 7 * Math.max(0.25, gF) : 7), 0.2, 1);   // low gravity: brake harder for the same overspeed
+  else throttle = 0.45 * (gF < 1 ? Math.max(0.15, gF) : 1);   // low gravity: less throttle holds the speed without using up the grip
   if (st.mistake === 'lock' && v > 15) { brake = 1; throttle = 0; }
   // Running out of road on the outside of a corner: lift, and brake a little if it is getting worse.
   const outward = -Math.sign(T.curvS[c.idx] || 0);
   if (outward && Math.sign(c.lat) === outward && Math.abs(c.lat) > T.hw - 1.2 && Math.abs(T.curvS[c.idx]) > 0.003) {
-    throttle = Math.min(throttle, 0.2);
+    throttle = Math.min(throttle, 0.2 * (gF < 1 ? Math.max(0.15, gF) : 1));
     if (Math.abs(c.lat) > T.hw - 0.3 && v > target - 3 && v > 15) brake = Math.max(brake, 0.2);
   }
   // Traction control by feel: ease the throttle when the rear starts to step out.
   const sa = Math.abs(c.slipAngle || 0);
   if (throttle > 0 && sa > 0.05) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
+  if (c.onGrass && gF < 1 && v < 8 && !brake) throttle = Math.max(throttle, 0.4);   // low gravity: keep driving back to the track
   st.off = off; st.target = target;
   return { throttle, brake, steer };
 }
