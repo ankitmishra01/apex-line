@@ -1,16 +1,37 @@
 # Apex Line
 
-A 3D open-wheel racing game in your browser. Race five computer drivers on eight original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
+A 3D open-wheel racing game in your browser. Race eleven computer drivers on eight original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
 
 **Play it:** https://ankitmishra01.github.io/apex-line/
 
 Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com/claude-code). There's no install, no build step and no tracking, and the game is silent unless you press M.
 
+## The field
+
+Twelve on the grid: you start from the back (slot 12) and the eleven computer drivers line up quickest first. Names, teams and liveries are all made up; bikes use the same roster.
+
+| No. | Driver | Team | Colours |
+|---|---|---|---|
+| 7 | R. Okafor | Aqualis Racing | teal / white |
+| 12 | E. Lindqvist | Nordhav Racing | sky blue / deep navy |
+| 19 | L. Moreau | Norvel GP | navy / yellow |
+| 21 | K. Mensah | Akoma GP | copper / cream |
+| 28 | S. Tanaka | Hoshiro Works | magenta / black |
+| 36 | Y. Haddad | Cedrus Racing | red / white |
+| 42 | M. Ferreira | Verdanta Racing | lime / black |
+| 58 | P. Raghavan | Suryan Motorsport | yellow / maroon |
+| 64 | A. Novak | Morava Corse | purple / white |
+| 71 | I. Valdivia | Andesta Corse | white / coral |
+| 86 | H. Seo | Hanul Motorsport | graphite / aqua |
+| 93 | You | Ember Works | orange / black |
+
+The grid is two staggered columns, 8 m apart (98 m from pole to slot 12), painted with numbered boxes on every circuit (`src/grid.js`). The timing tower by the pits shows all twelve positions, and the pit crew wear the team colours.
+
 ## Championship
 
 Pick **Championship** in the Mode menu to race a season: every circuit in a fixed order (or a short
-season of four spread through the calendar), under Grand Prix rules. Every finishing position scores: 10-8-6-5-4-3 with six starters,
-and 25-18-15-12-10-8-6-4-2-1 for the top ten on a grid of ten or more (the table scales with the grid).
+season of four spread through the calendar), under Grand Prix rules. On the full 12-car grid the top ten score
+25-18-15-12-10-8-6-4-2-1 (the table scales with the grid: a six-car grid would score 10-8-6-5-4-3).
 After each race the results screen shows the season standings (points and wins) and a **Next race** button;
 after the last race it crowns the champion. The season is saved in your browser, so **Continue season**
 picks it up after a reload; **New season** starts again. The vehicle and lap count are fixed for the season.
@@ -40,6 +61,8 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 | Palm Reef | Caribbean coast | Flowing seaside sweepers |
 | Maple Ridge | New England | Autumn esses through the forest |
 | Red Gum Downs | Australian outback | Wide and very fast |
+| Rani Bagh Ring | Rajasthan, India | Desert circuit with local scenery |
+| Cape Point Ring | Cape Town, South Africa | Coastal circuit under a flat-topped mountain |
 
 Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
@@ -185,6 +208,8 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/input.js` | Keyboard, gamepad and multi-touch controls |
 | `src/replay.js` | Replay recorder (30 Hz ring buffer, any grid size) and the TV director: trackside, helicopter and onboard cameras |
 | `src/podium.js` | Post-race podium: steps, backboard, confetti, camera swing |
+| `src/grid.js` | The 12-slot starting grid shared by the race, the painted grid boxes and the tests |
+| `src/lod.js` | Low graphics: only the 4 vehicles nearest the camera cast shadows, and small parts are hidden on vehicles beyond 120 m |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
@@ -198,8 +223,8 @@ Debug URL options:
 ## Tests
 
 ```bash
-node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, six-car race
-node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
+node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, 12-car race from the grid
+node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid fits, a 12-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide

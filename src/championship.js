@@ -66,13 +66,16 @@ export function saveSeason(st, s) {
   try { if (s) st.setItem(SEASON_KEY, JSON.stringify(s)); else st.removeItem(SEASON_KEY); return true; } catch { return false; }
 }
 // validIds: circuit ids that exist now; a season naming any other circuit is dropped.
-export function loadSeason(st, validIds = null) {
+// validNames: the current field's driver names; a season saved with a different field (e.g. an old
+// 6-driver season after the grid grew to 12) is dropped rather than scored with stand-in drivers.
+export function loadSeason(st, validIds = null, validNames = null) {
   try {
     const s = JSON.parse(st.getItem(SEASON_KEY) || 'null');
     if (!s || s.v !== 1 || !Array.isArray(s.order) || !s.order.length || !Array.isArray(s.drivers)) return null;
     if (!Number.isInteger(s.round) || s.round < 0 || s.round > s.order.length) return null;
     if (validIds && !s.order.every((id) => validIds.includes(id))) return null;
     if (s.vehicle !== 'car' && s.vehicle !== 'bike') return null;
+    if (validNames && (s.drivers.length !== validNames.length || !validNames.every((n) => s.drivers.some((d) => d && d.name === n)))) return null;
     return s;
   } catch { return null; }
 }

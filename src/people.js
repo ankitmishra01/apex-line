@@ -183,13 +183,14 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   // ---- pit crew on the start straight, behind the wall ----
   const pitSide = ctx.pitSide || -1;
   const teams = (ctx.teamColors && ctx.teamColors.length ? ctx.teamColors : TEAM).slice();
-  const crew = lvl === 'low' ? 8 : 14;
-  for (let k = 0, tries = 0; k < crew && tries < 80; tries++) {
+  // two crew per team, so every team in the field is represented (all 12 on Medium/High, half on Low)
+  const crew = Math.min(lvl === 'low' ? 12 : 24, 2 * teams.length);
+  for (let k = 0, tries = 0; k < crew && tries < 120; tries++) {
     const s = 34 + tries * 4.5 + rnd(-1, 1);
     const i = idxAt(s), lat = pitSide * (WALL + rnd(2.2, 6.5));
     const [x, z] = ptAt(i, lat);
     if (clearance(x, z) < WALL + 1.2) continue;
-    const team = teams[Math.floor(k / 4) % teams.length];
+    const team = teams[(lvl === 'low' ? teams.length - 1 - 2 * Math.floor(k / 2) : Math.floor(k / 2)) % teams.length];   // Low: every other team, the last (yours) first
     const yaw = yawAt(i, pitSide) + rnd(-0.9, 0.9);
     specs.push({ kind: 'crew', pos: [x, z, 0], yaw, team, helmet: k % 4 === 0 });
     if (k % 4 === 1) tyres.push([x + T.tx[i] * 0.6, 0.33, z + T.tz[i] * 0.6, yaw, true]);
