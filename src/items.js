@@ -65,6 +65,11 @@ const ITEMS = {
   shield: { name: 'Shield', icon: '⬡', color: '#4dffb8', shots: 1 },
   emp: { name: 'EMP', icon: 'ϟ', color: '#5b8cff', shots: 1 },
 };
+// Built-in twin guns: every car carries them, with a magazine that refills each time it starts a lap.
+export const GUN = { name: 'Twin Guns', icon: '⁞', color: '#ffe9a8', ammo: 20, rof: 0.09, speed: 260, life: 0.55,
+  safe: 4,        // seconds after the start before anyone may fire (no grid massacre)
+  knock: 6,       // hits in quick succession (each fades in ~0.5 s) that spin a car
+  spread: 0.014 }; // aim wobble, radians
 // Pick weights [leader, back of the pack]; interpolated by race position.
 const WEIGHTS = {
   cannon: [3, 1.6], seeker: [0.3, 3], oil: [3, 0.7], mine: [3, 0.7],
@@ -90,6 +95,7 @@ function fallbackHop(c, k) {
 
 export class Arcade {
   static ITEMS = ITEMS;
+  static GUN = GUN;
 
   constructor(scene, T, opts = {}) {
     this.scene = scene; this.T = T;
@@ -102,8 +108,8 @@ export class Arcade {
     this.group = new THREE.Group();
     this.group.name = 'arcade';
     scene.add(this.group);
-    this.t = 0;
-    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0 };
+    this.t = 0; this.raceT = 0;
+    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0, shots: 0, gunHits: 0, reloads: 0 };
     this._geos = []; this._mats = [];
     this._place();
     this._buildMeshes();
@@ -311,6 +317,9 @@ export class Arcade {
     this.seekGeo = this._g(new THREE.ConeGeometry(0.22, 1.1, 8)); this.seekGeo.rotateZ(-Math.PI / 2);
     this.seekMat = this._m(new THREE.MeshStandardMaterial({ color: 0xe8e8ec, emissive: 0xff5a1f, emissiveIntensity: 0.8, metalness: 0.6, roughness: 0.3 }));
     this.seekGlowMat = this._m(new THREE.MeshBasicMaterial({ color: 0xff6a1f, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.roundGeo = this._g(new THREE.BoxGeometry(2.2, 0.07, 0.07));
+    this.roundMat = this._m(new THREE.MeshBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.roundGlowGeo = this._g(new THREE.BoxGeometry(1.2, 0.22, 0.22));
     this.projPool = [];
 
     // shield bubbles (one per car, made on demand) and expanding rings
@@ -336,6 +345,7 @@ export class Arcade {
     if (!p) {
       p = new THREE.Group(); p.userData.kind = kind;
       if (kind === 'bolt') { p.add(new THREE.Mesh(this.boltGeo, this.boltMat)); p.add(new THREE.Mesh(this.boltGlowGeo, this.boltGlowMat)); }
+      else if (kind === 'round') { p.add(new THREE.Mesh(this.roundGeo, this.roundMat)); const g = new THREE.Mesh(this.roundGlowGeo, this.boltGlowMat); g.position.x = 0.4; p.add(g); }
       else { p.add(new THREE.Mesh(this.seekGeo, this.seekMat)); const gl = new THREE.Mesh(this.boltGlowGeo, this.seekGlowMat); gl.position.x = -0.6; gl.scale.setScalar(0.7); p.add(gl); }
       this.group.add(p); this.projPool.push(p);
     }
@@ -385,18 +395,19 @@ export class Arcade {
     this.rng = mulberry32(this.seed ^ 0x9e3779b9);
     this.state = new Map();
     for (const c of cars) {
-      c.item = null; c.itemCount = 0;
+      c.item = null; c.itemCount = 0; c.ammo = GUN.ammo;
       const f = fxOf(c); f.shield = 0;
-      this._st(c);
+      const st = this._st(c); st.ammoLap = c.laps ?? 0;
     }
-    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0 };
+    this.raceT = 0;
+    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0, shots: 0, gunHits: 0, reloads: 0 };
     this._syncPickups(0);
   }
 
   _st(c) {
     if (!this.state) this.state = new Map();
     let s = this.state.get(c);
-    if (!s) { s = { cool: 0, held: 0, inOil: new Set(), onPad: false }; this.state.set(c, s); }
+    if (!s) { s = { cool: 0, held: 0, inOil: new Set(), onPad: false, gunCool: 0, pepper: 0, barrel: 1, ammoLap: c.laps ?? 0 }; this.state.set(c, s); }
     return s;
   }
 
@@ -501,6 +512,54 @@ export class Arcade {
     return true;
   }
 
+  // Fire one round from the twin guns (alternating barrels). Hold the trigger: the fire rate is capped here.
+  // Returns true if a round left the barrel.
+  shoot(car) {
+    if (!car || car.finished || this.raceT < GUN.safe) return false;
+    if ((car.fallen || 0) > 0) return false;
+    const st = this._st(car);
+    if (st.gunCool > 0) return false;
+    if (car.ammo === undefined) car.ammo = GUN.ammo;
+    if (car.ammo <= 0) { if (!st.dry) { st.dry = true; this._emit('dry', car, null, 'gun'); } return false; }
+    st.dry = false;
+    car.ammo--; st.gunCool = GUN.rof;
+    st.barrel = -st.barrel;
+    const aim = car.h + (this.vrng() - 0.5) * 2 * GUN.spread + (car.yawRate || 0) * 0.02;
+    const ch = Math.cos(aim), sh = Math.sin(aim), off = st.barrel * (car.kind === 'bike' ? 0.25 : 0.55);
+    const sp = GUN.speed + Math.max(0, car.v);
+    const x = car.x + ch * 2.6 - sh * off, z = car.z + sh * 2.6 + ch * off;
+    this.projectiles.push({ kind: 'round', item: 'gun', owner: car, x, z, y: 0.62, vx: ch * sp, vz: sh * sp, h: car.h,
+      life: GUN.life, age: 0, mesh: this._projMesh('round') });
+    const pool = this.fx && this.fx.sparks;
+    if (pool && typeof pool.emit === 'function') {
+      for (let k = 0; k < 3; k++) {
+        pool.emit(x, 0.62, z, ch * (car.v + 20) + (this.vrng() - 0.5) * 4, (this.vrng() - 0.3) * 2, sh * (car.v + 20) + (this.vrng() - 0.5) * 4,
+          0.06 + this.vrng() * 0.05, 0.35, -0.4, 0, C_BOLT2, 1);
+      }
+    }
+    this.stats.shots++;
+    return true;
+  }
+
+  // A round lands: a small knock each time; several in quick succession spin the car.
+  _bullet(c, p) {
+    const st = this._st(c);
+    c.v *= 0.98;
+    if (typeof c.damage === 'number') c.damage = Math.min(1, c.damage + 0.004);
+    c.yawRate = (c.yawRate || 0) + (this.vrng() - 0.5) * 0.5;
+    this._impact(c, 0.1, p.x, p.z, 'round');
+    this._spray({ x: p.x, z: p.z }, C_BOLT2, 6, 6);
+    st.pepper += 1;
+    this.stats.gunHits++;
+    this._emit('shot', p.owner, c, 'gun');
+    if (st.pepper >= GUN.knock) {
+      st.pepper = 0;
+      this.spinOut(c, 0.6);
+      this._impact(c, 0.35, p.x, p.z, 'round');
+      this._hit(c, p.owner, 'gun');
+    }
+  }
+
   _droppedMesh(h) {
     if (h.kind === 'oil') {
       const m = new THREE.Mesh(this.oilGeo, this.oilMat);
@@ -592,6 +651,7 @@ export class Arcade {
   update(dt, cars, raceT = 0) {
     if (!this.state) this.reset(cars);
     this.t += dt;
+    this.raceT = raceT;
     this._cars = cars;
     this._order = this.order(cars);
     const T = this.T;
@@ -599,6 +659,13 @@ export class Arcade {
     for (const c of cars) {
       const st = this._st(c), f = fxOf(c);
       st.cool = Math.max(0, st.cool - dt);
+      st.gunCool = Math.max(0, st.gunCool - dt);
+      st.pepper = Math.max(0, st.pepper - dt * 2);
+      const lp = c.laps ?? 0;
+      if (lp > st.ammoLap) {                       // new lap: magazine refilled
+        st.ammoLap = lp;
+        if ((c.ammo ?? GUN.ammo) < GUN.ammo) { c.ammo = GUN.ammo; this.stats.reloads++; this._emit('reload', c, null, 'gun'); }
+      }
       if (c.item) st.held += dt;
       if (this.tickFx) for (const k in f) if (typeof f[k] === 'number' && f[k] > 0) f[k] = Math.max(0, f[k] - dt);
     }
@@ -659,7 +726,7 @@ export class Arcade {
       p.age += dt; p.life -= dt;
       const x0 = p.x, z0 = p.z;
       let dead = p.life <= 0;
-      if (p.kind === 'bolt') {
+      if (p.kind === 'bolt' || p.kind === 'round') {
         p.x += p.vx * dt; p.z += p.vz * dt;
         p.h = Math.atan2(p.vz, p.vx);
       } else {
@@ -688,19 +755,27 @@ export class Arcade {
         }
       }
       // walls stop bolts
-      if (!dead && p.kind === 'bolt') {
+      if (!dead && (p.kind === 'bolt' || p.kind === 'round')) {
         p.idx = locate(T, p.x, p.z, p.idx ?? -1).i;
         const lat = (p.x - T.px[p.idx]) * T.nx[p.idx] + (p.z - T.pz[p.idx]) * T.nz[p.idx];
-        if (Math.abs(lat) > T.wall - 0.3) { dead = true; this._explode(p.x, p.z, false); }
+        if (Math.abs(lat) > T.wall - 0.3) {
+          dead = true;
+          if (p.kind === 'bolt') this._explode(p.x, p.z, false); else this._spray({ x: p.x, z: p.z }, C_BOLT, 4, 4);
+        }
       }
       // hit test: swept circle vs each car body
       if (!dead) {
         for (const c of cars) {
-          if (c === p.owner && p.age < 0.6) continue;
+          if (c === p.owner && (p.age < 0.6 || p.kind === 'round')) continue;
           if (Math.abs(c.x - p.x) > 30 || Math.abs(c.z - p.z) > 30) continue;
           if ((c.airY || 0) > 1.2) continue;
           if (carSegDist(c, x0, z0, p.x, p.z) > HIT_R) continue;
           dead = true;
+          if (p.kind === 'round') {
+            if (fxOf(c).shield > 0) this._spray({ x: p.x, z: p.z }, C_SHIELD, 4, 4);   // shields shrug off bullets
+            else this._bullet(c, p);
+            break;
+          }
           if (this._absorb(c, p.owner, p.item)) { this._explode(p.x, p.z, false); break; }
           if (p.kind === 'bolt') {
             this.spinOut(c, 0.7);
@@ -724,7 +799,7 @@ export class Arcade {
       }
       // trail
       const sp = this.fx && this.fx.sparks;
-      if (sp && typeof sp.emit === 'function') {
+      if (p.kind !== 'round' && sp && typeof sp.emit === 'function') {
         const n = p.kind === 'bolt' ? 2 : 1;
         for (let q = 0; q < n; q++) {
           const u = q / n;
@@ -994,6 +1069,19 @@ export function aiItemDecision(car, cars, T, arcade) {
       for (const o of others) if (Math.hypot(o.x - car.x, o.z - car.z) < 35) n++;
       return n >= 2 || (held > 15 && n >= 1);
     }
+  }
+  return false;
+}
+
+// AI trigger: fire the guns when a rival sits in the line of fire ahead.
+export function aiShootDecision(car, cars, arcade) {
+  if (!arcade || !car || car.finished || !(car.ammo > 0) || arcade.raceT < GUN.safe) return false;
+  const st = arcade.state?.get(car);
+  if (st && st.gunCool > 0) return false;
+  for (const o of cars) {
+    if (o === car || o.finished) continue;
+    const r = relTo(car, o);
+    if (r.fwd > 6 && r.fwd < 80 && Math.abs(r.side) < 1.0 + r.fwd * 0.008) return true;
   }
   return false;
 }

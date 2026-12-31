@@ -3,9 +3,9 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack, locate } from '../src/track.js';
 import * as PH from '../src/physics.js';
-import { aiInput } from '../src/ai.js';
+import { aiInput , autoRecover } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
-import { Arcade, aiItemDecision, aiHazardOffset } from '../src/items.js';
+import { Arcade, aiItemDecision, aiShootDecision, aiHazardOffset } from '../src/items.js';
 
 const { makeCar, stepCar, collideCars } = PH;
 let fails = 0;
@@ -80,12 +80,13 @@ for (const id of ['lakeside-park', 'marina-quay']) {
   });
   A.reset(cars);
   const dt = 1 / 120, LAPS = 3;
-  let t = 0, nanAt = null;
+  let t = 0, nanAt = null, earlyShot = false, badAmmo = false;
   while (t < 900 && cars.some((c) => !c.finished)) {
     for (const c of cars) {
       const off = aiHazardOffset(c, T, A, c.baseLane);
       const drv = { skill: c.finished ? c.drv.skill * 0.75 : c.drv.skill, lane: c.baseLane + off };
       stepCar(c, aiInput(c, T, drv, cars), dt, T);
+      autoRecover(c, T, dt);
       if (c.s > T.L * 0.4 && c.s < T.L * 0.6) c.check = true;
       if (c.prevS > T.L * 0.8 && c.s < T.L * 0.2 && c.check) {
         c.laps++; c.check = false;
@@ -100,6 +101,8 @@ for (const id of ['lakeside-park', 'marina-quay']) {
     A.update(dt, cars, t);
     for (const c of cars) {
       if (!c.finished && aiItemDecision(c, cars, T, A)) A.use(c);
+      if (!c.finished && aiShootDecision(c, cars, A)) { if (t < 4) earlyShot = true; A.shoot(c); }
+      if ((c.ammo ?? 0) > 20 || (c.ammo ?? 0) < 0) badAmmo = true;
       c.impact = null;                       // main.js consumes impacts
       if (!nanAt) for (const k of KEYS) if (typeof c[k] === 'number' && !Number.isFinite(c[k])) nanAt = `${c.name}.${k} at t=${t.toFixed(2)}`;
     }
@@ -118,6 +121,11 @@ for (const id of ['lakeside-park', 'marina-quay']) {
   check(uses > 10, `${id}: items used ${uses} > 10`);
   check(hits >= 3, `${id}: ${hits} item hits >= 3`);
   check(cars.every((c) => c.maxSlow <= 6), `${id}: no car stuck (longest ${Math.max(...cars.map((c) => c.maxSlow)).toFixed(1)} s under 2 m/s)`);
+  console.log(`  guns: ${st.shots} rounds fired, ${st.gunHits} landed, ${st.hits.gun || 0} spins, ${st.reloads} lap reloads`);
+  check(st.shots > 60, `${id}: guns fired (${st.shots} rounds)`);
+  check(st.gunHits > 10, `${id}: rounds hit cars ahead (${st.gunHits})`);
+  check(st.reloads >= 3, `${id}: magazines refill on a new lap (${st.reloads})`);
+  check(!earlyShot && !badAmmo, `${id}: no firing in the first 4 s and ammo stays within 0..20`);
   check(!nanAt, `${id}: no NaN in car state${nanAt ? ' (' + nanAt + ')' : ''}`);
   check(events.filter((e) => e.type === 'pickup').length === st.pickups && events.some((e) => e.type === 'hit'), `${id}: onEvent reports pickups and hits`);
   A.dispose();

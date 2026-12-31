@@ -2,8 +2,8 @@ import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
-import { Arcade, aiItemDecision, aiHazardOffset } from './items.js';
-import { aiInput } from './ai.js';
+import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
+import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh } from './carMesh.js';
 import { buildWorld } from './world.js';
 import { CIRCUITS } from './circuits.js';
@@ -43,6 +43,7 @@ addEventListener('resize', () => {
 });
 
 let circuit, T, world, fx, theme;
+let freeCam = null;
 let timeMode = 'circuit', timeNow = 0;
 let arcade = null, arcadeOn = true;
 const engine = new Engine();
@@ -54,7 +55,7 @@ const el = {
   lights: [...document.querySelectorAll('#lights i')], lightsBox: $('lights'), msg: $('msg'),
   menu: $('menu'), results: $('results'), resultsBody: $('results-body'), pause: $('pause'),
   map: $('map'), lapsSel: $('laps'), diffSel: $('difficulty'), recordLine: $('record'), hud: $('hud'),
-  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), item: $('item'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
+  circuitSel: $('circuit'), timeSel: $('time'), modeSel: $('mode'), vehicleSel: $('vehicle'), item: $('item'), ammo: $('ammo'), feed: $('feed'), blurb: $('blurb'), place: $('place'), damage: $('damage'),
 };
 const fmt = (t) => {
   if (!isFinite(t)) return '--:--.---';
@@ -118,14 +119,21 @@ function loadCircuit(id) {
 function makeArcade() {
   arcade?.dispose(); arcade = null;
   if (!arcadeOn) return;
+  const itemOf = (id) => (id === 'gun' ? Arcade.GUN : Arcade.ITEMS[id]);
   arcade = new Arcade(scene, T, { spinOut, hop, effects: fx, onEvent: (e) => {
-    if (e.type === 'hit') {
+    if (e.type === 'shot') {
+      if (e.by?.player) { el.ammo.classList.remove('hit'); void el.ammo.offsetWidth; el.ammo.classList.add('hit'); }
+    } else if (e.type === 'reload') {
+      if (e.target?.player || e.by?.player) flash('Guns reloaded', 1);
+    } else if (e.type === 'dry') {
+      if (e.by?.player) flash('Out of ammo: reloads next lap', 1.3);
+    } else if (e.type === 'hit') {
       e.target && (e.target.hitsTaken = (e.target.hitsTaken || 0) + 1);
       e.by && (e.by.hits = (e.by.hits || 0) + 1);
-      feed(`${e.by?.name || '?'} <b>${Arcade.ITEMS[e.item]?.icon || ''}</b> ${e.target?.name || ''}`, e.by?.player || e.target?.player);
+      feed(`${e.by?.name || '?'} <b>${itemOf(e.item)?.icon || ''}</b> ${e.target?.name || ''}`, e.by?.player || e.target?.player);
       if (e.by?.player) flash(`Hit ${e.target.name}!`, 1.2);
-      else if (e.target?.player) flash(`${Arcade.ITEMS[e.item]?.name || 'Hit'} from ${e.by?.name || 'a hazard'}!`, 1.4);
-    } else if (e.type === 'blocked') feed(`${e.target?.name || ''} shield blocked ${Arcade.ITEMS[e.item]?.name || ''}`, e.target?.player);
+      else if (e.target?.player) flash(`${itemOf(e.item)?.name || 'Hit'} from ${e.by?.name || 'a hazard'}!`, 1.4);
+    } else if (e.type === 'blocked') feed(`${e.target?.name || ''} shield blocked ${itemOf(e.item)?.name || ''}`, e.target?.player);
   } });
 }
 function feed(html, mine) {
@@ -256,12 +264,18 @@ function update(dt) {
     }
     c.input = inp;
     stepCar(c, inp, dt, T);
+    if (state === 'race' && (!c.player || AUTO)) autoRecover(c, T, dt);
     updateLaps(c);
   }
   collideCars(cars, dt);
   if (arcade && state === 'race') {
     arcade.update(dt, cars, raceT);
     for (const c of cars) if ((!c.player || AUTO) && !c.finished && aiItemDecision(c, cars, T, arcade)) arcade.use(c);
+    for (const c of cars) {
+      if (c.finished) continue;
+      const pull = c.player && !AUTO ? !paused && human.fire : aiShootDecision(c, cars, arcade);
+      if (pull) arcade.shoot(c);
+    }
   }
   for (const c of cars) {
     if (c.impact) {
@@ -298,6 +312,7 @@ function showResults() {
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 let camInit = false;
 function updateCamera(dt) {
+  if (camMode === 'free' && freeCam) { camera.position.set(...freeCam.pos); camera.lookAt(...freeCam.at); camera.fov = freeCam.fov || 50; camera.updateProjectionMatrix(); return; }
   const c = player; if (!c) return;
   const hx = Math.cos(c.h), fz = Math.sin(c.h);
   const sp = Math.max(0, c.v);
@@ -347,6 +362,14 @@ function updateHud() {
   el.item.innerHTML = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : '<span class="ic">·</span>No item<small>drive through a drone</small>') : '';
   el.item.style.borderColor = it ? it.color : '';
   el.item.classList.toggle('hidden', !arcade);
+  el.ammo.classList.toggle('hidden', !arcade);
+  if (arcade) {
+    const n = c.ammo ?? Arcade.GUN.ammo, max = Arcade.GUN.ammo;
+    const cold = state === 'race' && raceT < Arcade.GUN.safe;
+    el.ammo.innerHTML = `<span class="bars">${'<i class="on"></i>'.repeat(n)}${'<i></i>'.repeat(Math.max(0, max - n))}</span>` +
+      `<b>${n}</b><small>${cold ? `guns live in ${Math.ceil(Arcade.GUN.safe - raceT)}` : n ? 'F / Ctrl to fire' : 'reloads next lap'}</small>`;
+    el.ammo.classList.toggle('empty', n === 0);
+  }
   const dmg = Math.round((c.damage || 0) * 100);
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
@@ -367,7 +390,7 @@ function updateHud() {
 function handleKeys() {
   const p = takePressed();
   if (p.has('Enter') && (state === 'menu' || state === 'done')) startCountdown();
-  if ((p.has('KeyX') || p.has('ShiftLeft') || p.has('ShiftRight') || p.has('KeyF')) && state === 'race' && !paused && arcade && player && !player.finished) arcade.use(player);
+  if ((p.has('KeyX') || p.has('ShiftLeft') || p.has('ShiftRight')) && state === 'race' && !paused && arcade && player && !player.finished) arcade.use(player);
   if (p.has('KeyC')) camMode = camMode === 'chase' ? 'cockpit' : 'chase';
   if (p.has('KeyM')) engine.toggleMute();
   if (p.has('KeyP') || p.has('Escape')) {
@@ -411,7 +434,7 @@ function frame(now) {
     while (acc >= STEP && steps < 240 * TIME_SCALE) { update(STEP); acc -= STEP; steps++; }
   }
   cars.forEach((c, k) => c.updMesh(meshes[k], c));
-  if (state === 'menu') {
+  if (state === 'menu' && camMode !== 'free') {
     // slow orbit around the grid as an attract screen
     menuOrbit += real * 0.15;
     const c = player;
@@ -458,9 +481,12 @@ window.__apex = {
   setTime: (m) => { el.timeSel.value = m; timeMode = m; applyTime(0); },
   start: (laps) => { if (laps) el.lapsSel.value = String(laps); startCountdown(); },
   setCam: (m) => (camMode = m),
+  view: (pos, at, fov) => { freeCam = { pos, at, fov }; camMode = 'free'; },  // debug: fixed camera for screenshots
   setAuto: (on) => (AUTO = on),
   get arcade() { return arcade; },
   fire: () => arcade && player && arcade.use(player),
+  shoot: () => arcade && player && arcade.shoot(player),
+  get ammo() { return player?.ammo; },
   give: (id) => { if (player) { player.item = id; player.itemCount = Arcade.ITEMS[id]?.shots || 1; } },
   setMode: (m) => { el.modeSel.value = m; },
   setVehicle: (v) => { el.vehicleSel.value = v; },

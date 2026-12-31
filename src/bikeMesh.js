@@ -1,4 +1,4 @@
-// Low-poly original superbike and rider built from primitives. Local +X is forward, +Y up, +Z is the
+// Original superbike and rider built procedurally. Local +X is forward, +Y up, +Z is the
 // rider's right, the same as carMesh.js, so main can swap buildCarMesh/updateCarMesh for these.
 //
 //   root (position, yaw)
@@ -9,11 +9,19 @@
 // userData for the camera: camHeight (eye height above the road, follows the tuck), camFwd (eye ahead
 // of the bike centre), camLean (roll angle for a cockpit camera: the bike's lean plus the rider's lean in),
 // eye (world position of the rider's eyes, or null while fallen).
+//
+// Detail: lofted nose cone with twin headlights and a ram-air intake, rounded fairing flanks and tank with a
+// canvas livery, smoked screen and dash, round-profile tyres, split spokes, drilled twin front discs and
+// calipers, inverted forks, braced swingarm, chain and sprockets, rear shock, side-exit silencer, tail with
+// race numbers. Rider: one-piece leathers in the livery with contrasting panels, aero hump, shoulder, elbow
+// and knee armour, knee sliders, gloves, boots with toe sliders, full-face helmet with visor and spoiler.
 import * as THREE from '../vendor/three.module.js';
 
-const mat = (color, rough = 0.45, metal = 0.25) =>
-  new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
+  new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
+const luma = (c) => (((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114) / 255;
 
 const WB = 1.4, R = 0.31;                  // wheelbase, wheel radius (physics: SPECS.bike)
 const XF = WB / 2, XR = -WB / 2;           // axle positions
@@ -22,6 +30,7 @@ const RAKE = Math.atan2(XF - HEAD.x, HEAD.y - R); // fork angle from vertical (~
 const FORK = Math.hypot(XF - HEAD.x, HEAD.y - R);
 // fairing width: full at the flanks, a narrow pointed nose, tucked in at the belly
 const NOSE = (x, y) => clamp(1 - (x - 0.45) / 0.5 * 0.68, 0.32, 1) * (y < 0.4 ? 0.8 : 1);
+const PIVOT = new THREE.Vector3(-0.1, 0.46, 0);  // swingarm pivot
 
 function box(w, h, d, m, x, y, z, parent) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -30,12 +39,22 @@ function box(w, h, d, m, x, y, z, parent) {
   if (parent) parent.add(mesh);
   return mesh;
 }
+function add(parent, geo, m, x = 0, y = 0, z = 0, shadow = true) {
+  const mesh = new THREE.Mesh(geo, m);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = shadow;
+  parent.add(mesh);
+  return mesh;
+}
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // A rod between two points (unit cylinder along Y, scaled), re-aimed every frame by setLimb.
 const Y = new THREE.Vector3(0, 1, 0);
 const _d = new THREE.Vector3();
-function limb(r, m, parent) {
-  const g = new THREE.CylinderGeometry(r, r * 0.85, 1, 7);
+const LIMB = {};
+function limb(r, m, parent, taper = 0.85) {
+  const key = r + ':' + taper;
+  const g = LIMB[key] || (LIMB[key] = new THREE.CylinderGeometry(r, r * taper, 1, 7, 1, true));
   const mesh = new THREE.Mesh(g, m);
   mesh.castShadow = true;
   parent.add(mesh);
@@ -49,68 +68,297 @@ function setLimb(mesh, a, b) {
   mesh.scale.set(1, len, 1);
 }
 
-// A side-profile polygon [[x, y], ...] extruded across the bike (depth in Z, centred), lightly bevelled.
-// taper(x) scales the width along the bike (a pointed nose, a slim tail).
-function extrude(pts, depth, m, parent, bevel = 0.025, taper = null) {
+// A side-profile polygon [[x, y], ...] extruded across the bike (depth in Z, centred), bevelled.
+// taper(x, y) scales the width along the bike (a pointed nose, a slim tail).
+// Cap UVs are the profile's own (x, y) in metres, so a livery canvas can be placed by position.
+function extrude(pts, depth, m, parent, bevel = 0.025, taper = null, segs = 1) {
   const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: depth - 2 * bevel, bevelEnabled: true, bevelThickness: bevel,
-    bevelSize: bevel, bevelSegments: 1, curveSegments: 4 });
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.002, depth - 2 * bevel), bevelEnabled: true, bevelThickness: bevel,
+    bevelSize: bevel * 0.8, bevelSegments: segs, curveSegments: 4 });
   geo.translate(0, 0, -(depth - 2 * bevel) / 2);
   if (taper) {
     const pos = geo.attributes.position;
     for (let k = 0; k < pos.count; k++) pos.setZ(k, pos.getZ(k) * taper(pos.getX(k), pos.getY(k)));
-    geo.computeVertexNormals();
   }
+  geo.computeVertexNormals();
+  if (segs > 1) smoothNormals(geo, 0.75);
   const mesh = new THREE.Mesh(geo, m);
   mesh.castShadow = true;
   parent.add(mesh);
   return mesh;
 }
 
-function wheel(m) {
-  const spin = new THREE.Group();
-  const tGeo = new THREE.TorusGeometry(R - 0.055, 0.055, 8, 22);
-  const tyre = new THREE.Mesh(tGeo, m.tyre); tyre.castShadow = true;
-  const rimGeo = new THREE.TorusGeometry(R - 0.115, 0.014, 5, 22);
-  const rim = new THREE.Mesh(rimGeo, m.rim);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.12, 10).rotateX(Math.PI / 2), m.metal);
-  spin.add(tyre, rim, hub);
-  // five spokes: you can see the wheel turn
-  for (let k = 0; k < 5; k++) {
-    const sp = box(0.022, R - 0.12, 0.022, m.spoke, 0, 0, 0, null);
-    sp.geometry.translate(0, (R - 0.12) / 2, 0);
-    sp.rotation.z = (k * 2 * Math.PI) / 5;
-    spin.add(sp);
+// Average the flat normals of coincident vertices whose faces meet at less than `crease` radians, so the
+// bevelled panels shade as rounded bodywork instead of facets.
+function smoothNormals(geo, crease) {
+  const pos = geo.attributes.position, nor = geo.attributes.normal, n = pos.count;
+  const groups = new Map(), key = (k) => `${Math.round(pos.getX(k) * 2e3)},${Math.round(pos.getY(k) * 2e3)},${Math.round(pos.getZ(k) * 2e3)}`;
+  for (let k = 0; k < n; k++) { const kk = key(k); (groups.get(kk) || groups.set(kk, []).get(kk)).push(k); }
+  const out = new Float32Array(n * 3), cos = Math.cos(crease);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), sum = new THREE.Vector3();
+  for (const list of groups.values()) {
+    for (const i of list) {
+      a.fromBufferAttribute(nor, i); sum.set(0, 0, 0);
+      for (const j of list) { b.fromBufferAttribute(nor, j); if (a.dot(b) >= cos) sum.add(b); }
+      sum.normalize(); out[i * 3] = sum.x; out[i * 3 + 1] = sum.y; out[i * 3 + 2] = sum.z;
+    }
   }
-  // brake disc
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.012, 16).rotateX(Math.PI / 2), m.metal);
-  disc.position.z = 0.07;
-  spin.add(disc);
+  geo.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+}
+
+// Catmull-Rom loft through superellipse sections along X (see carMesh.js); v: 0 bottom, .25 +Z, .5 top, .75 -Z.
+const cr = (p0, p1, p2, p3, t) => {
+  const t2 = t * t, t3 = t2 * t;
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+};
+function loft(stations, segs = 20, sub = 3) {
+  const S = [], keys = ['x', 'y', 'z', 'w', 'ht', 'hb', 'n'];
+  const st = stations.map((s) => ({ z: 0, n: 2.5, ...s }));
+  for (let i = 0; i < st.length - 1; i++) {
+    const p0 = st[Math.max(0, i - 1)], p1 = st[i], p2 = st[i + 1], p3 = st[Math.min(st.length - 1, i + 2)];
+    for (let k = 0; k < sub; k++) { const o = {}; for (const key of keys) o[key] = cr(p0[key], p1[key], p2[key], p3[key], k / sub); S.push(o); }
+  }
+  S.push({ ...st[st.length - 1] });
+  const x0 = S[0].x, x1 = S[S.length - 1].x;
+  const pos = [], uv = [], idx = [];
+  const ring = (s) => {
+    const out = [];
+    for (let j = 0; j <= segs; j++) {
+      const t = -Math.PI / 2 + (2 * Math.PI * j) / segs, c = Math.cos(t), sn = Math.sin(t), e = 2 / s.n;
+      out.push([s.x, s.y + (sn > 0 ? s.ht : s.hb) * Math.sign(sn) * Math.pow(Math.abs(sn), e),
+        s.z + s.w * Math.sign(c) * Math.pow(Math.abs(c), e), (s.x - x0) / (x1 - x0), j / segs]);
+    }
+    return out;
+  };
+  S.forEach((s) => ring(s).forEach(([x, y, z, u, v]) => { pos.push(x, y, z); uv.push(u, v); }));
+  const Rn = segs + 1;
+  for (let i = 0; i < S.length - 1; i++) {
+    for (let j = 0; j < segs; j++) { const a = i * Rn + j, b = a + 1, c = a + Rn, d = c + 1; idx.push(a, c, b, b, c, d); }
+  }
+  for (const [i, front] of [[0, false], [S.length - 1, true]]) {
+    const s = S[i], base = pos.length / 3;
+    pos.push(s.x, s.y, s.z); uv.push(front ? 1 : 0, 0.5);
+    ring(s).forEach(([x, y, z, u, v]) => { pos.push(x, y, z); uv.push(u, v); });
+    for (let j = 0; j < segs; j++) {
+      if (front) idx.push(base, base + 2 + j, base + 1 + j); else idx.push(base, base + 1 + j, base + 2 + j);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// ---------- canvas textures ----------
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function tex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
+
+// Drilled brake disc (shared): steel ring with cross-drilling and a dark carrier.
+let DISC_TEX = null;
+function discTexture() {
+  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  if (DISC_TEX) return DISC_TEX;
+  const [c, x] = canvas(128, 128), C = 64;
+  x.fillStyle = '#2a2c30'; x.fillRect(0, 0, 128, 128);
+  x.fillStyle = '#c4c8cd'; x.beginPath(); x.arc(C, C, 64, 0, Math.PI * 2); x.arc(C, C, 40, 0, Math.PI * 2, true); x.fill();
+  x.fillStyle = '#3a3d42';
+  for (let k = 0; k < 36; k++) {
+    const a = (k / 36) * Math.PI * 2, r = k % 2 ? 50 : 57;
+    x.beginPath(); x.arc(C + Math.cos(a) * r, C + Math.sin(a) * r, 2.4, 0, Math.PI * 2); x.fill();
+  }
+  x.fillStyle = '#d0a640';                              // floating-disc buttons
+  for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; x.beginPath(); x.arc(C + Math.cos(a) * 41, C + Math.sin(a) * 41, 3, 0, Math.PI * 2); x.fill(); }
+  DISC_TEX = tex(c);
+  return DISC_TEX;
+}
+
+// The race number: derived from the livery, not tied to anyone.
+const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
+function raceNumber(livery) {
+  const h = ((livery.main * 2654435761) ^ (livery.accent * 40503) ^ (livery.helmet || 0)) >>> 0;
+  return NUMBERS[h % NUMBERS.length];
+}
+function numberTexture(num, livery) {
+  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  const [c, x] = canvas(256, 160);
+  x.fillStyle = '#f5f5f2'; x.beginPath(); x.ellipse(128, 80, 120, 74, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = luma(livery.accent) < 0.75 ? hex(livery.accent) : hex(livery.main);
+  x.font = 'italic 900 112px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(String(num), 128, 86);
+  return tex(c);
+}
+
+// Fairing flank livery, in profile metres: x -0.15..1.0, y 0.2..1.1 (cap UVs are positions).
+const FX0 = -0.15, FX1 = 1.0, FY0 = 0.2, FY1 = 1.1;
+function flankTexture(livery) {
+  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  const [c, x] = canvas(512, 400), W = 512, H = 400;
+  const px = (X) => ((X - FX0) / (FX1 - FX0)) * W, py = (Yv) => (1 - (Yv - FY0) / (FY1 - FY0)) * H;
+  x.fillStyle = hex(livery.main); x.fillRect(0, 0, W, H);
+  // accent sweep from the nose down and back to the belly
+  x.fillStyle = hex(livery.accent);
+  x.beginPath(); x.moveTo(px(0.95), py(0.78)); x.lineTo(px(0.55), py(0.62)); x.lineTo(px(0.05), py(0.36)); x.lineTo(px(-0.1), py(0.33));
+  x.lineTo(px(-0.1), py(0.44)); x.lineTo(px(0.08), py(0.46)); x.lineTo(px(0.55), py(0.7)); x.lineTo(px(0.95), py(0.86)); x.closePath(); x.fill();
+  // thin contrasting pinstripe above it
+  x.fillStyle = luma(livery.accent) > 0.5 ? '#151515' : '#f2f2ee';
+  x.beginPath(); x.moveTo(px(0.92), py(0.885)); x.lineTo(px(0.55), py(0.73)); x.lineTo(px(0.1), py(0.5)); x.lineTo(px(0.1), py(0.485));
+  x.lineTo(px(0.55), py(0.715)); x.lineTo(px(0.92), py(0.87)); x.closePath(); x.fill();
+  // dark lower belly and cooling vents
+  x.fillStyle = '#18191d'; x.fillRect(0, py(0.3), W, H - py(0.3));
+  for (let k = 0; k < 3; k++) {
+    const X = 0.42 - k * 0.07;
+    x.beginPath(); x.moveTo(px(X), py(0.6 - k * 0.035)); x.lineTo(px(X - 0.1), py(0.52 - k * 0.035)); x.lineTo(px(X - 0.1), py(0.505 - k * 0.035));
+    x.lineTo(px(X), py(0.585 - k * 0.035)); x.closePath(); x.fill();
+  }
+  const t = tex(c);
+  t.repeat.set(1 / (FX1 - FX0), 1 / (FY1 - FY0));
+  t.offset.set(-FX0 / (FX1 - FX0), -FY0 / (FY1 - FY0));
+  return t;
+}
+
+// Nose cone livery (loft UVs): main colour, an accent stripe over the top, darker underside.
+function noseTexture(livery) {
+  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  const [c, x] = canvas(128, 128), H = 128;
+  const row = (v) => (1 - v) * H;
+  x.fillStyle = hex(livery.main); x.fillRect(0, 0, 128, 128);
+  x.fillStyle = hex(livery.accent); x.fillRect(0, row(0.56), 128, row(0.44) - row(0.56));
+  x.fillStyle = '#18191d'; x.fillRect(0, row(0.08), 128, H); x.fillRect(0, 0, 128, row(0.92));
+  return tex(c);
+}
+
+// ---------- shared geometry ----------
+let G = null;
+function shared() {
+  if (G) return G;
+  G = {};
+  // round-profile tyres (lathe about the axle, Z)
+  const tyre = (hw) => {
+    const p = [new THREE.Vector2(R - 0.1, -hw * 0.8)];
+    for (let k = 0; k <= 6; k++) { const a = -Math.PI / 2 + (k / 6) * Math.PI; p.push(new THREE.Vector2(R - hw + hw * Math.cos(a), hw * Math.sin(a))); }
+    p.push(new THREE.Vector2(R - 0.1, hw * 0.8));
+    const g = new THREE.LatheGeometry(p, 22); g.rotateX(Math.PI / 2);
+    return g;
+  };
+  G.tyreF = tyre(0.06); G.tyreR = tyre(0.095);
+    G.rimBand = new THREE.CylinderGeometry(R - 0.105, R - 0.105, 0.1, 20, 1, true).rotateX(Math.PI / 2);
+  G.hub = new THREE.CylinderGeometry(0.045, 0.045, 0.14, 8).rotateX(Math.PI / 2);
+  G.spoke = new THREE.BoxGeometry(0.022, R - 0.15, 0.018).translate(0, (R - 0.15) / 2 + 0.04, 0);
+  G.disc = new THREE.CircleGeometry(0.16, 20); G.discR = new THREE.CircleGeometry(0.11, 16);
+  G.sprocket = new THREE.RingGeometry(0.05, 0.1, 14);
+  G.sprocketF = new THREE.CircleGeometry(0.045, 12);
+  G.caliper = new THREE.BoxGeometry(0.06, 0.11, 0.035);
+  // fork: inverted legs, gold outer tubes up top, black lower sliders
+  G.forkUp = new THREE.CylinderGeometry(0.034, 0.034, 1, 10);
+  G.forkLo = new THREE.CylinderGeometry(0.025, 0.025, 1, 8);
+  // swingarm side plate (braced, tapering to the axle)
+  const sa = new THREE.Shape([[PIVOT.x + 0.03, PIVOT.y + 0.05], [PIVOT.x - 0.04, PIVOT.y - 0.06], [XR + 0.06, R - 0.03], [XR - 0.04, R - 0.02],
+    [XR - 0.04, R + 0.025], [XR + 0.06, R + 0.035], [-0.35, 0.47]].map(([a, b]) => new THREE.Vector2(a, b)));
+  G.swingarm = new THREE.ExtrudeGeometry(sa, { depth: 0.035, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 1 });
+  G.swingarm.translate(0, 0, -0.0175);
+  // silencer: a squared oval canister along -X from its mouth
+  G.silencer = loft([
+    { x: -0.48, w: 0.045, ht: 0.055, hb: 0.055, y: 0, n: 3 }, { x: -0.44, w: 0.058, ht: 0.07, hb: 0.07, y: 0, n: 3.2 },
+    { x: -0.1, w: 0.058, ht: 0.07, hb: 0.07, y: 0, n: 3.2 }, { x: 0, w: 0.035, ht: 0.04, hb: 0.04, y: 0, n: 2.5 },
+  ], 12, 2);
+  G.silencerCap = new THREE.CylinderGeometry(0.05, 0.06, 0.04, 14).rotateZ(Math.PI / 2);
+  G.silencerHole = new THREE.CircleGeometry(0.03, 12).rotateY(-Math.PI / 2);
+  // nose cone: pointed, rounded, with the headlights and ram-air intake let into its front
+  G.nose = loft([
+    { x: 0.42, y: 0.78, w: 0.14, ht: 0.15, hb: 0.2, n: 2.8 },
+    { x: 0.62, y: 0.8, w: 0.145, ht: 0.15, hb: 0.19, n: 2.7 },
+    { x: 0.78, y: 0.82, w: 0.125, ht: 0.12, hb: 0.15, n: 2.5 },
+    { x: 0.9, y: 0.815, w: 0.088, ht: 0.075, hb: 0.09, n: 2.3 },
+    { x: 0.975, y: 0.8, w: 0.045, ht: 0.03, hb: 0.04, n: 2 },
+  ], 16, 3);
+  G.headlight = new THREE.CircleGeometry(1, 10); G.headlight.scale(0.055, 0.03, 1);
+  G.ramAir = new THREE.CircleGeometry(1, 8); G.ramAir.scale(0.035, 0.022, 1);
+  G.mirror = new THREE.SphereGeometry(1, 6, 4); G.mirror.scale(0.05, 0.03, 0.06);
+  G.dash = new THREE.BoxGeometry(0.06, 0.07, 0.14);
+  G.dashScreen = new THREE.PlaneGeometry(0.1, 0.05).rotateY(-Math.PI / 2);
+  G.tailNum = new THREE.PlaneGeometry(0.19, 0.095);
+  // rider
+  G.shell = new THREE.SphereGeometry(0.15, 12, 9); G.shell.scale(1.12, 1, 0.98);
+  G.chin = new THREE.SphereGeometry(1, 8, 5); G.chin.scale(0.075, 0.06, 0.12);
+  G.visor = new THREE.SphereGeometry(0.153, 10, 4, Math.PI - 0.95, 1.9, 1.08, 0.62); G.visor.scale(1.12, 1, 0.98);
+  G.hStripe = new THREE.TorusGeometry(0.152, 0.02, 3, 12, Math.PI); G.hStripe.scale(1.12, 1, 1);
+  G.hSpoiler = new THREE.BoxGeometry(0.08, 0.025, 0.15);
+  G.chest = new THREE.SphereGeometry(1, 12, 8); G.chest.scale(0.125, 0.27, 0.165);
+  G.yoke = new THREE.SphereGeometry(1, 9, 5); G.yoke.scale(0.115, 0.075, 0.2);
+  G.panel = new THREE.SphereGeometry(1, 9, 6); G.panel.scale(0.1, 0.17, 0.168);
+  G.hump = new THREE.SphereGeometry(1, 8, 5); G.hump.scale(0.07, 0.15, 0.085);
+  G.pelvis = new THREE.SphereGeometry(1, 8, 5); G.pelvis.scale(0.13, 0.09, 0.165);
+  G.joint = new THREE.SphereGeometry(1, 7, 4);
+  G.glove = new THREE.SphereGeometry(1, 7, 4); G.glove.scale(0.055, 0.035, 0.045);
+  G.boot = new THREE.SphereGeometry(1, 7, 4); G.boot.scale(0.12, 0.05, 0.048);
+  G.slider = new THREE.CylinderGeometry(0.045, 0.045, 0.02, 8).rotateX(Math.PI / 2);
+  return G;
+}
+
+let SM = null;
+function sharedMats() {
+  if (SM) return SM;
+  SM = {
+    dark: mat(0x15171c, 0.6, 0.2), frame: mat(0x8a9098, 0.35, 0.8), metal: mat(0xb8bcc2, 0.25, 0.9),
+    tyre: mat(0x141414, 0.88, 0), rim: mat(0x1d1f23, 0.35, 0.6), gold: mat(0xc9a24a, 0.3, 0.85),
+    disc: mat(0xffffff, 0.35, 0.8, { map: discTexture(), side: THREE.DoubleSide }), chain: mat(0x3a3a3a, 0.5, 0.7),
+    titanium: mat(0x8d96a2, 0.28, 0.85), carbon: mat(0x1c1e22, 0.4, 0.4), hole: mat(0x050506, 0.9, 0),
+    visor: new THREE.MeshStandardMaterial({ color: 0x0c1418, roughness: 0.08, metalness: 0.7 }),
+    screen: new THREE.MeshStandardMaterial({ color: 0x2c3a46, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+    lcd: new THREE.MeshStandardMaterial({ color: 0x102018, emissive: 0x7dffb0, emissiveIntensity: 0.5 }),
+    slider: mat(0xe6e6e2, 0.5, 0.05), glove: mat(0x1e2024, 0.75, 0.05), boot: mat(0x18191c, 0.55, 0.1),
+  };
+  return SM;
+}
+
+function wheel(m, front) {
+  const spin = new THREE.Group();
+  const t = add(spin, front ? G.tyreF : G.tyreR, m.tyre); t.receiveShadow = false;
+  add(spin, G.rimBand, m.rim, 0, 0, 0, false);
+  add(spin, G.hub, m.metal, 0, 0, 0, false);
+  // three split spokes (six blades): you can see the wheel turn
+  for (let k = 0; k < 3; k++) {
+    for (const o of [-0.13, 0.13]) {
+      const sp = add(spin, G.spoke, m.spoke, 0, 0, 0, false);
+      sp.rotation.z = (k * 2 * Math.PI) / 3 + o;
+    }
+  }
+  if (front) {
+    for (const z of [-0.075, 0.075]) add(spin, G.disc, m.disc, 0, 0, z, false);
+  } else {
+    add(spin, G.discR, m.disc, 0, 0, 0.075, false);
+    const spr = add(spin, G.sprocket, m.gold, 0, 0, -0.1, false); spr.material = m.gold;
+    const sprB = add(spin, G.sprocket, m.gold, 0, 0, -0.1, false); sprB.rotation.y = Math.PI;
+  }
   return spin;
 }
 
-// Rider parts shared by the riding and the thrown rider.
-function helmetMesh(livery, m) {
+// Full-face helmet, shared by the riding and the thrown rider.
+function helmetMesh(m) {
   const h = new THREE.Group();
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10), mat(livery.helmet, 0.3, 0.3));
-  shell.scale.set(1.12, 1, 1); shell.castShadow = true;
-  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.152, 12, 8, Math.PI - 0.9, 1.8, 1.1, 0.75), m.visor);
-  visor.rotation.y = 0; visor.scale.set(1.12, 1, 1);
-  // a stripe in the accent colour, front to back over the top
-  const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.018, 4, 16, Math.PI), m.accent);
-  stripe.scale.set(1.12, 1, 1);
-  h.add(shell, visor, stripe);
+  add(h, G.shell, m.helmet);
+  add(h, G.chin, m.helmet, 0.085, -0.075, 0);
+  add(h, G.visor, m.visor, 0, 0, 0, false);
+  add(h, G.hStripe, m.accent, 0, 0, 0, false);
+  const sp = add(h, G.hSpoiler, m.accent, -0.15, 0.06, 0, false); sp.rotation.z = 0.5;
   return h;
 }
 
 export function buildBikeMesh(livery) {
+  shared();
+  const S = sharedMats();
+  const num = raceNumber(livery);
   const m = {
+    ...S,
     main: mat(livery.main, 0.32, 0.35), accent: mat(livery.accent, 0.4, 0.2),
-    dark: mat(0x15171c, 0.6, 0.2), frame: mat(0x8a9098, 0.35, 0.8), metal: mat(0xb8bcc2, 0.25, 0.9),
-    tyre: mat(0x111111, 0.9, 0), rim: mat(0x2a2d33, 0.35, 0.6), spoke: mat(livery.accent, 0.35, 0.5),
-    suit: mat(livery.main, 0.55, 0.1), suit2: mat(0x1b1d22, 0.7, 0.05), glove: mat(0x202226, 0.7, 0.05),
-    visor: new THREE.MeshStandardMaterial({ color: 0x0c1418, roughness: 0.1, metalness: 0.6 }),
-    screen: new THREE.MeshStandardMaterial({ color: 0x3a4a58, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.45 }),
+    spoke: mat(livery.accent, 0.35, 0.5), helmet: mat(livery.helmet, 0.22, 0.35),
+    flank: mat(0xffffff, 0.3, 0.35, { map: flankTexture(livery) }),
+    nose: mat(0xffffff, 0.3, 0.35, { map: noseTexture(livery) }),
+    suit: mat(livery.main, 0.55, 0.1), suit2: mat(0x1b1d22, 0.7, 0.05),
+    panel: mat(luma(livery.main) > 0.6 ? 0x1b1d22 : (luma(livery.accent) > 0.35 ? livery.accent : 0xf0f0ec), 0.55, 0.1),
+    num: mat(0xffffff, 0.45, 0.1, { map: numberTexture(num, livery), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   };
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6dd, emissive: 0xfff1c4, emissiveIntensity: 1.4 });
   const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
@@ -121,107 +369,146 @@ export function buildBikeMesh(livery) {
   const stoppieP = new THREE.Group(); stoppieP.position.x = WB; wheelieP.add(stoppieP);
   const body = new THREE.Group(); body.position.x = -XF; stoppieP.add(body);
 
-  // ---- rear: wheel, swingarm, exhaust, tail ----
-  const rearSpin = wheel(m); rearSpin.position.set(XR, R, 0); body.add(rearSpin);
-  const PIVOT = new THREE.Vector3(-0.1, 0.46, 0);
-  for (const s of [-1, 1]) {
-    const arm = limb(0.028, m.frame, body);
-    setLimb(arm, new THREE.Vector3(PIVOT.x, PIVOT.y, s * 0.1), new THREE.Vector3(XR, R, s * 0.1));
-    arm.scale.x = arm.scale.z = 1.4;
+  // ---- rear: wheel, swingarm, chain, shock, exhaust, tail ----
+  const rearSpin = wheel(m, false); rearSpin.position.set(XR, R, 0); body.add(rearSpin);
+  for (const s of [-1, 1]) add(body, G.swingarm, m.frame, 0, 0, s * 0.13);
+  box(0.05, 0.05, 0.3, m.frame, -0.32, 0.46, 0, body);                 // swingarm brace
+  add(body, G.caliper, m.gold, XR - 0.12, R + 0.07, 0.11).rotation.z = 0.9;
+  // chain runs between the sprockets on the left
+  add(body, G.sprocketF, m.gold, -0.04, 0.42, -0.1, false).rotation.y = Math.PI;
+  for (const [a, b] of [[V(-0.04, 0.465, -0.1), V(XR, R + 0.1, -0.1)], [V(-0.04, 0.375, -0.1), V(XR, R - 0.1, -0.1)]]) {
+    const c = limb(0.009, m.chain, body); setLimb(c, a, b); c.castShadow = false;
   }
-  const exhaust = limb(0.055, m.metal, body);
-  setLimb(exhaust, new THREE.Vector3(-0.2, 0.36, 0.17), new THREE.Vector3(-0.62, 0.55, 0.17));
-  const tip = limb(0.04, m.dark, body);
-  setLimb(tip, new THREE.Vector3(-0.6, 0.54, 0.17), new THREE.Vector3(-0.66, 0.575, 0.17));
-  // tail unit, rising to a sharp point over the rear wheel, with an accent flash
-  extrude([[-0.22, 0.84], [-0.3, 0.93], [-0.74, 1.04], [-0.77, 0.99], [-0.5, 0.86], [-0.34, 0.8]], 0.22, m.main, body);
-  extrude([[-0.42, 0.955], [-0.7, 1.02], [-0.71, 1.0], [-0.45, 0.93]], 0.235, m.accent, body, 0.005);
+  // rear shock: spring and damper under the seat
+  const spring = limb(0.03, m.accent, body); setLimb(spring, V(-0.2, 0.42, 0), V(-0.12, 0.72, 0));
+  const damper = limb(0.016, m.metal, body); setLimb(damper, V(-0.22, 0.38, 0), V(-0.11, 0.76, 0));
+  // exhaust: header under the engine, titanium silencer rising on the right with a carbon end cap
+  const h1 = limb(0.026, m.titanium, body); setLimb(h1, V(0.38, 0.52, 0.08), V(0.24, 0.27, 0.1));
+  const h2 = limb(0.028, m.titanium, body); setLimb(h2, V(0.24, 0.27, 0.1), V(-0.12, 0.33, 0.16));
+  const sil = add(body, G.silencer, m.titanium, -0.12, 0.36, 0.19); sil.rotation.z = -0.38;
+  const cap = add(body, G.silencerCap, m.carbon, -0.555, 0.535, 0.19, false); cap.rotation.z = -0.38;
+  const hole = add(body, G.silencerHole, m.hole, -0.58, 0.545, 0.19, false); hole.rotation.z = -0.38;
+  // tail unit, rising to a sharp point over the rear wheel, with an accent flash and the race number
+  extrude([[-0.22, 0.84], [-0.3, 0.93], [-0.74, 1.04], [-0.77, 0.99], [-0.5, 0.86], [-0.34, 0.8]], 0.22, m.main, body, 0.03, null, 2);
+  extrude([[-0.62, 1.01], [-0.72, 1.035], [-0.73, 1.015], [-0.64, 0.99]], 0.24, m.accent, body, 0.005);
+  for (const s of [-1, 1]) {
+    const n = add(body, G.tailNum, m.num, -0.5, 0.925, s * 0.1125, false);
+    n.rotation.set(0, s < 0 ? Math.PI : 0, s < 0 ? 0.245 : -0.245);
+  }
+  extrude([[-0.08, 0.92], [-0.34, 0.95], [-0.38, 0.89], [-0.06, 0.86]], 0.2, m.dark, body, 0.025, null, 2);   // seat pad
   box(0.14, 0.04, 0.16, m.dark, -0.62, 0.86, 0, body);          // hugger
   const rearLight = box(0.03, 0.05, 0.12, lightMat, -0.765, 0.995, 0, body);
-  rearLight.rotation.z = 0.25;
+  rearLight.rotation.z = 0.25; rearLight.castShadow = false;
+  const plate = box(0.02, 0.07, 0.1, m.dark, -0.74, 0.86, 0, body); plate.rotation.z = -0.4;
 
-  // ---- middle: engine, frame, tank, seat ----
-  box(0.46, 0.36, 0.3, m.dark, 0.08, 0.47, 0, body);              // engine block
-  box(0.2, 0.2, 0.26, m.metal, 0.16, 0.66, 0, body);               // cylinder head / airbox
+  // ---- middle: engine, frame, tank, pegs ----
+  box(0.46, 0.34, 0.28, m.dark, 0.08, 0.47, 0, body);                 // engine block
+  box(0.22, 0.18, 0.3, m.carbon, 0.16, 0.66, 0, body);                // cylinder head
   for (const s of [-1, 1]) {
+    box(0.18, 0.15, 0.04, m.metal, 0.02, 0.45, s * 0.15, body);       // engine side covers
     const spar = limb(0.04, m.frame, body);
-    setLimb(spar, new THREE.Vector3(HEAD.x, HEAD.y - 0.05, s * 0.13), new THREE.Vector3(PIVOT.x, PIVOT.y + 0.06, s * 0.13));
-    spar.scale.x = 1.6;
-    box(0.06, 0.06, 0.06, m.dark, -0.2, 0.42, s * 0.2, body);      // foot pegs
+    setLimb(spar, V(HEAD.x, HEAD.y - 0.05, s * 0.13), V(PIVOT.x, PIVOT.y + 0.06, s * 0.13));
+    spar.scale.x = 1.7;
+    const sub = limb(0.012, m.frame, body); setLimb(sub, V(-0.1, 0.6, s * 0.1), V(-0.45, 0.88, s * 0.08));
+    box(0.07, 0.02, 0.06, m.dark, -0.2, 0.42, s * 0.2, body);         // foot pegs
+    const hanger = box(0.1, 0.02, 0.02, m.frame, -0.17, 0.48, s * 0.16, body); hanger.rotation.z = -0.6;
   }
-  extrude([[0.47, 0.9], [0.42, 1.04], [0.14, 1.08], [-0.06, 0.97], [-0.04, 0.86], [0.4, 0.84]], 0.36, m.main, body);  // tank
-  extrude([[0.4, 1.065], [0.14, 1.1], [0.0, 1.03], [0.14, 1.07]], 0.1, m.accent, body, 0.005);                   // tank stripe
-  extrude([[-0.04, 0.87], [-0.08, 0.92], [-0.36, 0.93], [-0.38, 0.86]], 0.26, m.dark, body, 0.02);              // seat
+  // tank, rounded, with an accent stripe and a knee recess, flowing into the seat
+  extrude([[0.47, 0.9], [0.42, 1.04], [0.14, 1.09], [-0.06, 0.97], [-0.04, 0.86], [0.4, 0.84]], 0.36, m.main, body, 0.06, null, 3);
+  extrude([[0.42, 1.06], [0.14, 1.105], [0.0, 1.03], [0.14, 1.075]], 0.1, m.accent, body, 0.01, null, 2);
 
-  // ---- front fairing, screen, headlight ----
-  // full fairing: pointed nose, flanks swept back past the engine, belly pan; an accent flash on each side
-  extrude([[0.94, 0.79], [0.8, 0.96], [0.58, 1.0], [0.44, 0.86], [0.2, 0.7], [0.02, 0.62], [-0.1, 0.48],
-    [-0.04, 0.29], [0.42, 0.25], [0.68, 0.4], [0.86, 0.62]], 0.42, m.main, body, 0.025, NOSE);
-  extrude([[0.78, 0.6], [0.56, 0.58], [0.1, 0.4], [0.02, 0.33], [0.3, 0.36], [0.62, 0.52]], 0.45, m.accent, body, 0.005, NOSE);
-  extrude([[0.9, 0.66], [0.84, 0.6], [0.62, 0.56], [0.7, 0.64]], 0.44, m.dark, body, 0.005, NOSE);  // air intake
-  const screen = extrude([[0.8, 0.95], [0.54, 1.1], [0.5, 1.08], [0.58, 0.98]], 0.32, m.screen, body, 0.005, NOSE);
-  screen.castShadow = false;
-  for (const s of [-1, 1]) {            // twin headlights in the nose
-    const hl = box(0.05, 0.04, 0.07, headMat, 0.915, 0.775, s * 0.05, body);
-    hl.rotation.z = -0.6; hl.castShadow = false;
+  // ---- front fairing, nose, screen, headlights ----
+  // flanks: swept back past the engine to the belly pan, livery painted on by position
+  extrude([[0.86, 0.9], [0.58, 0.98], [0.44, 0.86], [0.2, 0.7], [0.02, 0.62], [-0.1, 0.48],
+    [-0.04, 0.29], [0.42, 0.25], [0.68, 0.4], [0.86, 0.62]], 0.42, m.flank, body, 0.05, NOSE, 3);
+  add(body, G.nose, m.nose);
+  for (const s of [-1, 1]) {                          // twin headlights angled into the nose sides
+    const surround = add(body, G.headlight, m.hole, 0.872, 0.8, s * 0.1, false);
+    surround.rotation.y = s > 0 ? 0.3 : Math.PI - 0.3; surround.scale.set(1.25, 1.35, 1);
+    const hl = add(body, G.headlight, headMat, 0.874, 0.8, s * 0.1015, false);
+    hl.rotation.y = s > 0 ? 0.3 : Math.PI - 0.3;
+    const mir = add(body, G.mirror, m.main, 0.64, 1.0, s * 0.22, false);
+    const mst = limb(0.008, m.dark, body); setLimb(mst, V(0.66, 0.96, s * 0.15), V(0.645, 0.99, s * 0.2));
+    mir.castShadow = false;
   }
+  add(body, G.ramAir, m.hole, 0.976, 0.8, 0, false).rotation.y = Math.PI / 2;
+  const screen = extrude([[0.8, 0.935], [0.66, 1.03], [0.52, 1.1], [0.49, 1.08], [0.56, 0.98], [0.7, 0.93]], 0.3, m.screen, body, 0.005, NOSE);
+  screen.castShadow = false;
+  const dash = add(body, G.dash, m.dark, 0.56, 0.99, 0, false); dash.rotation.z = 0.5;
+  const lcd = add(body, G.dashScreen, m.lcd, 0.525, 1.0, 0, false); lcd.rotation.z = 0.5;
 
   // ---- steering: fork, front wheel, bars ----
   const forkP = new THREE.Group(); forkP.position.copy(HEAD); forkP.rotation.z = RAKE; body.add(forkP);
   const steer = new THREE.Group(); forkP.add(steer);
   for (const s of [-1, 1]) {
-    const leg = limb(0.03, m.metal, steer);
-    setLimb(leg, new THREE.Vector3(0, 0.05, s * 0.09), new THREE.Vector3(0, -FORK, s * 0.09));
-    const slider = limb(0.036, m.dark, steer);
-    setLimb(slider, new THREE.Vector3(0, -FORK + 0.25, s * 0.09), new THREE.Vector3(0, -FORK, s * 0.09));
+    const up = add(steer, G.forkUp, m.gold, 0, -0.2, s * 0.09); up.scale.y = 0.5;
+    const lo = add(steer, G.forkLo, m.dark, 0, -FORK + 0.18, s * 0.09); lo.scale.y = 0.4;
+    box(0.06, 0.06, 0.05, m.dark, 0, -FORK, s * 0.09, steer);       // axle clamp
+    add(steer, G.caliper, m.gold, -0.12, -FORK + 0.1, s * 0.075).rotation.z = 0.7;
   }
-  box(0.08, 0.04, 0.24, m.dark, 0, 0.04, 0, steer);                // top clamp
+  box(0.09, 0.04, 0.25, m.carbon, 0, 0.04, 0, steer);                 // top clamp
+  box(0.09, 0.04, 0.23, m.carbon, 0, -0.1, 0, steer);                 // bottom clamp
   const bars = limb(0.018, m.dark, steer);
-  setLimb(bars, new THREE.Vector3(-0.04, 0.0, -0.3), new THREE.Vector3(-0.04, 0.0, 0.3));
-  const gripL = new THREE.Object3D(); gripL.position.set(-0.05, 0.0, -0.27); steer.add(gripL);
-  const gripR = new THREE.Object3D(); gripR.position.set(-0.05, 0.0, 0.27); steer.add(gripR);
-  const frontSpin = wheel(m); frontSpin.position.set(0, -FORK, 0); frontSpin.rotation.z = -RAKE; steer.add(frontSpin);
-  const guard = new THREE.Mesh(new THREE.TorusGeometry(R + 0.02, 0.03, 4, 10, Math.PI * 0.55), m.main);
-  guard.scale.set(1, 1, 2.5); guard.position.set(0, -FORK, 0); guard.rotation.z = Math.PI * 0.25 - RAKE;
+  setLimb(bars, V(-0.04, -0.02, -0.3), V(-0.04, -0.02, 0.3));
+  for (const s of [-1, 1]) { const lever = limb(0.007, m.metal, steer); setLimb(lever, V(0.0, -0.01, s * 0.18), V(0.04, -0.03, s * 0.29)); }
+  const gripL = new THREE.Object3D(); gripL.position.set(-0.05, -0.02, -0.27); steer.add(gripL);
+  const gripR = new THREE.Object3D(); gripR.position.set(-0.05, -0.02, 0.27); steer.add(gripR);
+  const frontSpin = wheel(m, true); frontSpin.position.set(0, -FORK, 0); frontSpin.rotation.z = -RAKE; steer.add(frontSpin);
+  const guard = new THREE.Mesh(new THREE.TorusGeometry(R + 0.025, 0.03, 3, 10, Math.PI * 0.55), m.main);
+  guard.scale.set(1, 1, 2.3); guard.position.set(0, -FORK, 0); guard.rotation.z = Math.PI * 0.25 - RAKE;
   steer.add(guard);
 
   // ---- riding rider ----
   const rider = new THREE.Group(); body.add(rider);
-  const pelvis = box(0.24, 0.14, 0.3, m.suit2, 0, 0, 0, rider);
+  const pelvis = add(rider, G.pelvis, m.suit2);
   const torso = new THREE.Group(); rider.add(torso);
-  box(0.22, 0.5, 0.32, m.suit, 0.02, 0.26, 0, torso);              // chest and back
-  box(0.2, 0.08, 0.36, m.accent, 0.03, 0.4, 0, torso);             // shoulder stripe
-  box(0.1, 0.18, 0.12, m.suit2, -0.1, 0.46, 0, torso);             // aero hump
-  const helmet = helmetMesh(livery, m); helmet.position.set(0.08, 0.64, 0); torso.add(helmet);
+  add(torso, G.chest, m.suit, 0.02, 0.25, 0);                         // leathers
+  for (const s of [-1, 1]) add(torso, G.panel, m.panel, 0.02, 0.18, s * 0.012);  // contrasting side panels
+  add(torso, G.yoke, m.accent, 0.02, 0.43, 0);                        // shoulder yoke
+  add(torso, G.hump, m.suit, -0.1, 0.42, 0);                          // aero hump
+  add(torso, G.hump, m.accent, -0.105, 0.43, 0, false).scale.set(1.04, 0.6, 0.4);
+  const helmet = helmetMesh(m); helmet.position.set(0.08, 0.64, 0); torso.add(helmet);
   const shoulderL = new THREE.Object3D(); shoulderL.position.set(0.04, 0.47, -0.18); torso.add(shoulderL);
   const shoulderR = new THREE.Object3D(); shoulderR.position.set(0.04, 0.47, 0.18); torso.add(shoulderR);
+  for (const s of [-1, 1]) add(torso, G.joint, m.panel, 0.04, 0.46, s * 0.175).scale.set(0.06, 0.05, 0.05);   // shoulder armour
   const eyeMark = new THREE.Object3D(); eyeMark.position.set(0.16, 0.66, 0); torso.add(eyeMark);
-  const arms = [-1, 1].map(() => ({ up: limb(0.05, m.suit, rider), lo: limb(0.042, m.suit, rider), hand: box(0.08, 0.06, 0.07, m.glove, 0, 0, 0, rider) }));
-  const legs = [-1, 1].map(() => ({ up: limb(0.07, m.suit, rider), lo: limb(0.055, m.suit2, rider), boot: box(0.2, 0.08, 0.08, m.suit2, 0, 0, 0, rider),
-    knee: box(0.08, 0.1, 0.06, m.accent, 0, 0, 0, rider) }));
+  const arms = [-1, 1].map(() => {
+    const elbow = add(rider, G.joint, m.panel); elbow.scale.setScalar(0.042);
+    const hand = add(rider, G.glove, m.glove);
+    return { up: limb(0.05, m.suit, rider), lo: limb(0.043, m.suit, rider, 0.8), hand, elbow };
+  });
+  const legs = [-1, 1].map(() => {
+    const kneeCap = add(rider, G.joint, m.suit); kneeCap.scale.setScalar(0.068);
+    const knee = add(rider, G.slider, m.slider);
+    const boot = add(rider, G.boot, m.boot);
+    const toe = add(rider, G.slider, m.slider, 0, 0, 0, false); toe.scale.set(0.5, 0.5, 0.8);
+    return { up: limb(0.072, m.suit, rider), lo: limb(0.058, m.suit, rider, 0.8), shaft: limb(0.055, m.boot, rider, 0.9), boot, knee, kneeCap, toe };
+  });
 
   // ---- thrown rider (used while fallen) ----
   const thrown = new THREE.Group(); thrown.visible = false; root.add(thrown);
   const tb = new THREE.Group(); thrown.add(tb);         // tumbling frame, centre of the body
-  box(0.5, 0.22, 0.34, m.suit, 0.05, 0, 0, tb);
-  const th = helmetMesh(livery, m); th.position.set(0.42, 0, 0); th.rotation.z = -Math.PI / 2; tb.add(th);
+  const tc = add(tb, G.chest, m.suit, 0.05, 0, 0); tc.rotation.z = -Math.PI / 2;
+  const ty = add(tb, G.yoke, m.accent, 0.25, 0, 0); ty.rotation.z = -Math.PI / 2;
+  const th = helmetMesh(m); th.position.set(0.42, 0, 0); th.rotation.z = -Math.PI / 2; tb.add(th);
   for (const s of [-1, 1]) {
-    const arm = limb(0.05, m.suit, tb); setLimb(arm, new THREE.Vector3(0.25, 0, s * 0.18), new THREE.Vector3(0.45, 0.05, s * 0.5));
-    const leg = limb(0.07, m.suit, tb); setLimb(leg, new THREE.Vector3(-0.2, 0, s * 0.1), new THREE.Vector3(-0.75, -0.02, s * 0.28));
-    box(0.08, 0.2, 0.08, m.suit2, -0.78, 0.05, s * 0.29, tb);
+    const arm = limb(0.05, m.suit, tb); setLimb(arm, V(0.25, 0, s * 0.18), V(0.45, 0.05, s * 0.5));
+    add(tb, G.glove, m.glove, 0.47, 0.05, s * 0.52);
+    const leg = limb(0.07, m.suit, tb); setLimb(leg, V(-0.2, 0, s * 0.1), V(-0.75, -0.02, s * 0.28));
+    const bt = add(tb, G.boot, m.boot, -0.8, 0.05, s * 0.29); bt.rotation.z = Math.PI / 2;
   }
 
   root.userData = {
     kind: 'bike', roll, wheelieP, stoppieP, body, rearSpin, frontSpin, forkP, steer, gripL, gripR,
     rider, pelvis, torso, helmet, shoulderL, shoulderR, eyeMark, arms, legs, thrown, tb,
-    rearLight: lightMat, headLight: headMat,
+    rearLight: lightMat, headLight: headMat, number: num,
     camHeight: 1.22, camFwd: 0.1, camLean: 0, eye: new THREE.Vector3(), eyeValid: false,
   };
   root.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
   return root;
 }
 
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _k = new THREE.Vector3(), _e = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _k = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 
 // Grip position in the body frame (follows the steering).
@@ -286,6 +573,7 @@ export function updateBikeMesh(mesh, c) {
     el.y -= 0.06 + 0.04 * tuck; el.z += s * 0.08;
     const a = d.arms[k];
     setLimb(a.up, sh, el); setLimb(a.lo, el, gp);
+    a.elbow.position.copy(el);
     a.hand.position.copy(gp);
   });
   // legs: hip -> knee -> peg; the inside knee goes out toward the road
@@ -297,8 +585,14 @@ export function updateBikeMesh(mesh, c) {
     const knee = _e.set(0.1 - 0.04 * inside, 0.72 - 0.1 * inside, s * (0.2 + 0.32 * inside));
     const L = d.legs[k];
     setLimb(L.up, hj, knee); setLimb(L.lo, knee, peg);
-    L.boot.position.set(peg.x - 0.02, peg.y - 0.02, peg.z + s * 0.02);
-    L.knee.position.set(knee.x + 0.03, knee.y, knee.z + s * 0.04);
+    // boot shaft up the lower shin, toe on the peg
+    setLimb(L.shaft, peg, _f.lerpVectors(peg, knee, 0.5));
+    L.boot.position.set(peg.x + 0.02, peg.y - 0.03, peg.z + s * 0.02);
+    L.toe.position.set(peg.x + 0.1, peg.y - 0.04, peg.z + s * 0.045);
+    L.kneeCap.position.copy(knee);
+    // the slider sits on the outside of the knee, facing the road when hung off
+    L.knee.position.set(knee.x + 0.02, knee.y - 0.01, knee.z + s * 0.065);
+    L.knee.rotation.set(-s * 0.5 * inside, 0, 0);
   }
   // camera helpers
   mesh.updateMatrixWorld(true);

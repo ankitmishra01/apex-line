@@ -4,6 +4,7 @@
 //   cape:       a flat-topped mountain with its cloud "tablecloth", painted terrace houses,
 //               a lighthouse, penguins on the beach, protea bushes and fishing boats.
 import * as THREE from '../vendor/three.module.js';
+import { buildTableMountain, buildRockyHill } from './terrain.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -43,9 +44,7 @@ function southAsia(scene, T, circuit, ctx, upd) {
   const sand = std(0xd9a066), sandDark = std(0xb9824a), white = std(0xf2ece0), saffron = std(0xff9933);
   // --- Hill fort to the west: a rocky hill, crenellated walls, round towers, pavilions ---
   const [fx, fz] = clearSpot(ctx, ctx.minX - 330, ctx.cz, 200);
-  const hill = new THREE.Mesh(new THREE.SphereGeometry(170, 18, 10), std(0x9a7b4f, { flatShading: true }));
-  hill.scale.set(1, 0.32, 0.8); hill.position.set(fx, -6, fz); scene.add(hill);
-  const top = 170 * 0.32 - 8;
+  const { top } = buildRockyHill(scene, fx, fz, 190, 48, 72, 0x9a7b4f, Math.round(fx) & 0xffff);
   const fort = new THREE.Group(); fort.position.set(fx, top, fz); scene.add(fort);
   const W = 110, D = 70, H = 12;
   for (const [x, z, w, d] of [[0, -D / 2, W, 2], [0, D / 2, W, 2], [-W / 2, 0, 2, D], [W / 2, 0, 2, D]]) {
@@ -175,22 +174,31 @@ function southAsia(scene, T, circuit, ctx, upd) {
 
 function cape(scene, T, circuit, ctx, upd, lamps) {
   // --- Flat-topped mountain to the east, a pointed peak beside it, and the cloud "tablecloth" ---
-  const rock = new THREE.MeshLambertMaterial({ color: 0x6d6a5e, fog: false, flatShading: true });
-  const green = new THREE.MeshLambertMaterial({ color: 0x5b6b3f, fog: false, flatShading: true });
   const mx = ctx.maxX + 1500, mz = ctx.cz;
-  const table = new THREE.Mesh(new THREE.CylinderGeometry(560, 820, 620, 7, 1), rock);
-  table.scale.set(0.8, 1, 2.1); table.position.set(mx, 300, mz); scene.add(table);
-  const foot = new THREE.Mesh(new THREE.SphereGeometry(900, 14, 8), green);
-  foot.scale.set(0.9, 0.22, 2.2); foot.position.set(mx - 250, 0, mz); scene.add(foot);
-  const peak = new THREE.Mesh(new THREE.ConeGeometry(330, 560, 7), rock);
-  peak.position.set(mx - 150, 270, mz - 1500); scene.add(peak);
-  const hill = new THREE.Mesh(new THREE.ConeGeometry(300, 320, 7), green);
-  hill.position.set(mx - 380, 150, mz + 1350); scene.add(hill);
-  const clothMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, fog: false });
+  const tm = buildTableMountain(scene, mx, mz);
+  // the "tablecloth": soft cloud lying on the summit and pouring down the cliff face toward the city
+  const puff = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d');
+    for (let k = 0; k < 9; k++) {
+      const x = 64 + rnd(-26, 26), y = 64 + rnd(-14, 14), r = rnd(26, 44);
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const clothMat = new THREE.SpriteMaterial({ map: puff, transparent: true, opacity: 0.9, depthWrite: false, fog: false });
   const cloth = new THREE.Group(); scene.add(cloth);
-  for (let k = 0; k < 18; k++) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(rnd(150, 240), 10, 6), clothMat);
-    b.scale.set(1, 0.28, 1); b.position.set(mx + rnd(-260, 260), 612 + rnd(-6, 14), mz + rnd(-1100, 1100)); cloth.add(b);
+  for (let k = 0; k < 70; k++) {
+    const sp = new THREE.Sprite(clothMat), w = rnd(260, 480);
+    sp.scale.set(w, w * rnd(0.22, 0.32), 1);
+    sp.position.set(mx + rnd(-tm.depth, tm.depth * 0.6), tm.top + rnd(25, 60), mz + rnd(-tm.half + 100, tm.half - 100)); cloth.add(sp);
+  }
+  for (let k = 0; k < 40; k++) {                    // wisps pouring over the western edge
+    const sp = new THREE.Sprite(clothMat), drop = rnd(0, 1), w = rnd(140, 260);
+    sp.scale.set(w * 0.8, w * (0.5 + drop * 0.6), 1);
+    sp.position.set(mx - tm.depth - 60 - drop * 120, tm.top - 10 - drop * 230, mz + rnd(-tm.half + 150, tm.half - 150)); cloth.add(sp);
   }
   upd.push((dt, t) => { cloth.position.x = Math.sin(t * 0.05) * 40; });
 

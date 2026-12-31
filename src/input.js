@@ -19,6 +19,7 @@ export function readInput(dt) {
   const rate = target === 0 ? 6 : 3.2;
   steerRamp += Math.max(-rate * dt, Math.min(rate * dt, target - steerRamp));
   let steer = steerRamp;
+  let fire = any('KeyF', 'KeyE', 'ControlLeft', 'ControlRight') ? 1 : 0;
 
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const p of pads) {
@@ -30,10 +31,11 @@ export function readInput(dt) {
     if (lt > 0.05) brake = Math.max(brake, lt);
     if (p.buttons[0]?.pressed) throttle = 1;
     if (p.buttons[1]?.pressed || p.buttons[2]?.pressed) brake = 1;
+    if (p.buttons[5]?.pressed) fire = 1;
     if (p.buttons[3]?.pressed && !p._cam) pressed.add('KeyC');
     p._cam = p.buttons[3]?.pressed;
   }
-  return { throttle, brake, steer };
+  return { throttle, brake, steer, fire };
 }
 
 // One-shot key presses since the last call (C, P, R, M, Enter...).

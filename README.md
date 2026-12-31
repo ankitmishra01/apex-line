@@ -1,6 +1,6 @@
 # Apex Line
 
-A 3D open-wheel racing game in your browser. Race five computer drivers on six original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
+A 3D open-wheel racing game in your browser. Race five computer drivers on eight original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
 
 **Play it:** https://ankitmishra01.github.io/apex-line/
 
@@ -22,6 +22,10 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 | Red Gum Downs | Australian outback | Wide and very fast |
 
 Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+
+## Arcade guns
+
+Every car carries twin guns with 20 rounds. Hold **F** (or Ctrl, or the right bumper) to fire at the cars ahead. Each round that lands costs the target a little speed, and a burst of six quick hits spins it. The magazine refills every time you cross the start line, so spend it. Shields shrug off bullets, and nobody can fire in the first 4 seconds of a race. The computer drivers shoot too, when a rival is lined up in front of them. A computer car stuck for 3 seconds is put back on the track.
 
 ## Arcade items
 
@@ -49,6 +53,7 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 |---|---|
 | ↑ / W | Throttle |
 | ↓ / S / Space | Brake (hold when stopped to reverse) |
+| F / Ctrl (hold) | Fire the twin guns (Arcade): 20 rounds a lap, refilled when you cross the line |
 | X / Shift | Use your item (Arcade) |
 | ← → / A D | Steer |
 | C | Chase or cockpit camera |
@@ -74,7 +79,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 
 | File | What it does |
 |---|---|
-| `src/circuits.js` | The six circuits: layout points, width, run-off, region, time of day |
+| `src/circuits.js` | The eight circuits: layout points, width, run-off, region, time of day |
 | `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
@@ -82,14 +87,17 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/physics.js` | Arcade car model: engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
-| `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees |
+| `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
+| `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
+| `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
+| `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`.
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`.
 
 ## Tests
 

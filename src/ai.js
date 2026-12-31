@@ -5,7 +5,7 @@
 // wheelspin, drive slower when damaged and recover from spins and barrier hits.
 // Works for any vehicle spec (c.spec: single-seater or superbike). The track's speed profile T.vmax is
 // built for the car; other specs get their own profile from their grip and brakes (speedProfile).
-import { P, maxSteerAt, latLimit, brakeDecel } from './physics.js';
+import { P, maxSteerAt, latLimit, brakeDecel, remount } from './physics.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // Computer drivers keep a little grip in hand for traffic and slides: spec.AI_MARGIN (car 0.985).
@@ -272,4 +272,16 @@ export function aiInput(c, T, drv, cars) {
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
   st.off = off; st.target = target;
   return { throttle, brake, steer };
+}
+
+// Race-control recovery for computer drivers: a car stuck below 2 m/s for `after` seconds (spun into a
+// barrier, pinned in a pile-up) is put back on the track pointing the right way, like the player's R key.
+export function autoRecover(c, T, dt, after = 3) {
+  if (c.finished || (c.fallen || 0) > 0 || (c.air || 0) > 0) { c.stuckT = 0; return false; }
+  c.stuckT = Math.abs(c.v) < 2 ? (c.stuckT || 0) + dt : 0;
+  if (c.stuckT < after) return false;
+  c.stuckT = 0;
+  remount(c, T);
+  c.recoveries = (c.recoveries || 0) + 1;
+  return true;
 }

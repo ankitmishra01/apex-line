@@ -5,6 +5,33 @@ import { locate } from './track.js';
 import { createSky } from './sky.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildBackdrop } from './terrain.js';
+
+// Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
+function palmFronds() {
+  const pos = [], idx = [];
+  const F = 9, SEG = 6;
+  for (let f = 0; f < F; f++) {
+    const a = (f / F) * Math.PI * 2 + (f % 2) * 0.2, ca = Math.cos(a), sa = Math.sin(a);
+    const len = 4.2 + (f % 3) * 0.5, lift = 0.9 - (f % 2) * 0.5;
+    const base = pos.length / 3;
+    for (let k = 0; k <= SEG; k++) {
+      const t = k / SEG, r = len * t, y = lift * Math.sin(t * Math.PI * 0.7) - 2.2 * t * t;
+      const w = 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.15 + 0.05)) + 0.05, fold = 0.25 * w;
+      pos.push(ca * r - sa * w, y - fold, sa * r + ca * w);   // one edge
+      pos.push(ca * r, y + fold * 0.3, sa * r);                // midrib
+      pos.push(ca * r + sa * w, y - fold, sa * r - ca * w);   // other edge
+      if (k > 0) {
+        const p0 = base + (k - 1) * 3, p1 = base + k * 3;
+        idx.push(p0, p0 + 1, p1, p0 + 1, p1 + 1, p1, p0 + 1, p0 + 2, p1 + 1, p0 + 2, p1 + 2, p1 + 1);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -12,7 +39,7 @@ function canvasTex(w, h, draw, repeat = true) {
   const t = new THREE.CanvasTexture(c);
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 
@@ -95,12 +122,37 @@ export function buildWorld(scene, T, circuit, theme) {
   const sky = createSky(scene, theme);
 
   // Ground
-  const groundTex = canvasTex(256, 256, (c, w, h) => noise(c, w, h, theme.ground, theme.groundSpread, 9000));
+  const groundTex = canvasTex(512, 512, (c, w, h) => {
+    noise(c, w, h, theme.ground, theme.groundSpread, 30000);
+    // soft light and dark patches so the ground does not read as one flat colour
+    for (let i = 0; i < 60; i++) {
+      const x = Math.random() * w, y = Math.random() * h, r = rnd(20, 70), dark = Math.random() < 0.5;
+      const gr = c.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, dark ? 'rgba(0,0,0,.10)' : 'rgba(255,255,230,.08)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = gr; for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) c.fillRect(x - r + ox, y - r + oy, r * 2, r * 2);
+    }
+    // short blade strokes
+    for (let i = 0; i < 5000; i++) {
+      const x = Math.random() * w, y = Math.random() * h, v = Math.random() < 0.5 ? 0 : 255;
+      c.strokeStyle = `rgba(${v},${v},${v},${rnd(0.04, 0.1)})`; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + rnd(-1.5, 1.5), y - rnd(2, 5)); c.stroke();
+    }
+  });
   const G = span + 5200;
   groundTex.repeat.set(G / 20, G / 20);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(G, G),
+  // the ground stops at the shoreline so it never fights the water for depth far away
+  let gx0 = cx - G / 2, gx1 = cx + G / 2, gz0 = cz - G / 2, gz1 = cz + G / 2;
+  if (circuit.waterSide && theme.water) {
+    const edge = WALL + 70 + 0.5;
+    if (circuit.waterSide === 'east') gx1 = maxX + edge;
+    if (circuit.waterSide === 'west') gx0 = minX - edge;
+    if (circuit.waterSide === 'south') gz1 = maxZ + edge;
+    if (circuit.waterSide === 'north') gz0 = minZ - edge;
+  }
+  groundTex.repeat.set((gx1 - gx0) / 20, (gz1 - gz0) / 20);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(gx1 - gx0, gz1 - gz0),
     new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.08, cz);
+  ground.rotation.x = -Math.PI / 2; ground.position.set((gx0 + gx1) / 2, -0.08, (gz0 + gz1) / 2);
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -139,8 +191,17 @@ export function buildWorld(scene, T, circuit, theme) {
   }
 
   // Asphalt with white edge lines
-  const asphalt = canvasTex(256, 256, (c, w, h) => {
-    noise(c, w, h, theme.street ? '#34363a' : '#3a3c40', 60, 14000);
+  const asphalt = canvasTex(512, 512, (c, w, h) => {
+    noise(c, w, h, theme.street ? '#34363a' : '#3a3c40', 60, 56000);
+    // aggregate glints, sealed cracks and patch repairs
+    for (let i = 0; i < 2500; i++) { c.fillStyle = `rgba(255,255,255,${rnd(0.05, 0.16)})`; c.fillRect(Math.random() * w, Math.random() * h, 1, 1); }
+    c.strokeStyle = 'rgba(10,10,12,.45)'; c.lineWidth = 1.5;
+    for (let i = 0; i < 7; i++) { let x = rnd(30, w - 30), y = Math.random() * h; c.beginPath(); c.moveTo(x, y); for (let k = 0; k < 6; k++) { x += rnd(-12, 12); y += rnd(6, 18); c.lineTo(x, y); } c.stroke(); }
+    for (let i = 0; i < 4; i++) { c.fillStyle = 'rgba(0,0,0,.10)'; c.fillRect(rnd(40, w - 120), Math.random() * h, rnd(40, 90), rnd(30, 80)); }
+    // darker rubbered band down the middle where cars run
+    const gr = c.createLinearGradient(0, 0, w, 0);
+    gr.addColorStop(0.2, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,.16)'); gr.addColorStop(0.8, 'rgba(0,0,0,0)');
+    c.fillStyle = gr; c.fillRect(0, 0, w, h);
     c.fillStyle = '#e9e9e9';
     c.fillRect(0, 0, 9, h); c.fillRect(w - 9, 0, 9, h);
   });
@@ -360,37 +421,11 @@ export function buildWorld(scene, T, circuit, theme) {
     }
   }
 
-  // Far backdrop: mountains, dunes, hills or mesas on a ring around the circuit
+  // Far backdrop: sculpted mountains, dunes, hills or mesas on a ring around the circuit
   const bd = theme.backdrop;
   if (bd.kind !== 'skyline') {
-    const R0 = span * 0.5 + 1100;
-    const mat = new THREE.MeshLambertMaterial({ color: bd.color, fog: false });
-    const snowMat = new THREE.MeshLambertMaterial({ color: 0xf4f7fb, fog: false });
-    for (let k = 0; k < 46; k++) {
-      const a = (k / 46) * Math.PI * 2 + rnd(-0.05, 0.05), r = R0 + rnd(0, 700);
-      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
-      if (circuit.waterSide === 'south' && Math.sin(a) > 0.35) continue;
-      if (circuit.waterSide === 'north' && Math.sin(a) < -0.35) continue;
-      if (circuit.waterSide === 'east' && Math.cos(a) > 0.35) continue;
-      if (circuit.waterSide === 'west' && Math.cos(a) < -0.35) continue;
-      let m;
-      if (bd.kind === 'mountains') {
-        const h = rnd(260, 720), rad = rnd(380, 760);
-        m = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 7), mat); m.position.set(x, h / 2 - 5, z);
-        if (bd.snow && h > 420) {
-          const cap = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.3, h * 0.3, 7), snowMat);
-          cap.position.set(x, h - h * 0.15 - 4, z); scene.add(cap);
-        }
-      } else if (bd.kind === 'mesas') {
-        const h = rnd(70, 200), rad = rnd(150, 420);
-        m = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.8, rad, h, 9), mat); m.position.set(x, h / 2 - 2, z);
-      } else {
-        const h = bd.kind === 'dunes' ? rnd(40, 120) : rnd(80, 260), rad = rnd(300, 700);
-        m = new THREE.Mesh(new THREE.SphereGeometry(rad, 14, 8), mat);
-        m.scale.set(1, h / rad, 1.3); m.position.set(x, -5, z);
-      }
-      m.rotation.y = Math.random() * 6; scene.add(m);
-    }
+    buildBackdrop(scene, { kind: bd.kind, color: bd.color, snow: bd.snow, cx, cz, span, waterSide: circuit.waterSide,
+      seed: Math.round(T.L) ^ 0x5bd1 });
   }
 
   // Trees or palms, kept well clear of the circuit
@@ -400,13 +435,13 @@ export function buildWorld(scene, T, circuit, theme) {
   const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6);
   let leafGeo, leafY;
   if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
-  else if (tr.kind === 'palm') { leafGeo = new THREE.ConeGeometry(3.4, 1.6, 7); leafGeo.rotateX(Math.PI); leafY = trunkH + 0.4; }
+  else if (tr.kind === 'palm') { leafGeo = palmFronds(); leafY = trunkH; }
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
   else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
   else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
   else { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafY = trunkH + 2.6; }
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
-  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), N);
+  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }), N);
   leaves.castShadow = true;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color();
   const region = span * 0.5 + 450;
@@ -428,7 +463,58 @@ export function buildWorld(scene, T, circuit, theme) {
     placed++;
   }
   trunks.count = leaves.count = placed;
+  trunks.castShadow = true;
   scene.add(trunks, leaves);
+  // a second, smaller clump on broadleaf trees so canopies are lumpy, not single balls
+  if (tr.kind !== 'pine' && tr.kind !== 'palm' && tr.kind !== 'umbrella') {
+    const leaves2 = new THREE.InstancedMesh(leafGeo, leaves.material, placed);
+    const mm = new THREE.Matrix4(), pp = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3();
+    for (let k = 0; k < placed; k++) {
+      trunks.getMatrixAt(k, mm); mm.decompose(pp, qq, ss);
+      const tsc = ss.x, a = Math.random() * 6.283, off = 2.2 * tsc;
+      pp.set(pp.x + Math.cos(a) * off, (leafY - 0.8) * tsc, pp.z + Math.sin(a) * off);
+      ss.setScalar(tsc * rnd(0.55, 0.75));
+      mm.compose(pp, qq, ss); leaves2.setMatrixAt(k, mm);
+      leaves.getColorAt(k, col); leaves2.setColorAt(k, col.offsetHSL(0, 0, -0.05));
+    }
+    leaves2.castShadow = true; scene.add(leaves2);
+  }
+
+  // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
+  if (!theme.street) {
+    const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5); tuftGeo.translate(0, 0.4, 0);
+    const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
+    const NT = 6000, NS = 700;
+    const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), NT);
+    const stones = new THREE.InstancedMesh(stoneGeo, new THREE.MeshStandardMaterial({ color: 0x8a8680, roughness: 0.95, flatShading: true }), NS);
+    const gcol = new THREE.Color(theme.ground);
+    let nt = 0, ns = 0, tries2 = 0;
+    while ((nt < NT || ns < NS) && tries2 < 60000) {
+      tries2++;
+      const i = Math.floor(Math.random() * T.n), side = Math.random() < 0.5 ? -1 : 1, lat = side * (WALL + rnd(1.5, 55));
+      const x = T.px[i] + T.nx[i] * lat + rnd(-3, 3), z = T.pz[i] + T.nz[i] * lat + rnd(-3, 3);
+      if (clearance(T, x, z) < WALL + 1.2) continue;
+      if (circuit.waterSide === 'south' && z > maxZ + WALL + 50) continue;
+      if (circuit.waterSide === 'north' && z < minZ - WALL - 50) continue;
+      if (circuit.waterSide === 'east' && x > maxX + WALL + 50) continue;
+      if (circuit.waterSide === 'west' && x < minX - WALL - 50) continue;
+      q.setFromAxisAngle(p3.set(0, 1, 0), Math.random() * 6);
+      if (nt < NT && (ns >= NS || Math.random() < 0.9)) {
+        const sc = rnd(0.6, 1.5); sc3.set(sc * rnd(0.8, 1.3), sc, sc * rnd(0.8, 1.3));
+        m4.compose(p3.set(x, -0.05, z), q, sc3); tufts.setMatrixAt(nt, m4);
+        tufts.setColorAt(nt, col.copy(gcol).offsetHSL(rnd(-0.02, 0.03), rnd(-0.05, 0.1), rnd(-0.1, 0.06)));
+        nt++;
+      } else if (ns < NS) {
+        const sc = rnd(0.5, 1.8); sc3.set(sc, sc, sc);
+        m4.compose(p3.set(x, 0, z), q, sc3); stones.setMatrixAt(ns, m4);
+        stones.setColorAt(ns, col.setHex(0x8a8680).offsetHSL(0, 0, rnd(-0.12, 0.08)));
+        ns++;
+      }
+    }
+    tufts.count = nt; stones.count = ns;
+    stones.castShadow = true;
+    scene.add(tufts, stones);
+  }
 
   let excite = 0.25;
   function update(dt, focus) {
