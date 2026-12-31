@@ -5,6 +5,7 @@ import { buildTrack } from '../src/track.js';
 import { makeCar, stepCar, collideCars } from '../src/physics.js';
 import { aiInput, autoRecover } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 import { createWeather } from '../src/weather.js';
 
 let fails = 0;
@@ -12,9 +13,9 @@ const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (
 const dt = 1 / 120;
 
 function race(T, kind, LAPS, weather) {
-  const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+  const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
   const cars = skills.map((skill, k) => {
-    const c = makeCar(T, (T.n - 6 - k * 4) % T.n, k % 2 ? 3.5 : -3.5, kind);
+    const g = gridSlot(T, k), c = makeCar(T, g.i, g.lat, kind);
     return Object.assign(c, { drv: { skill, lane: 0 }, laps: -1, chk: true, prevS: c.s, lapTimes: [], lapStart: 0, grassT: 0, finished: false, spins: 0 });
   });
   T.wet = weather?.wet || 0; T.lineDry = weather?.lineDry || 0;
@@ -44,7 +45,7 @@ function race(T, kind, LAPS, weather) {
   return cars;
 }
 
-console.log('== Full wet vs dry, 6 AI cars and 6 AI bikes, 2 laps');
+console.log(`== Full wet vs dry, ${GRID_SLOTS} AI cars and ${GRID_SLOTS} AI bikes, 2 laps`);
 for (const circ of CIRCUITS.slice(0, 4)) {
   for (const kind of ['car', 'bike']) {
     const T = buildTrack(circ.layout, circ);
@@ -54,7 +55,7 @@ for (const circ of CIRCUITS.slice(0, 4)) {
     const grass = Math.max(...wet.map((c) => c.grassT));
     console.log(`  ${circ.name.padEnd(15)} ${kind.padEnd(4)} dry ${dry.best.toFixed(2)} s  wet ${wet.best.toFixed(2)} s  (+${(slower * 100).toFixed(1)}%)  worst grass ${grass.toFixed(1)} s  recoveries ${wet.reduce((a, c) => a + (c.recoveries || 0), 0)}`);
     check(slower > 0.06 && slower < 0.25, `${circ.id} ${kind}: wet laps ${(slower * 100).toFixed(1)}% slower (6-25%)`);
-    check(wet.every((c) => c.laps >= 2), `${circ.id} ${kind}: all 6 finish in the wet`);
+    check(wet.every((c) => c.laps >= 2), `${circ.id} ${kind}: all ${GRID_SLOTS} finish in the wet`);
     check(grass < 6, `${circ.id} ${kind}: AI keeps it on the road in the wet (worst grass ${grass.toFixed(1)} s)`);
   }
 }
@@ -95,8 +96,12 @@ console.log('\n== A shower arrives mid-race and hits everyone');
   const startEv = cars.events.find((e) => e[0] === 'rain');
   console.log(`  seed ${seed}: rain at ${startEv ? startEv[1].toFixed(0) : '-'} s of ${cars.t.toFixed(0)} s`);
   check(!!startEv && startEv[1] > 10, 'rain starts after the start');
-  const slowedAll = cars.every((c) => c.lapTimes.length >= 3 && c.lapTimes[2] > c.lapTimes[0] * 1.03);
-  check(slowedAll, `every car's last lap is slower than its first (${cars.map((c) => (c.lapTimes[2] / c.lapTimes[0]).toFixed(2)).join(', ')})`);
+  // Compare each car's last lap with the same car's last lap in a dry race from the same grid slot (with a
+  // full grid the first lap is slowed by traffic, and the back of the grid is already into the shower).
+  const dry = race(T, 'car', 3);
+  const ratio = (c, k) => c.lapTimes[2] / dry[k].lapTimes[2];
+  const slowedAll = cars.every((c, k) => c.lapTimes.length >= 3 && dry[k].lapTimes.length >= 3 && ratio(c, k) > 1.03);
+  check(slowedAll, `every car's last lap is slower than in the dry (${cars.map((c, k) => ratio(c, k).toFixed(2)).join(', ')})`);
 }
 
 console.log(fails ? `\n${fails} weather check(s) FAILED` : '\nAll weather checks passed');
