@@ -1,8 +1,9 @@
 // Post-processing in core three.js only: the scene renders into a linear HDR target, then
 //   bright pass -> blurred mip chain (bloom) -> composite (bloom, speed blur, colour grade, vignette,
 //   ACES tone mapping, sRGB) -> FXAA to the screen.
-// Levels: 'low' bypasses everything (plain renderer.render); 'medium' = bloom + grade + FXAA;
-// 'high' adds MSAA on the scene target, a 5th bloom level and the speed blur.
+// Levels: 'low' bypasses everything (plain renderer.render); 'medium' = depth-only ambient occlusion (6 tap
+// pairs, half size) + bloom + grade + FXAA; 'high' adds MSAA on the scene target, 10 AO pairs, a 5th bloom
+// level and the speed blur.
 import * as THREE from '../vendor/three.module.js';
 
 const VERT = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -31,7 +32,8 @@ void main() {
 }`;
 
 const COMPOSITE = `
-uniform sampler2D tScene, tB0, tB1, tB2, tB3, tB4;
+uniform sampler2D tScene, tB0, tB1, tB2, tB3, tB4, tAO;
+uniform float uAO;
 uniform float uBloom, uExposure, uBlur, uVig, uSat, uTime, uRain;
 uniform vec2 uAspect;
 uniform vec3 uLift, uGamma, uGain;
@@ -44,6 +46,35 @@ vec3 aces(vec3 color) {
   color *= uExposure / 0.6;
   color = IN * color; color = RRTAndODTFit(color); color = OUT * color;
   return clamp(color, 0.0, 1.0);
+}
+// AgX (Troy Sobotka's filmic view transform), as in three.js's tonemapping_pars_fragment (MIT), plus a
+// gentle "punchy" saturation so it keeps colour: highlights roll off to white instead of ACES's hue skews
+// (orange paint going salmon, skies going cyan), and shadows keep detail.
+#ifdef TONE_AGX
+const mat3 REC2020_TO_SRGB = mat3(vec3(1.6605, -0.1246, -0.0182), vec3(-0.5876, 1.1329, -0.1006), vec3(-0.0728, -0.0083, 1.1187));
+const mat3 SRGB_TO_REC2020 = mat3(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
+vec3 agxContrast(vec3 x) { vec3 x2 = x * x, x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232; }
+vec3 agx(vec3 color) {
+  const mat3 INSET = mat3(vec3(0.856627153315983, 0.137318972929847, 0.11189821299995), vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903), vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+  const mat3 OUTSET = mat3(vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826), vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294), vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+  color *= uExposure * AGX_GAIN;
+  color = INSET * (SRGB_TO_REC2020 * color);
+  color = clamp((log2(max(color, 1e-10)) + 12.47393) / 16.5, 0.0, 1.0);
+  color = OUTSET * agxContrast(color);
+  color = REC2020_TO_SRGB * pow(max(vec3(0.0), color), vec3(2.2));
+  // contrast (a power curve, like Blender's "Punchy" look) and a little saturation back
+  color = pow(clamp(color, 0.0, 1.0), vec3(1.4));
+  float l = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  return clamp(mix(vec3(l), color, 1.15), 0.0, 1.0);
+}
+#endif
+vec3 tonemap(vec3 c) {
+#ifdef TONE_AGX
+  return agx(c);
+#else
+  return aces(c);
+#endif
 }
 vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -83,11 +114,12 @@ void main() {
     for (int k = 1; k < 8; k++) acc += texture2D(tScene, vUv - st * (float(k) + j)).rgb;
     c = acc / 8.0;
   }
+  if (uAO > 0.0) c *= mix(1.0, texture2D(tAO, vUv).r, scenePx);
   vec3 b = texture2D(tB0, vUv).rgb * 0.30 + texture2D(tB1, vUv).rgb * 0.26 + texture2D(tB2, vUv).rgb * 0.20
          + texture2D(tB3, vUv).rgb * 0.14 + texture2D(tB4, vUv).rgb * 0.10;
   vec3 bl = b * uBloom;
-  vec3 lit = toSRGB(aces(c + bl));
-  vec3 sky = clamp(c, 0.0, 1.0) + toSRGB(aces(bl)) * 0.8;
+  vec3 lit = toSRGB(tonemap(c + bl));
+  vec3 sky = clamp(c, 0.0, 1.0) + toSRGB(tonemap(bl)) * 0.8;
   c = mix(sky, lit, scenePx);
   // colour grade (lift / gamma / gain, saturation) in display space
   c = uGain * (c + uLift * (1.0 - c));
@@ -101,6 +133,39 @@ void main() {
   c = clamp(c, 0.0, 1.0);
   c += (hash(vUv * 1931.0 + uTime) - 0.5) / 255.0;   // dither against banding
   gl_FragColor = vec4(c, 1.0);
+}`;
+
+// Ambient occlusion from depth alone, at half resolution (Medium/High). For each pair of opposite taps the
+// inverse view depths of a plane are linear in screen space, so (1/z1 + 1/z2)/2 - 1/z0 is zero on any flat
+// surface (no grey ground at grazing angles) and positive in creases: under and around cars, at the foot of
+// walls, kerbs, barriers, tyre stacks and people. Pairs with a big depth jump (a silhouette against something
+// far behind) are faded out so nothing gets a dark halo. Fades away by ~120 m.
+const AO = `
+#include <packing>
+uniform sampler2D tDepth; uniform float uNear, uFar, uProjY, uAspect, uRadius, uStrength; uniform vec2 uRes;
+varying vec2 vUv;
+float vz(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, uNear, uFar); }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main() {
+  float z0 = vz(vUv);
+  if (z0 > 160.0) { gl_FragColor = vec4(1.0); return; }
+  float rPx = clamp(uRadius * uProjY / z0 * 0.5 * uRes.y, 2.0, 0.09 * uRes.y);
+  float a0 = hash(floor(vUv * uRes)) * 6.2832;
+  float occ = 0.0, wsum = 0.0;
+  for (int i = 0; i < AO_PAIRS; i++) {
+    float fi = (float(i) + 0.5) / float(AO_PAIRS);
+    float a = a0 + float(i) * 2.39996;
+    vec2 d = vec2(cos(a), sin(a)) * rPx * sqrt(fi) / uRes;
+    float z1 = vz(vUv + d), z2 = vz(vUv - d);
+    float zp = 2.0 / (1.0 / z1 + 1.0 / z2);        // depth of the chord's midpoint along this ray
+    float dz = z0 - zp;                              // > 0: the neighbours stand in front: a crease
+    float range = uRadius * 2.5;
+    float w = (1.0 - smoothstep(range, range * 2.0, abs(z1 - z0))) * (1.0 - smoothstep(range, range * 2.0, abs(z2 - z0)));
+    occ += w * smoothstep(0.01 + 0.0004 * z0, uRadius * 0.6, dz);
+    wsum += 1.0;
+  }
+  float ao = 1.0 - uStrength * occ / wsum * (1.0 - smoothstep(60.0, 150.0, z0));
+  gl_FragColor = vec4(vec3(ao), 1.0);
 }`;
 
 // FXAA 3.11 (console-quality variant), on display-space input
@@ -143,8 +208,12 @@ export class Post {
       tScene: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tB3: { value: null }, tB4: { value: null },
       uBloom: { value: 0.55 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uVig: { value: 0.28 }, uSat: { value: 1.06 }, uTime: { value: 0 }, uRain: { value: 0 }, uAspect: { value: new THREE.Vector2(1, 1) },
       uLift: { value: new THREE.Vector3() }, uGamma: { value: new THREE.Vector3(1, 1, 1) }, uGain: { value: new THREE.Vector3(1, 1, 1) },
-      uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+      uCenter: { value: new THREE.Vector2(0.5, 0.5) }, tAO: { value: null }, uAO: { value: 0 },
     });
+    this.aoPairs = 0;
+    // tone curve: AgX by default; ?tone=aces keeps the old curve (for comparisons)
+    const tone = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('tone')) || 'agx';
+    this.mComp.defines = tone === 'aces' ? {} : { TONE_AGX: '', AGX_GAIN: '2.0' };
     this.mFxaa = mk(FXAA, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
     this.grade = { ...DEFAULT_GRADE };
     this.night = 0;
@@ -169,7 +238,9 @@ export class Post {
 
   _free() {
     if (!this.targets) return;
+    this.targets.scene.depthTexture?.dispose();
     this.targets.scene.dispose(); this.targets.ldr.dispose();
+    if (this.targets.ao) { this.targets.ao.a.dispose(); this.targets.ao.b.dispose(); }
     for (const t of this.targets.bloom) { t.a.dispose(); t.b.dispose(); }
     this.targets = null;
   }
@@ -182,6 +253,21 @@ export class Post {
     this._free();
     const opt = { type: THREE.HalfFloatType, depthBuffer: false, colorSpace: THREE.LinearSRGBColorSpace, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     const scene = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.level === 'high' ? 4 : 0, colorSpace: THREE.LinearSRGBColorSpace });
+    // depth for the ambient occlusion pass, and two half-size targets for AO + its blur
+    let ao = null;
+    if (this.level === 'medium' || this.level === 'high') {
+      scene.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+      const aw = Math.max(1, w >> 1), ah = Math.max(1, h >> 1);
+      const o8 = { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+      ao = { a: new THREE.WebGLRenderTarget(aw, ah, o8), b: new THREE.WebGLRenderTarget(aw, ah, o8), w: aw, h: ah };
+      const pairs = this.level === 'high' ? 10 : 6;
+      if (pairs !== this.aoPairs) {
+        this.aoPairs = pairs;
+        this.mAO?.dispose();
+        this.mAO = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: AO.replace(/AO_PAIRS/g, String(pairs)), depthTest: false, depthWrite: false, toneMapped: false,
+          uniforms: { tDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 7000 }, uProjY: { value: 1 }, uAspect: { value: 1 }, uRadius: { value: 0.9 }, uStrength: { value: 0.75 }, uRes: { value: new THREE.Vector2() } } });
+      }
+    }
     const ldr = new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     const n = this.level === 'high' ? 5 : 4;
     const bloom = [];
@@ -189,7 +275,7 @@ export class Post {
       const bw = Math.max(1, Math.round(w / 2 ** (k + 1))), bh = Math.max(1, Math.round(h / 2 ** (k + 1)));
       bloom.push({ a: new THREE.WebGLRenderTarget(bw, bh, opt), b: new THREE.WebGLRenderTarget(bw, bh, opt), w: bw, h: bh });
     }
-    this.targets = { w, h, scene, ldr, bloom };
+    this.targets = { w, h, scene, ldr, bloom, ao };
   }
 
   _pass(mat, target) {
@@ -206,6 +292,17 @@ export class Post {
     const T = this.targets;
     r.setRenderTarget(T.scene);
     r.render(scene, camera);
+    const u = this.mComp.uniforms;
+    if (T.ao) {
+      const A = this.mAO.uniforms;
+      A.tDepth.value = T.scene.depthTexture;
+      A.uNear.value = camera.near; A.uFar.value = camera.far; A.uProjY.value = camera.projectionMatrix.elements[5];
+      A.uRes.value.set(T.ao.w, T.ao.h);
+      this._pass(this.mAO, T.ao.a);
+      this.mBlur.uniforms.tSrc.value = T.ao.a.texture; this.mBlur.uniforms.uDir.value.set(1 / T.ao.w, 0); this._pass(this.mBlur, T.ao.b);
+      this.mBlur.uniforms.tSrc.value = T.ao.b.texture; this.mBlur.uniforms.uDir.value.set(0, 1 / T.ao.h); this._pass(this.mBlur, T.ao.a);
+      u.tAO.value = T.ao.a.texture; u.uAO.value = 1;
+    } else u.uAO.value = 0;
     // bloom: bright pass into level 0, then blur; each next level blurs the previous one, downsampled
     const thr = this.grade.threshold * (1 - 0.2 * this.night);
     this.mBright.uniforms.uThreshold.value = thr;
@@ -218,11 +315,11 @@ export class Post {
       this.mBlur.uniforms.tSrc.value = L.b.texture; this.mBlur.uniforms.uDir.value.set(0, 1 / L.h); this._pass(this.mBlur, L.a);
       src = L.a;
     });
-    const u = this.mComp.uniforms;
     u.tScene.value = T.scene.texture;
     ['tB0', 'tB1', 'tB2', 'tB3', 'tB4'].forEach((k, i) => (u[k].value = (T.bloom[i] || T.bloom[T.bloom.length - 1]).a.texture));
     u.uBloom.value = this.grade.bloom * (1 + 0.4 * this.night);
-    u.uExposure.value = r.toneMappingExposure;
+    // exposure: the eye opens up a little after dark (floodlit scenes keep their contrast)
+    u.uExposure.value = r.toneMappingExposure * (1 + 0.22 * this.night);
     this.speedBlur += ((this.level === 'high' ? speed : 0) - this.speedBlur) * 0.1;
     u.uBlur.value = this.speedBlur;
     u.uTime.value = t % 100;

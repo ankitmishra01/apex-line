@@ -29,20 +29,27 @@ export function createSkids(scene, max = 4000) {
   geo.setAttribute('skid', infoAttr);
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   const uTime = { value: 0 };
-  const mat = new THREE.MeshBasicMaterial({ color: 0x060606, transparent: true, opacity: 0.6, depthWrite: false,
+  const mat = new THREE.MeshBasicMaterial({ color: 0x060606, transparent: true, opacity: 0.72, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSkidTime = uTime;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 skid;\nuniform float uSkidTime;\nvarying float vSkid;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 skid;\nuniform float uSkidTime;\nvarying float vSkid;\nvarying vec2 vAcross;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vAcross = vec2(float(gl_VertexID % 2), position.x * 0.37 + position.z * 0.53);   // 0..1 across; along (m)
         float age = uSkidTime - skid.x;
         vSkid = skid.y * clamp(1.0 - age / ${FADE.toFixed(1)}, 0.0, 1.0) * clamp(age * 4.0 + 0.6, 0.0, 1.0);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vSkid;')
-      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= vSkid;');
+      .replace('#include <common>', '#include <common>\nvarying float vSkid;\nvarying vec2 vAcross;')
+      // rubber laid by a tyre: soft edges, darker shoulders, faint lengthwise tread grooves, uneven along its length
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        float x = vAcross.x;
+        float edge = smoothstep(0.0, 0.2, x) * smoothstep(1.0, 0.8, x);
+        float tread = 0.8 + 0.2 * smoothstep(0.2, 0.6, abs(sin(x * 15.7)));
+        float along = 0.82 + 0.18 * sin(vAcross.y * 2.3 + sin(vAcross.y * 0.7) * 3.0);
+        gl_FragColor.a *= vSkid * edge * tread * along;`);
   };
-  mat.customProgramCacheKey = () => 'skids-v1';
+  mat.customProgramCacheKey = () => 'skids-v2';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 3;
