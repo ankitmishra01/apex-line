@@ -215,6 +215,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
   const df = distField(T, cx, cz, span * 0.5 + 1200, 30);
   const free = (x, z, r) => df(x, z) > WALL + r;
   const ground = ctx.ground;
+  const HEAD = Math.atan2(T.tz[0], T.tx[0]);       // start-straight direction: big landmarks go where the grid looks
   const gMat = ground.material;
   const setGround = (tex, extra = {}) => {
     const rep = gMat.map ? gMat.map.repeat.clone() : new THREE.Vector2(100, 100);
@@ -334,7 +335,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     }
     // the shield volcano: a vast, gentle cone with a caldera, far beyond the circuit
     {
-      const a = Math.atan2(-0.4, -1), dist = span * 0.5 + 4600, vx = cx + Math.cos(a) * dist, vz = cz + Math.sin(a) * dist;
+      const a = HEAD + 0.32, dist = span * 0.5 + 4600, vx = cx + Math.cos(a) * dist, vz = cz + Math.sin(a) * dist;
       const prof = [];
       for (let k = 0; k <= 24; k++) { const t = k / 24; prof.push(new THREE.Vector2(3600 * (1 - t) + 380 * t, 1350 * Math.pow(Math.sin(t * Math.PI / 2), 1.6))); }
       prof.push(new THREE.Vector2(330, 1250), new THREE.Vector2(0, 1230));
@@ -540,7 +541,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     {
       const em = [];
       for (let k = 0; k < 3; k++) {
-        const a = -0.6 + k * 2.2 + rnd(-0.3, 0.3), d = span * 0.5 + rnd(1800, 3000), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+        const a = HEAD - 0.25 + k * 2.1 + rnd(-0.15, 0.15), d = span * 0.5 + rnd(1800, 3000), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
         const hgt = rnd(500, 900), rad = hgt * 2.2;
         const geo = new THREE.LatheGeometry([new THREE.Vector2(rad, 0), new THREE.Vector2(rad * 0.45, hgt * 0.6), new THREE.Vector2(rad * 0.12, hgt), new THREE.Vector2(rad * 0.08, hgt * 0.93)], 28);
         const m = new THREE.Mesh(geo, std(0x161212, { flatShading: true })); m.position.set(x, -10, z); scene.add(m);
@@ -599,21 +600,21 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
         emissive: 0xffffff, emissiveIntensity: 0.35, depthWrite: true });
       useSkyEnv(mat, 1.5);
       mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor.rgb;'); };
-      const n = lo ? 320 : hi ? 1000 : 650;
+      const n = lo ? 480 : hi ? 1200 : 800;
       const inst = new THREE.InstancedMesh(merged, mat, n);
       const COLS = [0xb070ff, 0x60f0e0, 0xff80d0, 0x80b0ff, 0xd0a0ff, 0x40d8c0];
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
       let k = 0;
       const clusters = [];
-      for (let t = 0; t < 2000 && clusters.length < (lo ? 40 : 80); t++) {
-        const i = Math.floor(Math.random() * T.n), side = Math.random() < 0.5 ? -1 : 1, lat = side * (WALL + rnd(18, 380));
+      for (let t = 0; t < 3000 && clusters.length < (lo ? 60 : 110); t++) {
+        const i = Math.floor(Math.random() * T.n), side = Math.random() < 0.5 ? -1 : 1, lat = side * (WALL + (Math.random() < 0.6 ? rnd(14, 120) : rnd(120, 420)));
         const x = T.px[i] + T.nx[i] * lat, z = T.pz[i] + T.nz[i] * lat;
-        if (free(x, z, 16)) clusters.push([x, z, Math.random() < 0.12 ? 1 : 0]);
+        if (free(x, z, 16)) clusters.push([x, z, Math.random() < 0.22 ? 1 : 0]);
       }
       for (const [x0, z0, giant] of clusters) {
         const cnt = giant ? 5 : Math.round(rnd(4, 10)), base = pick(COLS);
         for (let j = 0; j < cnt && k < n; j++) {
-          const r = giant ? rnd(3, 6) : rnd(0.4, 2.2), hgt = giant ? rnd(40, 95) : r * rnd(4, 12);
+          const r = giant ? rnd(3.5, 8) : rnd(0.6, 2.8), hgt = giant ? rnd(45, 110) : r * rnd(5, 14);
           const x = x0 + rnd(-6, 6) * (giant ? 2 : 1), z = z0 + rnd(-6, 6) * (giant ? 2 : 1);
           if (!free(x, z, 6 + r + hgt * 0.15)) continue;
           q.setFromEuler(new THREE.Euler(rnd(-0.35, 0.35), rnd(0, 6), rnd(-0.35, 0.35)));
@@ -628,7 +629,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     // glowing plants: stalks with luminous bulbs and fronds
     {
       const stalk = new THREE.CylinderGeometry(0.05, 0.09, 1, 5); stalk.translate(0, 0.5, 0);
-      const bulb = new THREE.SphereGeometry(0.28, 7, 5); bulb.scale(1, 1.3, 1); bulb.translate(0, 1.05, 0);
+      const bulb = new THREE.IcosahedronGeometry(0.28, 0); bulb.scale(1, 1.3, 1); bulb.translate(0, 1.05, 0);
       const n = lo ? 300 : 900;
       const sInst = new THREE.InstancedMesh(stalk, std(0x2a4a48), n);
       const bInst = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ color: 0xffffff }), n);
@@ -650,7 +651,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     // floating rocks drifting and bobbing overhead, some crowned with crystals
     {
       const rocks = [];
-      const mat = std(0x4a4060, { flatShading: true });
+      const mat = std(0x8a78b0, { flatShading: true, emissive: 0x2a1a48, emissiveIntensity: 1 });
       for (let k = 0; k < (lo ? 10 : 22); k++) {
         const a = rnd(0, 6.28), r = rnd(span * 0.1, span * 0.5 + 500), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
         const sz = rnd(6, 30), m = new THREE.Mesh(rockGeo(sz, 1, seed + k, 0.6), mat);
@@ -684,7 +685,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
       blotches(g, w, h, 10, 'rgba(0,0,0,.12)', 20, 60);
     });
     plates.repeat.set((dx1 - dx0) / 24, (dz1 - dz0) / 24);
-    gMat.map = plates; gMat.roughness = 0.55; gMat.metalness = 0.5; gMat.needsUpdate = true;
+    gMat.map = plates; gMat.roughness = 0.6; gMat.metalness = 0.15; gMat.needsUpdate = true;
     // deck edge: a raised rim with a light strip, and the hull dropping away below it
     {
       const rim = std(0x3a3f48, { metalness: 0.6, roughness: 0.45 });
@@ -695,7 +696,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
         const s = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.12, d + 0.1), strip); s.position.set(x, 1.62, z); scene.add(s);
         const hull = new THREE.Mesh(new THREE.BoxGeometry(w, 60, d), std(0x23262c, { metalness: 0.5 })); hull.position.set(x, -30, z); scene.add(hull);
       }
-      const under = new THREE.Mesh(new THREE.BoxGeometry(W, 2, Hh), std(0x1a1c20, { metalness: 0.5 })); under.position.set(mx, -1.2, mz); scene.add(under);
+      const under = new THREE.Mesh(new THREE.BoxGeometry(W, 2, Hh), std(0x1a1c20, { metalness: 0.5 })); under.position.set(mx, -4, mz);   // well below the deck: the ground's polygon offset must not lose to it scene.add(under);
     }
     // neon light strips along the top of the barriers, alternating colours by sector
     {
@@ -867,7 +868,7 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     // nearby asteroids drifting slowly across the starfield
     {
       const rocks = [];
-      const mat = std(0x7a7068, { flatShading: true, roughness: 1 });
+      const mat = std(0xa49888, { flatShading: true, roughness: 1 });
       for (let k = 0; k < (lo ? 7 : 14); k++) {
         const az = rnd(0, 6.28), el = rnd(0.08, 0.7), d = rnd(1400, 4200), size = rnd(40, 380) * (d / 3000);
         const m = new THREE.Mesh(rockGeo(size, 2, seed + 40 + k, rnd(0.5, 0.9)), mat);

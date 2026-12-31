@@ -291,7 +291,7 @@ export function buildWorld(scene, T, circuit, theme) {
   const span = Math.max(maxX - minX, maxZ - minZ);
 
   // Sky, sun, clouds and time of day
-  const sky = theme.space ? createSpaceSky(scene, theme) : createSky(scene, theme);   // space circuits: spacesky.js
+  const sky = theme.space ? createSpaceSky(scene, theme, { heading: Math.atan2(T.tz[0], T.tx[0]) * 180 / Math.PI }) : createSky(scene, theme);   // space circuits: spacesky.js
 
   // Ground
   const groundTex = canvasTex(512, 512, (c, w, h) => {

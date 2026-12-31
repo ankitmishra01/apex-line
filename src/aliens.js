@@ -64,14 +64,15 @@ const SPECIES = {
     const s = [7, 5, 4][L], b = [[10, 7], [7, 5], [5, 4]][L];
     const body = [
       part(limb([-0.11, 0, 0.02], [-0.09, 1.15, 0], 0.045, 0.06, s), 0, 0.55), part(limb([0.11, 0, 0.02], [0.09, 1.15, 0], 0.045, 0.06, s), 0, 0.55),
-      part(limb([0, 1.05, 0], [0, 1.9, 0.02], 0.15, 0.1, s), 0, 1),
+      part(limb([0, 1.0, 0.02], [0, 1.92, 0], 0.2, 0.13, s), 0, 1),
+      part(new THREE.ConeGeometry(0.09, 0.5, 4).rotateX(0.25).translate(0, 2.0, 0.12), 0, 0.6),   // back crest
       part(limb([0, 1.82, 0], [0, 2.5, -0.16], 0.055, 0.04, s), 3, 0.8),
       part(ball(0.1, 0, 2.58, -0.26, 1.0, 0.95, 2.1, b[0], b[1]), 3, 1),
       part(new THREE.ConeGeometry(0.05, 0.3, 4).rotateX(-0.9).translate(0, 2.7, -0.12), 3, 0.5),
       part(limb([-0.16, 1.82, 0], [-0.21, 1.0, -0.04], 0.035, 0.03, s), 1, 0.8), part(limb([0.16, 1.82, 0], [0.21, 1.0, -0.04], 0.035, 0.03, s), 2, 0.8),
     ];
     const glow = [part(ball(0.028, -0.07, 2.62, -0.44, 1, 1, 1, 6, 4), 3), part(ball(0.028, 0.07, 2.62, -0.44, 1, 1, 1, 6, 4), 3)];
-    return { body, glow, sh: [0.16, 1.82], neck: 1.85, hover: 0, hand: [0.22, 0.95], colors: [0xb0502a, 0x8a3a1e, 0xc8743a, 0x9a4a30, 0xd08a50, 0x7a3420], glowCol: [2.4, 1.5, 0.4], scale: [0.92, 1.08] };
+    return { body, glow, sh: [0.16, 1.82], neck: 1.85, hover: 0, hand: [0.22, 0.95], colors: [0xd0683a, 0xb8552c, 0xe08a4e, 0xc46a40, 0xe8a060, 0xa84a28], glowCol: [2.4, 1.5, 0.4], scale: [0.92, 1.08] };
   },
   'frost-hob': (L) => {
     const s = [7, 5, 4][L];
@@ -90,23 +91,23 @@ const SPECIES = {
   },
   'magma-kin': (L) => {
     const body = [
-      part(new THREE.DodecahedronGeometry(0.45, L < 1 ? 1 : 0).scale(1, 1.25, 0.8).translate(0, 1.0, 0), 0, 1, 0.32),
-      part(new THREE.DodecahedronGeometry(0.22, 0).translate(0, 1.72, -0.02), 3, 0.9, 0.25),
-      part(new THREE.BoxGeometry(0.22, 0.56, 0.22).translate(-0.17, 0.28, 0), 0, 0.7, 0.2), part(new THREE.BoxGeometry(0.22, 0.56, 0.22).translate(0.17, 0.28, 0), 0, 0.7, 0.2),
-      part(new THREE.BoxGeometry(0.17, 0.68, 0.17).translate(-0.47, 1.02, 0), 1, 0.8, 0.25), part(new THREE.BoxGeometry(0.17, 0.68, 0.17).translate(0.47, 1.02, 0), 2, 0.8, 0.25),
+      part(new THREE.DodecahedronGeometry(0.45, L < 2 ? 1 : 0).scale(1, 1.25, 0.8).translate(0, 1.0, 0), 0, 1, 0.13),
+      part(new THREE.DodecahedronGeometry(0.22, 0).translate(0, 1.72, -0.02), 3, 0.9, 0.12),
+      part(new THREE.BoxGeometry(0.22, 0.56, 0.22).translate(-0.17, 0.28, 0), 0, 0.7, 0.12), part(new THREE.BoxGeometry(0.22, 0.56, 0.22).translate(0.17, 0.28, 0), 0, 0.7, 0.12),
+      part(new THREE.BoxGeometry(0.17, 0.68, 0.17).translate(-0.47, 1.02, 0), 1, 0.8, 0.15), part(new THREE.BoxGeometry(0.17, 0.68, 0.17).translate(0.47, 1.02, 0), 2, 0.8, 0.15),
     ];
     const glow = [part(new THREE.BoxGeometry(0.07, 0.035, 0.03).translate(-0.08, 1.75, -0.2), 3), part(new THREE.BoxGeometry(0.07, 0.035, 0.03).translate(0.08, 1.75, -0.2), 3)];
-    return { body, glow, sh: [0.45, 1.36], neck: 1.55, hover: 0, hand: [0.5, 0.7], colors: [0x2a2624, 0x3a3230, 0x221e1e, 0x4a3a32, 0x302a2a], glowCol: [3.2, 1.1, 0.2], crack: [2.6, 0.75, 0.12], scale: [0.95, 1.12] };
+    return { body, glow, sh: [0.45, 1.36], neck: 1.55, hover: 0, hand: [0.5, 0.7], colors: [0x5a4c46, 0x6a5a50, 0x4a4040, 0x7a6252, 0x56504c], glowCol: [3.2, 1.1, 0.2], crack: [1.7, 0.32, 0.03], scale: [0.95, 1.12] };
   },
   'drift-bell': (L) => {
     const w = [12, 8, 6][L], tn = [6, 5, 4][L];
-    const body = [part(new THREE.SphereGeometry(0.45, w, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.75, 1).translate(0, 1.55, 0), 0, 1)];
+    const body = [part(new THREE.SphereGeometry(0.45, w, [5, 4, 3][L], 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.75, 1).translate(0, 1.55, 0), 0, 1)];
     for (let k = 0; k < tn; k++) {
       const a = (k / tn) * Math.PI * 2, x = Math.cos(a) * 0.28, z = Math.sin(a) * 0.28;
-      body.push(part(limb([x, 1.56, z], [x * 1.2, 0.5 + 0.15 * (k % 2), z * 1.2], 0.035, 0.012, 4), 4, 0.8));
+      body.push(part(limb([x, 1.56, z], [x * 1.2, 0.5 + 0.15 * (k % 2), z * 1.2], 0.035, 0.012, 3), 4, 0.8));
     }
-    body.push(part(limb([-0.3, 1.52, -0.1], [-0.42, 0.75, -0.15], 0.035, 0.015, 4), 1, 0.9), part(limb([0.3, 1.52, -0.1], [0.42, 0.75, -0.15], 0.035, 0.015, 4), 2, 0.9));
-    const glow = [part(ball(0.15, 0, 1.6, 0, 1, 0.8, 1, 8, 5), 0), part(ball(0.03, -0.1, 1.72, -0.36, 1, 1, 1, 5, 3), 0), part(ball(0.03, 0.1, 1.72, -0.36, 1, 1, 1, 5, 3), 0)];
+    body.push(part(limb([-0.3, 1.52, -0.1], [-0.42, 0.75, -0.15], 0.035, 0.015, 3), 1, 0.9), part(limb([0.3, 1.52, -0.1], [0.42, 0.75, -0.15], 0.035, 0.015, 3), 2, 0.9));
+    const glow = [part(new THREE.IcosahedronGeometry(0.15, 0).scale(1, 0.8, 1).translate(0, 1.6, 0), 0), part(new THREE.OctahedronGeometry(0.035).translate(-0.1, 1.72, -0.36), 0), part(new THREE.OctahedronGeometry(0.035).translate(0.1, 1.72, -0.36), 0)];
     return { body, glow, sh: [0.3, 1.52], neck: 1.55, hover: 0.9, hand: [0.45, 0.7], colors: [0x9af0ff, 0xc8a0ff, 0xff9ad8, 0x7affd0, 0xa0c8ff], glowCol: [1.6, 2.4, 3.0], translucent: true, scale: [0.85, 1.2] };
   },
   'rock-skitter': (L) => {

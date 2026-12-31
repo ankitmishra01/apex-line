@@ -19,81 +19,86 @@ const dirAt = (azDeg, elDeg) => { const a = azDeg * Math.PI / 180, e = elDeg * M
 export const SPACE_SKY = {
   red: {
     day: [0xb98a64, 0xe2b48a], sunset: [0x2f3550, 0x8fa2bd], night: [0x040305, 0x150c0c], below: 0x7a3e22,
-    stars: 0.0, nebula: null, sun: [40, 48], sunCol: 0xfff3e6, sunSize: 0.99993, halo: 0x9fb8dc,
+    stars: 0.0, nebula: null, sun: [70, 40], sunCol: 0xfff3e6, sunSize: 0.99993, halo: 0x9fb8dc,
     light: [0xffe4c8, 2.15], hemi: [0xe0aa80, 0x6e3820, 1.0], fog: [380, 4200],
     bodies: [
-      { at: [-60, 34], r: 0.010, type: 'rock', c1: 0x8a7a6a, c2: 0x5a4a3e },
-      { at: [120, 22], r: 0.006, type: 'rock', c1: 0x9a8f84, c2: 0x6a5e54 },
+      { at: [-18, 26], r: 0.011, type: 'rock', c1: 0x8a7a6a, c2: 0x5a4a3e },
+      { at: [24, 15], r: 0.007, type: 'rock', c1: 0x9a8f84, c2: 0x6a5e54 },
     ],
     storm: { fog: 0xc98a58, far: 260, dim: 0.55 },
   },
   ice: {
     day: [0x000000, 0x06080e], sunset: [0x000000, 0x0a0a14], night: [0x000000, 0x020305], below: 0x0c1220,
-    stars: 1.0, nebula: { c1: 0x2a3a7a, c2: 0x5a2a6a, k: 0.35 }, sun: [-30, 18], sunCol: 0xf6f8ff, sunSize: 0.99996, halo: 0x6070a0,
-    light: [0xeef3ff, 2.5], hemi: [0x40506e, 0x9ab8d8, 0.75], fog: [2600, 9000], fill: [0xd8b888, 0.45, [70, 40]],
+    stars: 1.0, nebula: { c1: 0x2a3a7a, c2: 0x5a2a6a, k: 0.35 }, sun: [150, 22], sunCol: 0xf6f8ff, sunSize: 0.99996, halo: 0x6070a0,
+    light: [0xeef3ff, 2.5], hemi: [0x40506e, 0x9ab8d8, 0.75], fog: [2600, 9000], fill: [0xd8b888, 0.5, [-22, 28]],
     bodies: [
-      { at: [70, 40], r: 0.44, type: 'gas', c1: 0xe0cfa8, c2: 0x9a6e4c, c3: 0x5f8f9a, atmo: 0xc0d8ff, ring: [1.35, 2.35, 0.85], ringTilt: [0.15, 1, -0.35], pole: [0.15, 1, -0.35] },
-      { at: [-100, 26], r: 0.025, type: 'rock', c1: 0xb8b0a4, c2: 0x6a645c },
+      { at: [-22, 28], r: 0.44, type: 'gas', c1: 0xe0cfa8, c2: 0x9a6e4c, c3: 0x5f8f9a, atmo: 0xc0d8ff, ring: [1.35, 2.35, 0.85], ringTilt: [0.15, 1, -0.35], pole: [0.15, 1, -0.35] },
+      { at: [40, 20], r: 0.025, type: 'rock', c1: 0xb8b0a4, c2: 0x6a645c },
     ],
   },
   lava: {
     day: [0x1a0604, 0x6e1e08], sunset: [0x14040a, 0x7a2208], night: [0x070103, 0x4a1004], below: 0x200604,
     stars: 0.35, nebula: null, sun: [150, 8], sunCol: 0xff8a50, sunSize: 0.9997, halo: 0xff5020,
-    light: [0xff7040, 0.75], hemi: [0x5a1a0c, 0xff5a18, 0.95], fog: [180, 2600],
-    bodies: [{ at: [-40, 30], r: 0.05, type: 'rock', c1: 0x6a4a40, c2: 0x2a1a16, atmo: 0x000000 }],
+    light: [0xff8050, 1.2], hemi: [0x7a2a14, 0xff6a28, 1.5], fog: [180, 2600], glowNight: true,   // lit from below by lava, day or night
+    bodies: [{ at: [-25, 24], r: 0.05, type: 'rock', c1: 0x6a4a40, c2: 0x2a1a16, atmo: 0x000000 }],
     storm: { fog: 0x2a1a16, far: 240, dim: 0.5 },
   },
   crystal: {
     day: [0x2c1660, 0x5fc4bc], sunset: [0x1c0e44, 0xd0709a], night: [0x05030e, 0x18142c], below: 0x1c3038,
-    stars: 0.06, nebula: { c1: 0x6a3aa8, c2: 0x2ab0b0, k: 0.12 }, sun: [30, 42], sunCol: 0xffe2a8, sunSize: 0.99985, halo: 0xffc0e0,
-    sun2: [-130, 16], sun2Col: 0x6fd8ff, light: [0xffe0b4, 1.85], light2: [0x60d4ff, 0.95], hemi: [0xa888e0, 0x284a52, 0.95], fog: [300, 3200],
-    bodies: [{ at: [-70, 52], r: 0.07, type: 'gas', c1: 0xd8c0f0, c2: 0x9a78c8, c3: 0xb8a0e0, atmo: 0xe0c8ff }],
+    stars: 0.06, nebula: { c1: 0x6a3aa8, c2: 0x2ab0b0, k: 0.12 }, sun: [35, 30], sunCol: 0xffe2a8, sunSize: 0.99985, halo: 0xffc0e0,
+    sun2: [-30, 13], sun2Col: 0x6fd8ff, light: [0xffe0b4, 1.85], light2: [0x60d4ff, 0.95], hemi: [0xa888e0, 0x284a52, 0.95], fog: [300, 3200],
+    bodies: [{ at: [8, 40], r: 0.07, type: 'gas', c1: 0xd8c0f0, c2: 0x9a78c8, c3: 0xb8a0e0, atmo: 0xe0c8ff }],
     storm: { fog: 0x4a6a78, far: 700, dim: 0.75 },
   },
   station: {
     day: [0x000000, 0x020308], sunset: [0x000000, 0x050510], night: [0x000000, 0x010204], below: 0x000000,
-    stars: 1.0, nebula: { c1: 0x1a2a6a, c2: 0x4a1a4a, k: 0.25 }, sun: [15, 7], sunCol: 0xffffff, sunSize: 0.99995, halo: 0xbfd8ff,
-    light: [0xfff8ee, 2.6], hemi: [0x2a3a5a, 0x2f5a88, 0.85], fog: [3000, 9000],
-    bodies: [{ at: [15, -61], r: 1.18, type: 'ocean', c1: 0x1a4a8a, c2: 0x6a7a4a, c3: 0xffffff, atmo: 0x6ab0ff, pole: [0.3, 0.2, 1] }],
-    arc: { n: [0.95, 0.05, 0.3], w: 0.022 },
+    stars: 1.0, nebula: { c1: 0x1a2a6a, c2: 0x4a1a4a, k: 0.25 }, sun: [62, 16], sunCol: 0xffffff, sunSize: 0.99995, halo: 0xbfd8ff,
+    light: [0xfff8ee, 2.8], hemi: [0x5a6a8a, 0x3a6a9a, 1.3], fog: [3000, 9000],
+    bodies: [{ at: [0, -61], r: 1.18, type: 'ocean', c1: 0x1a4a8a, c2: 0x6a7a4a, c3: 0xffffff, atmo: 0x6ab0ff, pole: [0.3, 0.2, 1] }],
+    arc: { n: [0.2, 0.08, 0.97], w: 0.035 },
   },
   asteroid: {
     day: [0x000000, 0x020204], sunset: [0x000000, 0x040306], night: [0x000000, 0x010102], below: 0x000000,
-    stars: 1.0, nebula: { c1: 0xc0307a, c2: 0x20a0b8, k: 1.0 }, sun: [-50, 30], sunCol: 0xf2f6ff, sunSize: 0.999985, halo: 0xa8c8ff,
-    light: [0xf4f6ff, 2.8], hemi: [0x1e2230, 0x34302c, 0.55], fog: [2600, 9000],
-    bodies: [{ at: [150, 18], r: 0.03, type: 'gas', c1: 0xb8d0e0, c2: 0x6a90b0, c3: 0x8ab0c8, atmo: 0x90c0ff }],
+    stars: 1.0, nebula: { c1: 0xc0307a, c2: 0x20a0b8, k: 1.3, n: [0.25, 0.45, -0.86] }, sun: [130, 30], sunCol: 0xf2f6ff, sunSize: 0.999985, halo: 0xa8c8ff,
+    light: [0xf4f6ff, 2.8], hemi: [0x3a4050, 0x4a4440, 0.85], fog: [2600, 9000],
+    bodies: [{ at: [25, 16], r: 0.03, type: 'gas', c1: 0xb8d0e0, c2: 0x6a90b0, c3: 0x8ab0c8, atmo: 0x90c0ff }],
   },
 };
 
-export function createSpaceSky(scene, theme) {
+// opts.heading: the start straight's direction (degrees, atan2(tz, tx)); azimuths in SPACE_SKY are measured from
+// it, so 0 is straight ahead from the grid and the big sky features can be placed in view.
+export function createSpaceSky(scene, theme, opts = {}) {
   const cfg = SPACE_SKY[theme.space] || SPACE_SKY.asteroid;
+  const HD = opts.heading || 0, ha = HD * Math.PI / 180;
+  const at = (az, el) => dirAt(az + HD, el);
+  const rv = (x, y, z) => V(x * Math.cos(ha) - z * Math.sin(ha), y, x * Math.sin(ha) + z * Math.cos(ha));
   const day = cfg.day.map(C), sunset = cfg.sunset.map(C), night = cfg.night.map(C);
   const B = cfg.bodies.slice(0, 4);
   const NB = 4;
   const arr = (f, d) => Array.from({ length: NB }, (_, i) => (B[i] ? f(B[i]) : d()));
   const uniforms = {
     top: { value: day[0].clone() }, horizon: { value: day[1].clone() }, below: { value: C(cfg.below) },
-    sunDir: { value: dirAt(...cfg.sun) }, sunColor: { value: C(cfg.sunCol) }, sunSize: { value: cfg.sunSize }, halo: { value: C(cfg.halo) },
-    sun2Dir: { value: cfg.sun2 ? dirAt(...cfg.sun2) : V(0, -1, 0) }, sun2Color: { value: C(cfg.sun2Col || 0) }, sun2On: { value: cfg.sun2 ? 1 : 0 },
+    sunDir: { value: at(...cfg.sun) }, sunColor: { value: C(cfg.sunCol) }, sunSize: { value: cfg.sunSize }, halo: { value: C(cfg.halo) },
+    sun2Dir: { value: cfg.sun2 ? at(...cfg.sun2) : V(0, -1, 0) }, sun2Color: { value: C(cfg.sun2Col || 0) }, sun2On: { value: cfg.sun2 ? 1 : 0 },
     stars: { value: cfg.stars }, time: { value: 0 }, overcast: { value: 0 }, starVis: { value: 1 },
-    neb1: { value: C(cfg.nebula?.c1 ?? 0) }, neb2: { value: C(cfg.nebula?.c2 ?? 0) }, nebK: { value: cfg.nebula?.k ?? 0 },
+    neb1: { value: C(cfg.nebula?.c1 ?? 0) }, nebN: { value: rv(...(cfg.nebula?.n || [0.35, 0.55, -0.76])) }, neb2: { value: C(cfg.nebula?.c2 ?? 0) }, nebK: { value: cfg.nebula?.k ?? 0 },
     nB: { value: B.length },
-    bDir: { value: arr((b) => dirAt(...b.at), () => V(0, 1, 0)) },
+    bDir: { value: arr((b) => at(...b.at), () => V(0, 1, 0)) },
     bR: { value: arr((b) => b.r, () => 0.01) },
     bC1: { value: arr((b) => C(b.c1), () => C(0)) }, bC2: { value: arr((b) => C(b.c2), () => C(0)) }, bC3: { value: arr((b) => C(b.c3 ?? b.c1), () => C(0)) },
     bType: { value: arr((b) => ({ rock: 0, gas: 1, ocean: 2 })[b.type] ?? 0, () => 0) },
     bAtmo: { value: arr((b) => C(b.atmo ?? 0), () => C(0)) },
     bRing: { value: arr((b) => (b.ring ? new THREE.Vector4(b.ring[0], b.ring[1], b.ring[2], 1) : new THREE.Vector4()), () => new THREE.Vector4()) },
-    bRingN: { value: arr((b) => V(...(b.ringTilt || [0, 1, 0])), () => V(0, 1, 0)) },
-    bPole: { value: arr((b) => V(...(b.pole || [0.1, 1, 0.2])), () => V(0, 1, 0)) },
-    arcN: { value: cfg.arc ? V(...cfg.arc.n) : V(0, 1, 0) }, arcW: { value: cfg.arc ? cfg.arc.w : 0 },
+    bRingN: { value: arr((b) => rv(...(b.ringTilt || [0, 1, 0])), () => V(0, 1, 0)) },
+    bPole: { value: arr((b) => rv(...(b.pole || [0.1, 1, 0.2])), () => V(0, 1, 0)) },
+    arcN: { value: cfg.arc ? rv(...cfg.arc.n) : V(0, 1, 0) }, arcW: { value: cfg.arc ? cfg.arc.w : 0 },
   };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 48, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms,
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `
       #define NB ${NB}
-      uniform vec3 top, horizon, below, sunDir, sunColor, halo, sun2Dir, sun2Color, neb1, neb2, arcN;
+      uniform vec3 top, horizon, below, sunDir, sunColor, halo, sun2Dir, sun2Color, neb1, neb2, arcN, nebN;
       uniform float sunSize, sun2On, stars, time, overcast, starVis, nebK, arcW;
       uniform int nB;
       uniform vec3 bDir[NB], bC1[NB], bC2[NB], bC3[NB], bAtmo[NB], bRingN[NB], bPole[NB];
@@ -115,7 +120,7 @@ export function createSpaceSky(scene, theme) {
         if (nebK > 0.0) {
           float n = fbm(dir * 2.2 + vec3(3.1, 0.0, 1.7));
           float m = fbm(dir * 5.0 + vec3(9.0, 2.0, 0.0));
-          float band = exp(-pow(dot(dir, normalize(vec3(0.35, 0.55, -0.76))) / 0.42, 2.0));
+          float band = exp(-pow(dot(dir, normalize(nebN)) / 0.42, 2.0));
           vec3 neb = neb1 * smoothstep(0.42, 0.8, n) * (0.6 + 0.8 * m) + neb2 * smoothstep(0.5, 0.85, m) * smoothstep(0.35, 0.7, n);
           col += neb * nebK * band * 0.55 * sv;
           col -= vec3(0.03) * smoothstep(0.55, 0.75, m) * band * nebK * sv;   // dark dust lanes
@@ -243,7 +248,7 @@ export function createSpaceSky(scene, theme) {
   if (cfg.light2 || cfg.fill) {
     const [col, k] = cfg.light2 || cfg.fill;
     fill = new THREE.DirectionalLight(col, k);
-    fill.userData.dir = cfg.light2 ? dirAt(...cfg.sun2) : dirAt(...cfg.fill[2]);
+    fill.userData.dir = cfg.light2 ? at(...cfg.sun2) : at(...cfg.fill[2]);
     scene.add(fill, fill.target);
   }
   scene.fog = new THREE.Fog(day[1].getHex(), cfg.fog[0], cfg.fog[1]);
@@ -256,7 +261,7 @@ export function createSpaceSky(scene, theme) {
   let envScene = null, envRT = null, envKey = null, envRenderer = null, envIntensity = 0.8;
   const { ENV, pmremFor, applyEnvAll } = SKY_ENV;
 
-  const sunBase = dirAt(...cfg.sun);
+  const sunBase = at(...cfg.sun);
   function setTime(t) {
     state.t = t;
     const k = state.overcast;
@@ -272,8 +277,8 @@ export function createSpaceSky(scene, theme) {
     uniforms.top.value.copy(topC); uniforms.horizon.value.copy(horC);
     uniforms.overcast.value = cfg.storm ? k : 0;
     // the sun sinks toward the horizon through the day and sets at night
-    const el = cfg.sun[1] * (1 - 0.85 * kSun) - 14 * kNight;
-    const dir = dirAt(cfg.sun[0], el);
+    const el = cfg.glowNight ? Math.max(6, cfg.sun[1] - 4 * kNight) : cfg.sun[1] * (1 - 0.85 * kSun) - 14 * kNight;
+    const dir = at(cfg.sun[0], el);
     uniforms.sunDir.value.copy(dir);
     const lum = topC.r * 0.2 + horC.r * 0.3 + horC.g * 0.4 + horC.b * 0.1;
     uniforms.starVis.value = Math.max(0.05, 1 - lum * 2.2);
@@ -281,7 +286,7 @@ export function createSpaceSky(scene, theme) {
     const up = smooth(-0.05, 0.12, dir.y);
     sun.color.set(cfg.light[0]).lerp(C(0xffa070), kSun * 0.35 * (cfg.stars < 0.5 ? 1 : 0.3));
     sun.intensity = cfg.light[1] * lerp(1, 0.6, kSun) * up * dimS;
-    hemi.intensity = cfg.hemi[2] * lerp(1, 0.55, kNight) * (0.75 + 0.25 * dimS);
+    hemi.intensity = cfg.hemi[2] * lerp(1, cfg.glowNight ? 0.85 : 0.55, kNight) * (0.75 + 0.25 * dimS);
     if (fill) fill.intensity = (cfg.light2 || cfg.fill)[1] * (1 - 0.5 * kNight) * dimS;
     state.sunOffset.copy(dir.y > 0.02 ? dir.clone().multiplyScalar(180) : new THREE.Vector3(10, 120, 6));
     if (dir.y <= 0.02) { sun.intensity = cfg.light[1] * 0.12; sun.color.set(0xb8c8ff); }
