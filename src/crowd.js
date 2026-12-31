@@ -917,7 +917,7 @@ export function setCrowdRain(k) {
 }
 
 // Distances (m) at which a cell switches to the mid and the far version, by graphics level.
-const LOD_DIST = { high: [42, 125], medium: [10, 28], low: [-1, 26] };
+const LOD_DIST = { high: [42, 125], medium: [8, 20], low: [-1, 26] };
 const CELL = 36;
 
 // spots: [{x, y, z, yaw}] where yaw turns the fan to face the track (local -z faces the track).
@@ -925,7 +925,7 @@ const CELL = 36;
 export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
   const lvl = quality().level;
   const uniforms = { uTime: { value: 0 }, uExcite: { value: 0.25 }, uRain: { value: RAIN }, uCalm: { value: 0 } };
-  const keep = lvl === 'low' ? 0.3 : lvl === 'medium' ? 0.64 : 1;
+  const keep = lvl === 'low' ? 0.3 : lvl === 'medium' ? 0.6 : 1;
   if (keep < 1) spots = spots.filter(() => Math.random() < keep);
   const theme = SKY_SHARED.theme;
   const climate = opts.climate || (theme ? (theme.backdrop?.snow ? 'cold' : theme.trees?.kind === 'round' && theme.backdrop?.kind === 'hills' ? 'cool'
