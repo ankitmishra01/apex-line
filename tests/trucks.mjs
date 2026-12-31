@@ -350,6 +350,8 @@ console.log('\n== Mesh (scene graph only, no renderer) and particles');
     let t63 = 0;
     for (let k = 1; k <= 120 && !t63; k++) { q.t = 10 + k / 120; updateTruckMesh(m, q); if (d.sprung.rotation.x < -0.08 * 0.63) t63 = k / 120; }
     console.log(`  cab lag behind a chassis roll step: 63% after ${(t63 * 1000).toFixed(0)} ms`);
+    { const before = d.sprung.rotation.x; q.roll = -0.2; updateTruckMesh(m, q); q.roll = -0.08;
+      check(d.sprung.rotation.x === before, 'a frame with no physics step (high-refresh display) keeps the cab lag'); }
     check(t63 >= 0.08 && t63 <= 0.3, `cab lags the chassis (${(t63 * 1000).toFixed(0)} ms, 80-300)`);
     for (let k = 0; k < 600; k++) { q.t += 1 / 120; updateTruckMesh(m, q); }
     check(Math.abs(d.sprung.rotation.x + 0.08) < 0.002, 'cab settles on the chassis roll');

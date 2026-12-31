@@ -206,7 +206,28 @@ function shared() {
   G.visor = profile([[2.6, 2.94], [2.82, 2.93], [2.84, 2.96], [2.6, 3.0]], 2.3, 0.015);
   // cab-side extenders: tall fins closing the gap to the chassis behind the cab
   G.extender = profile([[0.74, 1.12], [0.74, 3.28], [0.5, 3.2], [0.42, 2.6], [0.42, 1.3], [0.5, 1.12]], 0.05, 0.01);
-  G.backWall = boxAt(0.7, 2.08, -1.16, 0.78, 2.92, 1.16);
+  G.backWall = boxAt(0.7, 1.12, -1.16, 0.78, 2.92, 1.16);                     // full-height cab back
+  // cab back detail (seen most, from the chase camera): panel seams, a ladder, air / electric lines to the
+  // fifth wheel from a bracket, a roof spoiler behind the deflector
+  G.seamH = boxAt(-0.01, -0.012, -1.12, 0.01, 0.012, 1.12);
+  G.seamV = boxAt(-0.01, -0.78, -0.012, 0.01, 0.78, 0.012);
+  G.ladderRail = boxAt(-0.02, 1.22, -0.02, 0.02, 2.88, 0.02);
+  G.rung = boxAt(-0.018, -0.014, -0.17, 0.018, 0.014, 0.17);
+  G.bracket = boxAt(0.6, 1.86, 0.22, 0.7, 2.08, 0.78);
+  const line = (z, droop) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    V(0.6, 1.97, z), V(0.35, 1.8 - droop, z - 0.03), V(0.0, 1.5 - droop, z - 0.1), V(-0.3, 1.32, z - 0.15)]), 10, 0.022, 5, false);
+  G.lineR = line(0.34, 0.06); G.lineB = line(0.5, 0.1); G.lineY = line(0.66, 0.14);
+  G.spoiler = profile([[0.3, 3.36], [0.78, 3.38], [0.78, 3.43], [0.32, 3.42]], 2.3, 0.01);
+  G.spoilerEnd = boxAt(0.28, 3.18, -0.012, 0.8, 3.47, 0.012);
+  G.rearNum = new THREE.PlaneGeometry(0.62, 0.39).rotateY(-Math.PI / 2);
+  // exposed chassis behind the cab: two rails, a catwalk plate, the fifth-wheel plate (flat disc + throat)
+  G.rail = boxAt(-2.56, 0.84, -0.07, 0.7, 1.14, 0.07);
+  G.cross = boxAt(-0.04, 0.88, -0.45, 0.04, 1.1, 0.45);
+  G.catwalk = boxAt(0.05, 1.12, -0.98, 0.66, 1.16, 0.98);
+  G.fifthBase = boxAt(-0.98, 1.14, -0.56, -0.12, 1.2, 0.56);
+  G.fifth = new THREE.CylinderGeometry(0.46, 0.46, 0.06, 18).translate(-0.55, 1.23, 0);
+  G.throat = boxAt(-1.02, 1.262, -0.08, -0.55, 1.268, 0.08);
+  G.shield = new THREE.CylinderGeometry(0.105, 0.105, 0.95, 10, 1, true);
   G.quarter = boxAt(0.74, 2.1, 1.14, 1.32, 2.92, 1.2);                       // rear quarter beside the window
   G.dash = boxAt(2.32, 2.1, -1.12, 2.76, 2.33, 1.12);
   G.seat = mergeGeos([[boxAt(1.12, 2.1, -0.24, 1.26, 2.85, 0.24), null, null, null], [boxAt(1.2, 2.06, -0.24, 1.7, 2.2, 0.24), null, null, null]]);
@@ -228,14 +249,16 @@ function shared() {
   G.skirt = profile([[-1.3, 0.24], [1.28, 0.24], [1.3, 1.08], [-1.3, 1.08]], 0.08, 0.02);
   G.skirtStripe = boxAt(-1.28, 0.6, -0.05, 1.27, 0.7, 0.05);
   G.frame = boxAt(-2.85, 0.42, -0.55, 2.6, 0.98, 0.55);
-  G.deck = boxAt(-1.32, 1.06, -1.1, 0.72, 1.16, 1.1);
-  G.tank = new THREE.CylinderGeometry(0.26, 0.26, 0.9, 12).rotateZ(Math.PI / 2).translate(0.1, 1.42, 0);
   // half shell over the top of the wheel (axis along Z): the cos(theta) <= 0 half ends up on top after rotateX
   G.fender = new THREE.CylinderGeometry(R + 0.08, R + 0.08, 0.42, 14, 1, true, Math.PI / 2, Math.PI).rotateX(Math.PI / 2);
-  G.rearBody = profile([[-2.5, 1.06], [-1.3, 1.06], [-1.3, 1.42], [-2.1, 1.38], [-2.5, 1.24]], 2.5, 0.04);
-  G.rearBumper = profile([[-2.98, 0.3], [-2.5, 0.3], [-2.5, 1.24], [-2.92, 1.2], [-2.98, 1.12]], 2.3, 0.04);
-  G.flap = boxAt(-0.015, 0.14, -0.2, 0.015, 1.0, 0.2);
-  G.lightBar = boxAt(-0.02, -0.04, -0.9, 0.02, 0.04, 0.9);
+  // rear wheel pods (livery) over the twin tyres, open in the middle so the rails and fifth wheel show
+  G.rearPod = profile([[-2.52, 1.02], [-1.2, 1.02], [-1.2, 1.3], [-1.4, 1.38], [-2.38, 1.36], [-2.52, 1.26]], 0.6, 0.03);
+  // low rear crash bar carrying the LED light bar, on two brackets off the rails
+  G.rearBumper = profile([[-2.98, 0.34], [-2.62, 0.34], [-2.62, 0.8], [-2.94, 0.8], [-2.98, 0.74]], 2.3, 0.03);
+  G.bumperArm = boxAt(-2.66, 0.62, -0.06, -2.5, 0.98, 0.06);
+  G.flap = boxAt(-0.015, 0.16, -0.21, 0.015, 1.02, 0.21);
+  G.flapStripe = boxAt(-0.017, 0.24, -0.21, 0.017, 0.3, 0.21);
+  G.lightBar = boxAt(-0.02, -0.045, -0.92, 0.02, 0.045, 0.92);
   G.tailLamp = boxAt(-0.02, -0.12, -0.1, 0.02, 0.12, 0.1);
   G.highBar = boxAt(-0.02, -0.025, -0.5, 0.02, 0.025, 0.5);
   G.stack = new THREE.CylinderGeometry(0.075, 0.075, 2.1, 10, 1, true);
@@ -264,7 +287,9 @@ function shared() {
     g.rotateX(Math.PI / 2);
     return g;
   };
-  G.tyreF = tyreLathe(0.34); G.tyreR = tyreLathe(0.38);
+  G.tyreF = tyreLathe(0.34);
+  // rear: twin tyres with a gap between them
+  G.tyreR = mergeGeos([[tyreLathe(0.18).translate(0, 0, 0.1), null, null, null], [tyreLathe(0.18).translate(0, 0, -0.1), null, null, null]]);
   G.face = new THREE.CircleGeometry(R - 0.004, 24);
   G.hub = new THREE.CylinderGeometry(0.075, 0.11, 0.09, 10).rotateX(Math.PI / 2);
   G.hubCap = new THREE.CylinderGeometry(0.045, 0.06, 0.05, 8).rotateX(Math.PI / 2);
@@ -285,6 +310,8 @@ function sharedMats() {
     headlight: new THREE.MeshStandardMaterial({ color: 0xe8eef5, emissive: 0xfff6e0, emissiveIntensity: 1.2, roughness: 0.15, metalness: 0.3 }),
     carbon: shiny(new THREE.MeshPhysicalMaterial({ color: 0x111316, roughness: 0.4, metalness: 0.35, clearcoat: 0.7, clearcoatRoughness: 0.12 }), 0.5),
   };
+  M.lineR = mat(0xc8231d, 0.6, 0.05); M.lineB = mat(0x1f4fb0, 0.6, 0.05); M.lineY = mat(0xe0b21a, 0.6, 0.05);   // air / electric lines
+  M.plate = mat(0x9aa0a8, 0.5, 0.3);   // fifth-wheel plate: light so it reads from the chase camera
   M.vmatte = mat(0xffffff, 0.8, 0.08, { vertexColors: true });
   M.vmetal = shiny(mat(0xffffff, 0.25, 0.9, { vertexColors: true }));
   return M;
@@ -312,6 +339,8 @@ export function buildTruckMesh(livery) {
   const vmap = new Map([
     [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
     [M.carbon, [M.carbon, null]],
+    [M.lineR, [M.vmatte, C(0xc8231d)]], [M.lineB, [M.vmatte, C(0x1f4fb0)]], [M.lineY, [M.vmatte, C(0xe0b21a)]],
+    [M.plate, [M.vmatte, C(0x9aa0a8)]],
     [suit, [M.vmatte, C(livery.main)]], [M.dark, [M.vmatte, C(0x1a1b1e)]], [M.black, [M.vmatte, C(0x0b0c0e)]], [M.tyre, [M.vmatte, C(0x151515)]],
     [M.chrome, [M.vmetal, C(0xdfe3e8)]], [M.metal, [M.vmetal, C(0xa7acb3)]],
   ]);
@@ -324,6 +353,15 @@ export function buildTruckMesh(livery) {
   add(g, G.roof, main, 0, 0, 0, true);
   add(g, G.visor, accent, 0, 0, 0, true);
   add(g, G.backWall, main, 0, 0, 0, true);
+  for (const y of [1.55, 2.4]) add(g, G.seamH, M.dark, 0.695, y, 0);
+  for (const z of [-0.98, 0.98]) add(g, G.seamV, M.dark, 0.695, 2.0, z);
+  for (const z of [-0.74, -0.38]) add(g, G.ladderRail, M.metal, 0.6, 0, z);
+  for (let k = 0; k < 6; k++) add(g, G.rung, M.metal, 0.6, 1.4 + k * 0.27, -0.56);
+  add(g, G.bracket, M.dark);
+  add(g, G.lineR, M.lineR); add(g, G.lineB, M.lineB); add(g, G.lineY, M.lineY);
+  add(g, G.spoiler, accent, 0, 0, 0, true);
+  for (const z of [-1.15, 1.15]) add(g, G.spoilerEnd, accent, 0, 0, z);
+  add(g, G.rearNum, decal, 0.685, 2.62, 0.02);
   for (const s of [-1, 1]) {
     const q = add(g, G.quarter, main, 0, 0, 0, true); q.scale.z = s;
     add(g, G.extender, accent, 0, 0, s * 1.2, true);
@@ -344,12 +382,17 @@ export function buildTruckMesh(livery) {
     // race number on the door, and the stacks behind the cab
     const d = add(g, G.door, decal, 2.05, 1.58, s * 1.228); d.rotation.y = s > 0 ? 0 : Math.PI;
     add(g, G.stack, M.chrome, STACKS[0][0], 2.2, s * STACKS[0][2], true);
+    add(g, G.shield, M.metal, STACKS[0][0], 2.15, s * STACKS[0][2]);   // heat shield at the cab corner
+    add(g, G.rail, M.black, 0, 0, s * 0.45);
+    add(g, G.rearPod, main, 0, 0, s * 0.97, true);
+    add(g, G.bumperArm, M.dark, 0, 0, s * 0.45);
     add(g, G.stackTip, M.black, STACKS[0][0], 3.2, s * STACKS[0][2]);
     // skirts and fenders
     add(g, G.skirt, main, 0, 0, s * 1.2, true);
     add(g, G.skirtStripe, accent, 0, 0, s * 1.25);
     for (const x of [XF, XR]) add(g, G.fender, M.black, x, R, s * (x > 0 ? 1.1 : 1.08), true);
-    add(g, G.flap, M.black, -2.44, 0, s * 1.05);
+    add(g, G.flap, M.black, -2.44, 0, s * 1.06);
+    add(g, G.flapStripe, accent, -2.44, 0, s * 1.06);
   }
   add(g, G.screen, M.glass);
   add(g, G.grille, M.grille);
@@ -358,9 +401,11 @@ export function buildTruckMesh(livery) {
   add(g, G.splitter, M.carbon, 0, 0, 0, true);
   for (const z of [-0.9, 0.9]) add(g, G.splitFence, M.carbon, 0, 0, z);
   add(g, G.frame, M.black);
-  add(g, G.deck, M.dark);
-  add(g, G.tank, M.metal, 0, 0, 0, true);
-  add(g, G.rearBody, main, 0, 0, 0, true);
+  for (const x of [-1.6, 0.4]) add(g, G.cross, M.black, x, 0, 0);
+  add(g, G.catwalk, M.metal);
+  add(g, G.fifthBase, M.dark);
+  add(g, G.fifth, M.plate, 0, 0, 0, true);
+  add(g, G.throat, M.black);
   add(g, G.rearBumper, accent, 0, 0, 0, true);
   add(g, G.roofNum, decal, 1.95, 3.045, 0);
   // ---- interior: dashboard, roll cage, seat, driver ----
@@ -393,12 +438,12 @@ export function buildTruckMesh(livery) {
   const eyeMark = new THREE.Object3D(); eyeMark.position.set(EYE.x + 0.12, EYE.y + 0.08, EYE.z); g.add(eyeMark);
 
   // ---- lights ----
-  const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
-  add(g, G.lightBar, lightMat, -3.03, 1.02, 0);
+  const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 1.1 });   // LED bars, always lit
+  add(g, G.lightBar, lightMat, -3.0, 0.66, 0);
   add(g, G.highBar, lightMat, 0.69, 2.86, 0);
-  for (const s of [-1, 1]) add(g, G.tailLamp, lightMat, -3.03, 0.72, s * 0.85);
+  for (const s of [-1, 1]) add(g, G.tailLamp, lightMat, -3.0, 0.48, s * 0.85);
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
-  add(g, G.tailLamp, rainMat, -3.03, 0.72, 0);
+  add(g, G.tailLamp, rainMat, -3.0, 0.48, 0);
 
   // ---- wheels: pivot (steer) -> spin; tyres sit on the pivot (round), faces and hubs spin ----
   const wheels = [];
@@ -438,7 +483,9 @@ export function buildTruckMesh(livery) {
 }
 
 // Pose the truck from the simulation state c (or, for a replay, from c.roll / c.pitch recorded earlier).
-const CAB_W = 2 * Math.PI * 1.2, NO_KICK = { pitch: 0, roll: 0, head: 0 };
+const CAB_W = 2 * Math.PI * 1.2, CAB_K = CAB_W * CAB_W, CAB_C = 2 * 0.35 * CAB_W, NO_KICK = { pitch: 0, roll: 0, head: 0 };
+// one step of the cab's damped spring toward the chassis value (no per-frame allocations)
+function cabSpring(cab, q, qv, tgt, dt) { cab[qv] += (CAB_K * (tgt - cab[q]) - CAB_C * cab[qv]) * dt; cab[q] += cab[qv] * dt; }
 export function updateTruckMesh(mesh, c) {
   const d = mesh.userData;
   mesh.position.set(c.x, c.airY || 0, c.z);
@@ -448,24 +495,21 @@ export function updateTruckMesh(mesh, c) {
     w.spin.rotation.z = -(c.wheelRot || 0);
   }
   // pose = the chassis attitude (physics, ~1.75 Hz). The cab rides on its own ~1.2 Hz spring on top, so the
-  // visible body lags the chassis by ~0.1-0.2 s. Replays (no c.t step) and the first frame snap to the pose.
+  // visible body lags the chassis by ~0.1-0.2 s. A frame with no physics step (dt 0: 120/144 Hz displays)
+  // leaves the cab as it is; replays (no c.t), the first frame, a time jump back or a gap >= 0.1 s snap it.
   const roll = c.roll ?? d.pose.roll, pitch = c.pitch ?? d.pose.pitch;
   d.pose.roll = roll; d.pose.pitch = pitch; d.pose.steer = c.steer || 0;
   const cab = d.cab, t = c.t;
-  const dt = typeof t === 'number' && typeof cab.t === 'number' ? t - cab.t : 0;
+  const valid = typeof t === 'number' && typeof cab.t === 'number';
+  const dt = valid ? t - cab.t : -1;
   cab.t = t;
-  if (dt > 0 && dt < 0.1) {
-    const w = CAB_W, z = 0.35, k = w * w, cd = 2 * z * w;
-    for (const [q, qv, tgt] of [['r', 'rv', roll], ['p', 'pv', pitch]]) {
-      cab[qv] += (k * (tgt - cab[q]) - cd * cab[qv]) * dt;
-      cab[q] += cab[qv] * dt;
-    }
-  } else { cab.r = roll; cab.p = pitch; cab.rv = cab.pv = 0; }
+  if (dt > 0 && dt < 0.1) { cabSpring(cab, 'r', 'rv', roll, dt); cabSpring(cab, 'p', 'pv', pitch, dt); }
+  else if (dt !== 0) { cab.r = roll; cab.p = pitch; cab.rv = cab.pv = 0; }
   // impact kick from the impact / springs modules when present ({pitch, roll, head}, rad); absent = 0
   const kick = c.kick || NO_KICK;
   d.sprung.rotation.set(cab.r + (kick.roll || 0), 0, cab.p + (kick.pitch || 0));
   d.steeringWheel.rotation.x = clamp((c.steer || 0) * 9, -2.4, 2.4);   // ~18:1 steering ratio
-  d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 ? 4 : 0.6;
+  d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 ? 4 : 1.1;
   d.rainLight.emissiveIntensity = rainPulse(c.t || 0, d.phase) * 1.2;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
@@ -480,6 +524,7 @@ export function truckEye(mesh, out = new THREE.Vector3()) {
 }
 
 // ---------- particles: call once per physics step, in place of Effects.tyre ----------
+const SPRAY_WHEELS = [[1.85, 1.15, 1.4], [1.85, -1.15, 1.4], [-1.85, 1.15, 0.6], [-1.85, -1.15, 0.6]];   // fwd, right, share
 const DIESEL = new THREE.Color(0x141414), DIESEL2 = new THREE.Color(0x2c2b2a), WATER = new THREE.Color(0xeef3f7);
 const fxState = new WeakMap();
 export function emitTruckFx(fx, c) {
@@ -489,11 +534,13 @@ export function emitTruckFx(fx, c) {
   const ch = Math.cos(c.h), sh = Math.sin(c.h), rx = -sh, rz = ch;
   const v = c.v || 0, sp = Math.abs(v), thr = c.input?.throttle || 0;
   let st = fxState.get(c);
-  if (!st) { st = { gear: 1 }; fxState.set(c, st); }
+  if (!st) { st = { gear: 1, puffT: -1 }; fxState.set(c, st); }
   const { gear } = gearAndRpm(v, 'truck');
   // black diesel smoke from the stacks: a haze on full throttle (thicker at low speed), a puff at each upshift
   if (fx.smoke && !(c.air > 0)) {
-    const shift = gear > st.gear && thr > 0.6;
+    // upshift puff, at most one per 0.6 s (gear can flicker at a shift point)
+    const now = c.t || 0, shift = gear > st.gear && thr > 0.6 && now - st.puffT > 0.6;
+    if (shift) st.puffT = now;
     const p = thr > 0.7 ? (0.05 + 0.1 * Math.max(0, 1 - sp / 40)) * rate : 0;
     for (const [f, u, l] of STACKS) {
       const n = shift ? 3 : Math.random() < p ? 1 : 0;
@@ -510,7 +557,7 @@ export function emitTruckFx(fx, c) {
   // above ~60 km/h; more from the front axle (it does most of the braking), more when the brakes are hot
   if (pool && (c.water || 0) > 0.15 && sp > 16.7) {
     const heat = 0.7 + 0.6 * (c.brakeHeat || 0);
-    for (const [f, l, w] of [[1.85, 1.15, 1.4], [1.85, -1.15, 1.4], [-1.85, 1.15, 0.6], [-1.85, -1.15, 0.6]]) {
+    for (const [f, l, w] of SPRAY_WHEELS) {
       if (Math.random() > c.water * 0.3 * rate * w * heat) continue;
       const s = Math.sign(l);
       const x = c.x + ch * f + rx * l, z = c.z + sh * f + rz * l;
