@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
+import { fixParts } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from './truckMesh.js';   // TRUCK
 import { Post } from './post.js';
@@ -13,6 +14,7 @@ import { setQuality, quality, detail, autoTick } from './quality.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
+import { forceCrash } from './forceCrash.js';   // WP-B hook: test-only crash trigger
 import { buildWorld } from './world.js';
 import { gridSlot } from './grid.js';
 import { vehicleLod, lodStats } from './lod.js';
@@ -312,6 +314,7 @@ function updateLaps(c) {
     c.lapStart = raceT;
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
+      fixParts(c);   // IMPACT: broken parts are fixed too
       if (c.player) flash(c.kind === 'truck' ? 'Lap repair' : 'Lap repair: wing fixed', 1.4);
     }
     if (c.laps >= totalLaps && !c.finished) {
@@ -1124,6 +1127,7 @@ window.__apex = {
   setCam: (m) => (camMode = m),
   view: (pos, at, fov) => { freeCam = { pos, at, fov }; camMode = 'free'; },  // debug: fixed camera for screenshots
   setAuto: (on) => (AUTO = on),
+  forceCrash: (type) => forceCrash(player, type),   // WP-B hook: 'lowside' | 'highside' (bike), part name (car)
   get arcade() { return arcade; },
   fire: () => arcade && player && arcade.use(player),
   shoot: () => arcade && player && arcade.shoot(player),

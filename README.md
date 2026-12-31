@@ -137,6 +137,25 @@ the pedals, and on a phone held sideways the minimap takes the running order's p
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
 
+## Crashes and barriers
+
+Every contact is graded by its closing speed into the same bands the game uses everywhere: Touch (1.5-4 m/s),
+Hit (4-12), Heavy (12-25) and Big (25+). Light rubbing behaves exactly as before; harder hits use the barrier
+that is actually there. Each circuit section has its own barrier, picked from the same rules that build the
+scenery: concrete on street and floodlit circuits and along the start straight, steel guardrail on the
+countryside circuits, tyre walls outside the slowest corners, plastic energy blocks at street-circuit corners
+after a fast straight, and a steel-and-foam wall outside fast corners under floodlights. Concrete bounces
+the most and tyre walls and blocks catch the car; gravel traps slow you but are never walls.
+
+Parts break at their own impact speed, once: a front wing endplate (10 m/s, a little front grip), the front
+wing (20 m/s on the nose: understeer and a pull), a wheel corner (24 m/s: the car pulls and loses power), the
+rear wing (20 m/s: less rear grip, a bit more top speed) and the sidepods (15 m/s: less downforce). A tap on
+the rear quarter at 3-8 m/s with a sideways push spins the car round, and one hit can never add more than a
+set amount of spin (car 7, bike 3, truck 1.5 rad/s). Superbikes crash as a lowside (front tucks under braking
+and lean: the rider slides beside the bike) or a highside (the rear slides then grips, or a big hit from another vehicle: the rider
+is thrown 1-2 m up and the fairing breaks); the rider slides on their own friction and only remounts once
+they have stopped. Heavy trucks push other vehicles instead of bouncing off them and roll over only when tripped.
+
 ## Controls
 
 | Key | Action |
@@ -194,6 +213,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
 | `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade, body roll and low-bounce contact |
+| `src/impact.js` | Impact model: severity bands, barrier types per section, contact numbers per class (car, bike, truck), part breakage and its handling cost, animation kicks, bike lowside / highside, the rider's ragdoll-lite slide |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
 | `src/bikeMesh.js` | The superbike and rider: lean, wheelie, stoppie, tuck, crashes |
@@ -235,6 +255,7 @@ node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid f
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll and cab lag, contact, 12-truck races, lap ratio vs cars, Arcade, mesh
+node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
