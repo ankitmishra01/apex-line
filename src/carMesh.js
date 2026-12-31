@@ -901,7 +901,7 @@ export function buildCarMesh(livery) {
   d.wheelDmg = [0, 0, 0, 0];                           // per-corner bend 0..1 -> camber and wobble
   d.head = { x: 0, z: 0, kick: 0 };                    // driver head offset (m), for a cockpit camera
   d.helmetBase = helmet.position.clone();
-  d._imp = null; d._impSev = 0; d._kick = null; d._hc = 0; d._vy = 0;
+  d._imp = null; d._impSev = 0; d._kick = null; d._kseq = 0; d._hc = 0; d._vy = 0;
   d.blurMat = blurMat; d.discMat = discMat; d.numMat = decal; d.grime = grime;
   d.phase = (num % 7) * 0.13;
   Object.assign(d, { _t: null, _v: 0, _ax: 0, _ay: 0, _heat: 0, _hy: 0 });
@@ -1018,8 +1018,11 @@ export function updateCarMesh(mesh, c) {
   const hc = c.hitCool || 0;
   if (!fresh && hc > d._hc + 1e-6 && (c.lastHit || 0) > 1.5) { fresh = true; sev = clamp((c.lastHit - 1.5) / 28.5, 0, 1); }
   d._hc = hc;
-  const kk = c.kick, kickNew = !!kk && kk !== d._kick;
-  if (kickNew) d._kick = kk;
+  // c.kick contract (impact.js): pitch rad/s + nose down, roll rad/s + right side down, head lateral m/s + right;
+  // it decays in physics, so apply it once per c.kickSeq (or per new object when there is no sequence)
+  const kk = c.kick;
+  const kickNew = !!kk && (c.kickSeq !== undefined ? c.kickSeq !== d._kseq : kk !== d._kick);
+  if (kickNew) { d._kick = kk; d._kseq = c.kickSeq; }
   if (fresh || kickNew) {
     const ch = Math.cos(c.h), sh = Math.sin(c.h);
     let lx = dx * ch + dz * sh, lz = -dx * sh + dz * ch;
@@ -1027,10 +1030,10 @@ export function updateCarMesh(mesh, c) {
     if (Math.hypot(lx, lz) < 1e-3) { lx = -1; lz = 0; }
     const L = Math.hypot(lx, lz); lx /= L; lz /= L;
     if (kickNew) {
-      const hs = kk.head !== undefined ? kk.head : sev;
-      mo.front.kick((kk.pitch || 0) * mo.wb * 0.5); mo.rear.kick(-(kk.pitch || 0) * mo.wb * 0.5);
+      // our pitch is + nose up: negate; roll + right side down is our + (top toward +Z)
+      mo.front.kick(-(kk.pitch || 0) * mo.wb * 0.5); mo.rear.kick((kk.pitch || 0) * mo.wb * 0.5);
       mo.rollS.kick(kk.roll || 0);
-      mo.hx.kick(-lx * 0.6 * hs); mo.hz.kick(-lz * 0.6 * hs);
+      mo.hz.kick(kk.head || 0); mo.hx.kick(-lx * 0.6 * Math.max(sev, Math.abs(kk.head || 0)));
     } else if (sev > 0.05) mo.kick(sev, lx, lz);
   }
   if (dt > 0) {

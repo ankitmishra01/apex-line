@@ -12,8 +12,12 @@ const F = {
   x: 0, z: 1, h: 2, airY: 3, steer: 4, wheelRot: 5, v: 6, brake: 7, throttle: 8, yawRate: 9,
   damage: 10, wingDamage: 11, laps: 12, lean: 13, wheelie: 14, stoppie: 15, tuck: 16, fallen: 17,
   fallSide: 18, rx: 19, ry: 20, rz: 21, rrot: 22, rvx: 23, rvz: 24, prog: 25, ammo: 26, s: 27,
+  fallenT: 28, crash: 29, parts: 30,           // crash animation: time since the crash, type (1 low, 2 high), parts lost (bits)
 };
-const NF = 28;
+const NF = 31;
+const PARTS = ['frontEndplate', 'frontWing', 'rearWing', 'wheelFL', 'wheelFR', 'wheelRL', 'wheelRR', 'sidepodL', 'sidepodR',
+  'fairing', 'bumper', 'panelL', 'panelR'];
+const partBits = (pl) => { let m = 0; if (pl) for (let i = 0; i < PARTS.length; i++) if (pl[PARTS[i]]) m |= 1 << i; return m; };
 const TAU = Math.PI * 2;
 
 export class ReplayRecorder {
@@ -48,6 +52,8 @@ export class ReplayRecorder {
       b[p + F.rrot] = r ? r.rot : 0; b[p + F.rvx] = r ? r.vx : 0; b[p + F.rvz] = r ? r.vz : 0;
       b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
+      b[p + F.fallenT] = c.fallenT || 0; b[p + F.crash] = c.crashType === 'highside' ? 2 : c.crashType === 'lowside' ? 1 : 0;
+      b[p + F.parts] = partBits(c.partsLost);
     }
     this.head = (this.head + 1) % this.cap;
     this.count = Math.min(this.cap, this.count + 1);
@@ -163,6 +169,10 @@ export class ReplayPlayer {
         Object.assign(c.rider, { x: L(F.rx), y: L(F.ry), z: L(F.rz), rot: L(F.rrot), vx: b[pa + F.rvx], vz: b[pa + F.rvz] });
       } else c.rider = null;
       c.prog = b[pa + F.prog]; c.ammo = b[pa + F.ammo]; c.s = b[pa + F.s];
+      c.fallenT = c.fallen > 0 ? L(F.fallenT) : 0;
+      const ct = b[pa + F.crash]; c.crashType = ct === 2 ? 'highside' : ct === 1 ? 'lowside' : null;
+      const pm = b[pa + F.parts]; c.partsLost = c.partsLost || {};
+      for (let i = 0; i < PARTS.length; i++) c.partsLost[PARTS[i]] = !!(pm & (1 << i));
       c.t = this.t;
     }
   }

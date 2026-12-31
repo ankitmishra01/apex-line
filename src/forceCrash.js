@@ -27,7 +27,9 @@ export function forceCrash(c, type = 'lowside') {
   c.impact = { vn: 20, vt: 0, sev: (20 - 1.5) / 28.5, band: 'heavy', part, barrier: 'wall', strength: 0.67,
     x: c.x + ch * fwd - sh * side, z: c.z + sh * fwd + ch * side, kind: 'wall' };
   // shared-contract kick (pitch / roll velocity, head) and the hit flag the meshes also watch
-  c.kick = { pitch: fwd > 0 ? -0.33 : 0.33, roll: side * 0.3, head: 0.67 };
+  // contract: pitch + nose down, roll + right side down, head lateral m/s + right; kickSeq marks a new kick
+  c.kick = { pitch: fwd > 0 ? 0.33 : -0.33, roll: side * 0.3, head: side * 0.5 };
+  c.kickSeq = (c.kickSeq || 0) + 1;
   c.hitCool = 0.25; c.lastHit = 20;
   return true;
 }

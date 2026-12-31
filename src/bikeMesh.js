@@ -755,7 +755,8 @@ export function updateBikeMesh(mesh, c) {
   const cr = d.crash;
   if (fallen && !cr.on) {
     cr.on = true; cr.type = c.crashType === 'highside' ? 'highside' : 'lowside';
-    cr.side = c.fallSide || Math.sign(d._lean || lean) || 1;
+    // side = the inside of the corner (the lean at the crash); physics flips fallSide outward for a highside
+    cr.side = Math.sign(d._sp > 0 ? d._lean : 0) || (cr.type === 'highside' ? -(c.fallSide || 1) : (c.fallSide || 1));
     cr.lean0 = d._sp > 0 ? d._lean : lean; cr.v0 = Math.max(d._sp, Math.hypot(c.v || 0, c.vy || 0));
     cr.h0 = d._sp > 0 ? d._h : c.h; cr.x0 = c.x; cr.z0 = c.z; cr.T = 0;
   } else if (!fallen) cr.on = false;
@@ -812,7 +813,9 @@ export function updateBikeMesh(mesh, c) {
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
 
   // highside: the rider stays on for the first instant while the rear steps out
-  const onBike = fallen && cr.type === 'highside' && cr.T < HS_LAUNCH;
+  // (a physics ragdoll rider, c.rider.mu set, is launched at once: follow it)
+  const full = !!(c.rider && c.rider.mu !== undefined);
+  const onBike = fallen && cr.type === 'highside' && cr.T < HS_LAUNCH && !full;
   d.rider.visible = !fallen || onBike;
   d.thrown.visible = fallen && !onBike;
   if (fallen && !onBike) {
@@ -821,11 +824,12 @@ export function updateBikeMesh(mesh, c) {
     // plus the sequence's sideways offset, outward from the corner
     const fx0 = Math.cos(cr.h0), fz0 = Math.sin(cr.h0), ox = fz0 * cr.side, oz = -fx0 * cr.side;
     let wx, wz;
+    // a physics ragdoll rider (impact.js launchRider: slide on mu 0.64, launched outward) is followed as is
     if (c.rider) { wx = c.rider.x; wz = c.rider.z; } else { wx = cr.x0 + fx0 * _cp.along; wz = cr.z0 + fz0 * _cp.along; }
-    wx += ox * _cp.lat; wz += oz * _cp.lat;
+    if (!full) { wx += ox * _cp.lat; wz += oz * _cp.lat; }
     const hh = c.h + _cb.yaw, ch = Math.cos(hh), sh = Math.sin(hh);
     const dx = wx - c.x, dz = wz - c.z;
-    const y = _cp.y + _cp.sit * 0.22;
+    const y = (full ? Math.max(0.25, c.rider.y) : _cp.y) + _cp.sit * 0.22;
     d.thrown.position.set(dx * ch + dz * sh, y - (c.airY || 0), -dx * sh + dz * ch);
     d.riderWorld.set(wx, y, wz);
     // along the direction of travel at the crash (head first), turning feet first as it slides; tumbles about
