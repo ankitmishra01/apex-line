@@ -82,6 +82,10 @@ The **Graphics** menu setting (or `?quality=low|medium|high`) scales the detail.
 - **Ground that doesn't repeat**: a second, rotated sample of the grass texture, light and dark patches at three sizes, drier yellow patches, and fine blade normals near the camera.
 - **Wind**: tree canopies and palm fronds sway, each tree out of step with its neighbours.
 
+- **Sun glare** when you look toward the sun: a soft veil, a faint streak and small lens ghosts, hidden when something blocks the sun.
+
+After dark, the floodlights light pools of track (on every setting), cars and bikes light the road ahead and glow red behind, and on a wet track the lights leave long streaks on the asphalt (Medium/High). On Medium the nearest floodlight tower also casts real shadows, on High the nearest two.
+
 On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car. High also gets a tighter shadow box for sharper shadows, MSAA, more AO samples and the speed blur.
 
 ## Run it yourself
@@ -113,6 +117,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
 | `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
+| `src/lights.js` | After dark: floodlight light pools on the track, real spot lights with shadows for the nearest towers (Medium 1, High 2), headlight cones and tail-light glows on every vehicle (`setLightProfile(kind, …)` for new vehicle kinds), light streaks on a wet track |
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, depth-only ambient occlusion (contact shading under cars, at wall feet), bloom, AgX tone curve, per-region colour grade, vignette, speed blur, FXAA |
