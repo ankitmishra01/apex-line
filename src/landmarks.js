@@ -532,8 +532,9 @@ function fjord(scene, T, circuit, ctx, upd, lamps) {
   const fallTex = (() => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 256;
     const g = c.getContext('2d');
-    for (let i = 0; i < 260; i++) {
-      const x = Math.random() * 64, y = Math.random() * 256, l = rnd(20, 90);
+    g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(6, 0, 52, 256);
+    for (let i = 0; i < 420; i++) {
+      const x = 4 + Math.random() * 56, y = Math.random() * 256, l = rnd(60, 200);
       const gr = g.createLinearGradient(0, y, 0, y + l);
       gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, `rgba(255,255,255,${rnd(0.25, 0.8)})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = gr; g.fillRect(x, y, rnd(1, 3), l); g.fillRect(x, y - 256, rnd(1, 3), l);
@@ -558,7 +559,7 @@ function fjord(scene, T, circuit, ctx, upd, lamps) {
     let v = 0;
     pts.forEach(([z, h], k) => {
       const t = k / (pts.length - 1), hw = w * (0.35 + 0.65 * t) / 2, y = h + 2.5, zz = z - dir * 3;
-      if (k > 0) v += Math.hypot(4, h - pts[k - 1][1]) / 40;
+      if (k > 0) v += Math.hypot(4, h - pts[k - 1][1]) / 150;
       pos.push(x - hw, y, zz, x + hw, y, zz); uv.push(0, v, 1, v);
       if (k > 0) { const b = k * 2; idx.push(b - 2, b - 1, b, b - 1, b + 1, b); }
     });
@@ -987,8 +988,15 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
   // --- the town climbing the hill: dense near the foot, thinning upward ---
   const wantHill = byLvl([180, 420, 700]);
   let nh = 0;
+  // villages, not a scatter: a main chora above the middle of the bay, a smaller one to the east, a hamlet high to
+  // the west, plus a ribbon of houses along the foot of the hill
+  const towns = [[ctx.cx - ctx.span * 0.1, 150, 230, 0.5], [ctx.cx + ctx.span * 0.32, 90, 140, 0.22], [ctx.cx - ctx.span * 0.42, 260, 90, 0.1]];
+  const g3 = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.3;
   for (let k = 0; k < wantHill * 12 && nh < wantHill; k++) {
-    const x = ctx.cx + rnd(-ctx.span * 0.55, ctx.span * 0.55), z = H.footZ - Math.pow(Math.random(), 1.6) * 520;
+    let x, z, u = Math.random();
+    const tw = towns.find((t) => (u -= t[3]) < 0);
+    if (tw) { x = tw[0] + g3() * tw[2]; z = H.footZ - Math.max(4, tw[1] + g3() * tw[2] * 0.6); }
+    else { x = ctx.cx + rnd(-ctx.span * 0.55, ctx.span * 0.55); z = H.footZ - rnd(4, 60); }
     const gy = hAt(x, z);
     if (gy < 1 || gy > 190 || ctx.clearance(x, z) < ctx.WALL + 12 || inTunnel(x, z)) continue;
     const w = rnd(7, 11), d = rnd(7, 10);
@@ -1083,15 +1091,22 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
   cyp.count = n; cyp.castShadow = LVL() > 0; scene.add(cyp);
   // --- bougainvillea spilling over some street-side walls ---
   if (LVL() > 0) {
-    const nBg = byLvl([0, 90, 180]);
+    const nBg = byLvl([0, 240, 480]);
     const bg = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), std(0xffffff, { flatShading: true, roughness: 0.8 }), nBg);
     n = 0;
     for (const s of street) {
       if (n >= nBg) break;
       if (Math.random() > 0.35) continue;
-      const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw), a = rnd(-0.4, 0.4) * s.w;
-      m4.compose(p3.set(s.x + fx * (s.d / 2 + 0.5) + rx * a, s.ground + rnd(2.5, Math.max(3, s.h - 1.5)), s.z + fz * (s.d / 2 + 0.5) + rz * a), q.identity(), s3.set(rnd(1.2, 2.2), rnd(0.9, 1.6), 0.8));
-      bg.setMatrixAt(n, m4); bg.setColorAt(n, col.setHex(pick([0xd6336c, 0xc2255c, 0xe64980, 0x9c36b5]))); n++;
+      // a cascade hung from the roof line down the wall face: a wide clump at the parapet, smaller ones below
+      const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw), a = rnd(-0.3, 0.3) * s.w;
+      const top = s.y + s.h - 0.6, hex = pick([0xd6336c, 0xc2255c, 0xe64980, 0x9c36b5]);
+      q.setFromAxisAngle(p3.set(0, 1, 0), s.yaw);
+      for (let j = 0; j < 3 && n < nBg; j++) {
+        const sw = rnd(1.8, 2.8) * (1 - j * 0.25), drop = j * rnd(1.3, 1.9);
+        if (top - drop < s.ground + 1.2) break;
+        m4.compose(p3.set(s.x + fx * (s.d / 2 + 0.35) + rx * (a + rnd(-0.6, 0.6)), top - drop, s.z + fz * (s.d / 2 + 0.35) + rz * (a + rnd(-0.6, 0.6))), q, s3.set(sw, rnd(1.0, 1.4), 0.55));
+        bg.setMatrixAt(n, m4); bg.setColorAt(n, col.setHex(hex).multiplyScalar(rnd(0.85, 1.1))); n++;
+      }
     }
     bg.count = n; scene.add(bg);
   }

@@ -443,11 +443,12 @@ TIME_PRESET.dusk = 0.8;     // late dusk: the last blue in the sky, stars and th
 // rays shimmer and drift in the vertex/fragment shaders: no per-frame JavaScript. One draw call.
 export function buildAurora(scene, opts = {}) {
   const o = typeof opts === 'object' ? opts : {};
-  const dir = o.dir ?? -Math.PI / 2, R = o.radius ?? 3600;
+  // high in the sky (about 35-70 degrees up), so it clears mountains and fjord walls around the circuit
+  const dir = o.dir ?? -Math.PI / 2, R = o.radius ?? 2300;
   const curtains = o.curtains ?? [
-    { a0: -1.05, a1: 0.55, y0: 380, y1: 1250, r: 1.0, ph: 0.0 },
-    { a0: -0.35, a1: 1.15, y0: 520, y1: 1500, r: 0.86, ph: 2.1 },
-    { a0: -1.4, a1: -0.2, y0: 640, y1: 1350, r: 1.12, ph: 4.3 },
+    { a0: -1.05, a1: 0.65, y0: 1700, y1: 3900, r: 1.0, ph: 0.0 },
+    { a0: -0.4, a1: 1.2, y0: 2100, y1: 4100, r: 0.8, ph: 2.1 },
+    { a0: -1.5, a1: -0.25, y0: 1500, y1: 3400, r: 1.25, ph: 4.3 },
   ];
   const pos = [], uvw = [], idx = [];
   const SEG = 90;

@@ -625,7 +625,7 @@ export function buildFjordWalls(scene, b, { seed = 31, seg } = {}) {
     if (z > shoreZ - 25 && dN < 0) return dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12;
     return Math.max(wallH(dN, x, z), dEnd > 0 ? wallH(dEnd * 1.6, x, z) : 0);
   };
-  const rock = C(0x3a3d41), rockDark = C(0x2a2d31), moss = C(0x3c5432), spruce = C(0x22382a), heath = C(0x5e5a3c), snow = C(0xeef3f8), wet = C(0x24282c);
+  const rock = C(0x5d6166), rockDark = C(0x45494e), moss = C(0x4a6638), spruce = C(0x2a4430), heath = C(0x6e6846), snow = C(0xeef3f8), wet = C(0x34383c);
   const paint = (x, y, z, slope, out) => {
     const v = N.fbm(x * 0.005, z * 0.005, 3);
     mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss and heath higher
@@ -633,9 +633,11 @@ export function buildFjordWalls(scene, b, { seed = 31, seg } = {}) {
     out.lerp(rock, smooth(0.2, 0.42, slope));                               // steep: bare rock
     out.lerp(rockDark, smooth(0.5, 0.8, slope) * (0.5 + 0.5 * N.n2(x * 0.02, z * 0.01)));
     out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.7);   // wet streaks
-    const sl = 640 + v * 140;                                               // snow on the tops and lying on ledges
-    out.lerp(snow, smooth(sl, sl + 90, y) * (1 - smooth(0.32, 0.55, slope)));
-    out.lerp(snow, smooth(0.05, 0.25, N.fbm(x * 0.003 + 5, z * 0.003, 4)) * smooth(480, 600, y) * (1 - smooth(0.2, 0.45, slope)) * 0.8);
+    const sl = 900 + v * 220;                                               // snow on the summits, patches on the plateau
+    out.lerp(snow, smooth(sl, sl + 80, y) * (1 - smooth(0.3, 0.5, slope)));
+    out.lerp(snow, smooth(0.12, 0.3, N.fbm(x * 0.003 + 5, z * 0.003, 4)) * smooth(620, 760, y) * (1 - smooth(0.2, 0.4, slope)) * 0.85);
+    // horizontal rock bands and moss on ledges break up the faces
+    out.multiplyScalar(lerp(1, 0.86 + 0.24 * (0.5 + 0.5 * Math.sin(y * 0.09 + N.n2(x * 0.01, z * 0.01) * 2)), smooth(0.4, 0.7, slope)));
     if (y < 1) out.copy(rockDark);
     out.multiplyScalar(0.9 + v * 0.16);
   };
@@ -665,8 +667,8 @@ export function buildGraniteSpires(scene, gx, gz, { seed = 41, seg, toward = [0,
     const r = Math.hypot(along / 2.4, out * (out > 0 ? 1.0 : 0.7));
     let h = 980 * Math.pow(1 - smooth(200, 2300, r), 1.3) + N.ridged(x * 0.0012, z * 0.0012, 5) * 260 * (1 - smooth(800, 2600, r));
     // the glacier basin: a smooth, gently tilted ice surface cut into the front of the massif
-    const gb = 1 - smooth(500, 1150, Math.hypot((along - 80) / 1.5, out - 700));
-    h = lerp(h, 120 + Math.max(0, 950 - out) * 0.55 + N.fbm(x * 0.004, z * 0.004, 3) * 25, gb * 0.85);
+    const gb = 1 - smooth(300, 1300, Math.hypot((along - 80) / 1.5, out - 700));
+    h = lerp(h, 150 + 760 * (1 - smooth(100, 1500, out)) + N.fbm(x * 0.004, z * 0.004, 3) * 25, gb * 0.9);
     for (const [sx, sz, sh, sr] of spires) {
       const d = Math.hypot(x - sx, z - sz);
       if (d > sr * 3.2) continue;
@@ -685,8 +687,8 @@ export function buildGraniteSpires(scene, gx, gz, { seed = 41, seg, toward = [0,
     out.lerp(snow, smooth(650 + v * 120, 760 + v * 120, y) * (1 - smooth(0.35, 0.62, slope)));
     // glacier: white ice with blue crevasse bands across the flow, darker moraine along its edges
     const dx = x - gx, dz = z - gz, along = dx * px + dz * pz, outD = dx * tx + dz * tz;
-    const gb = 1 - smooth(450, 1100, Math.hypot((along - 80) / 1.5, outD - 700));
-    if (gb > 0.01 && slope < 0.45) {
+    const gb = 1 - smooth(300, 1250, Math.hypot((along - 80) / 1.5, outD - 700));
+    if (gb > 0.01 && slope < 0.55) {
       const crev = smooth(0.6, 0.95, Math.abs(Math.sin(outD * 0.045 + N.n2(along * 0.01, 2.0) * 3)));
       const c = ice.clone().lerp(iceBlue, crev * 0.55);
       out.lerp(c, smooth(0.15, 0.5, gb));
@@ -741,6 +743,9 @@ export function buildVolcano(scene, vx, vz, H = 1500, r = 2700, { seed = 59, seg
     const k = 1 - smooth(0, r * (1 + 0.08 * N.n2(a * 3, 1.1)), d);
     let h = H * (0.62 * Math.pow(k, 2.4) + 0.38 * Math.pow(k, 0.9) * k);
     h += N.ridged(x * 0.002, z * 0.002, 4) * 90 * k * (1 - k);          // gullies on the flanks
+    // radial ribs and ravines running down from the summit (seam-free: noise sampled on the unit circle)
+    const rib = N.ridged(Math.cos(a) * 5 + 7, Math.sin(a) * 5 + d * 0.0004, 3);
+    h += (rib - 0.45) * H * 0.11 * Math.sin(Math.PI * Math.min(1, k * 1.15));
     h -= (1 - smooth(0, 340, d)) * 70;                                     // a shallow summit crater
     return Math.max(0, h);
   };
@@ -750,6 +755,8 @@ export function buildVolcano(scene, vx, vz, H = 1500, r = 2700, { seed = 59, seg
     mixC(out, scrub, forest, smooth(150, 450, y) * (1 - smooth(700, 900, y)));   // a forest belt part-way up
     out.lerp(ash, smooth(800, 1050, y));
     out.lerp(lava, smooth(0.3, 0.6, slope) * 0.6);
+    const rib = N.ridged(Math.cos(Math.atan2(z - vz, x - vx)) * 5 + 7, Math.sin(Math.atan2(z - vz, x - vx)) * 5 + Math.hypot(x - vx, z - vz) * 0.0004, 3);
+    out.multiplyScalar(0.8 + 0.35 * smooth(0.25, 0.75, rib));                   // ravines in shade, ribs catching the light
     const a = Math.atan2(z - vz, x - vx);
     const line = H * 0.8 + 70 * N.n2(a * 9, 3.3) + 40 * N.n2(a * 23, 5.1);           // ragged edge of the ice cap
     out.lerp(snow, smooth(line, line + 25, y));
@@ -787,11 +794,12 @@ export function buildAegeanHill(scene, b, { seed = 67, seg } = {}) {
     if (z > shoreZ - 30 && h < 4) return -10;           // below sea level offshore
     return h;
   };
-  const ochre = C(0xb89a66), olive = C(0x6f7a44), rock = C(0x9a8f80), pale = C(0xd8ccb0), dry = C(0xa58f5e);
+  const ochre = C(0xab9468), olive = C(0x5d6a3a), rock = C(0x9a8f80), pale = C(0xd8ccb0), dry = C(0x9c8a66);
   const paint = (x, y, z, slope, out) => {
     const v = N.fbm(x * 0.006, z * 0.006, 3);
     mixC(out, dry, ochre, 0.5 + v * 0.8);
-    out.lerp(olive, smooth(0.0, 0.25, N.fbm(x * 0.004 + 3, z * 0.004, 3)) * 0.55 * (1 - smooth(0.3, 0.5, slope)));   // maquis, olive groves
+    out.lerp(olive, smooth(-0.2, 0.15, N.fbm(x * 0.004 + 3, z * 0.004, 3)) * 0.7 * (1 - smooth(0.35, 0.55, slope)));   // maquis, olive groves
+    out.lerp(olive.clone().multiplyScalar(0.7), smooth(0.25, 0.45, N.fbm(x * 0.02 - 5, z * 0.02, 2)) * 0.5 * (1 - smooth(0.4, 0.6, slope)));   // scrub clumps
     const ter = smooth(0.86, 0.97, Math.abs(Math.sin(y * 0.33))) * smooth(10, 30, y) * (1 - smooth(140, 200, y)) * (1 - smooth(0.25, 0.45, slope));
     out.lerp(pale, ter * 0.55);                                             // dry-stone terraces along the contours
     out.lerp(rock, smooth(0.28, 0.55, slope));
