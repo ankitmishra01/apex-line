@@ -73,6 +73,17 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 
 Your best lap on each circuit is saved in the browser.
 
+## Graphics
+
+The **Graphics** menu setting (or `?quality=low|medium|high`) scales the detail. Low is the cheap path: no post-processing, plain ground and static trees. Medium and High add:
+
+- **Ambient occlusion** from the depth buffer at half size, so cars sit on the road and walls, kerbs and tyre stacks meet the ground. It looks at opposite pairs of samples, so flat ground stays clean at any angle.
+- **AgX tone curve** with a little extra contrast: bright paint and skies roll off to white instead of shifting hue, and shadows keep their detail. Exposure opens a little at night. `?tone=aces` shows the old curve and `?aodebug` shows the AO buffer.
+- **Ground that doesn't repeat**: a second, rotated sample of the grass texture, light and dark patches at three sizes, drier yellow patches, and fine blade normals near the camera.
+- **Wind**: tree canopies and palm fronds sway, each tree out of step with its neighbours.
+
+On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car. High also gets a tighter shadow box for sharper shadows, MSAA, more AO samples and the speed blur.
+
 ## Run it yourself
 
 ```bash
@@ -104,7 +115,9 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
-| `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
+| `src/post.js` | Post-processing in core three.js: HDR scene target, depth-only ambient occlusion (contact shading under cars, at wall feet), bloom, AgX tone curve, per-region colour grade, vignette, speed blur, FXAA |
+| `src/materials.js` | Scenery surfaces: animated water that reflects the live sky, anti-tiling ground with grass normal detail, wind sway for trees, shadow tuning |
+| `src/skids.js` | Skid marks: one ring-buffer mesh, faded in the shader, with soft edges and tread grooves |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |

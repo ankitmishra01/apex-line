@@ -115,6 +115,9 @@ void main() {
     c = acc / 8.0;
   }
   if (uAO > 0.0) c *= mix(1.0, texture2D(tAO, vUv).r, scenePx);
+#ifdef AO_DEBUG
+  gl_FragColor = vec4(vec3(texture2D(tAO, vUv).r), 1.0); return;
+#endif
   vec3 b = texture2D(tB0, vUv).rgb * 0.30 + texture2D(tB1, vUv).rgb * 0.26 + texture2D(tB2, vUv).rgb * 0.20
          + texture2D(tB3, vUv).rgb * 0.14 + texture2D(tB4, vUv).rgb * 0.10;
   vec3 bl = b * uBloom;
@@ -214,6 +217,7 @@ export class Post {
     // tone curve: AgX by default; ?tone=aces keeps the old curve (for comparisons)
     const tone = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('tone')) || 'agx';
     this.mComp.defines = tone === 'aces' ? {} : { TONE_AGX: '', AGX_GAIN: '2.0' };
+    if (typeof location !== 'undefined' && /[?&]aodebug/.test(location.search)) this.mComp.defines.AO_DEBUG = '';   // debug: show the AO buffer
     this.mFxaa = mk(FXAA, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
     this.grade = { ...DEFAULT_GRADE };
     this.night = 0;
@@ -265,7 +269,7 @@ export class Post {
         this.aoPairs = pairs;
         this.mAO?.dispose();
         this.mAO = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: AO.replace(/AO_PAIRS/g, String(pairs)), depthTest: false, depthWrite: false, toneMapped: false,
-          uniforms: { tDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 7000 }, uProjY: { value: 1 }, uAspect: { value: 1 }, uRadius: { value: 0.9 }, uStrength: { value: 0.75 }, uRes: { value: new THREE.Vector2() } } });
+          uniforms: { tDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 7000 }, uProjY: { value: 1 }, uAspect: { value: 1 }, uRadius: { value: 0.85 }, uStrength: { value: 0.95 }, uRes: { value: new THREE.Vector2() } } });
       }
     }
     const ldr = new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });

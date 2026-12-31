@@ -145,7 +145,7 @@ export function waterMaterial(color, { calm = false } = {}) {
 // Breaks the 20 m repeat of a ground texture: blends in a second sample of the same map at a different scale
 // and rotation, then varies brightness and hue with two octaves of world-scale noise (patches tens of metres
 // across), so the grass reads as a field rather than wallpaper. Medium/High only; Low keeps the plain map.
-export function antiTile(material, { macro = 0.28, hue = 0.08 } = {}) {
+export function antiTile(material, { macro = 0.3, hue = 0.08, sat = 0.85 } = {}) {
   if (lvl() === 'low' || !material.map) return material;
   const tex = macroNoise();
   material.onBeforeCompile = (sh) => {
@@ -157,17 +157,25 @@ export function antiTile(material, { macro = 0.28, hue = 0.08 } = {}) {
           vec4 tA = texture2D(map, vMapUv);
           vec2 uvB = mat2(0.73, -0.68, 0.68, 0.73) * vMapUv * 0.37 + vec2(0.37, 0.11);
           vec4 tB = texture2D(map, uvB);
-          vec4 mc = texture2D(tMacro, vMapUv * 0.031);
-          vec4 mc2 = texture2D(tMacro, vMapUv * 0.0071 + 0.5);
-          float w = smoothstep(0.35, 0.65, mc.g);
+          // fbm sits near 0.5, so stretch it: tiles of ~25 m (mc), ~130 m (mc3) and ~600 m (mc2)
+          vec4 mc = texture2D(tMacro, vMapUv * 0.81);
+          vec4 mc3 = texture2D(tMacro, vMapUv * 0.15 + 0.3);
+          vec4 mc2 = texture2D(tMacro, vMapUv * 0.033 + 0.5);
+          float n1 = clamp((mc.r - 0.5) * 3.0, -1.0, 1.0), n3 = clamp((mc3.r - 0.5) * 3.0, -1.0, 1.0), n2 = clamp((mc2.r - 0.5) * 3.0, -1.0, 1.0);
+          float w = smoothstep(0.4, 0.6, mc3.g);
           vec4 sampledDiffuseColor = mix(tA, tB, w * 0.6);
-          float bright = 1.0 + (mc2.r - 0.5) * ${(macro * 2).toFixed(3)} + (mc.r - 0.5) * ${macro.toFixed(3)};
-          sampledDiffuseColor.rgb *= bright;
-          sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, sampledDiffuseColor.rgb * vec3(1.08, 1.0, 0.82), clamp((mc2.g - 0.5) * ${(hue * 10).toFixed(2)}, 0.0, 1.0));
+          sampledDiffuseColor.rgb *= 1.0 + n1 * ${(macro * 0.35).toFixed(3)} + n3 * ${(macro * 0.6).toFixed(3)} + n2 * ${(macro * 0.5).toFixed(3)};
+          // drier, yellower patches and a touch less saturation overall (lawns are not paint-green)
+          float dry = smoothstep(0.1, 0.9, clamp((mc2.g - 0.5) * 3.0 + n3 * 0.5, 0.0, 1.0)) * ${(hue * 6).toFixed(2)};
+          vec3 g = sampledDiffuseColor.rgb;
+          float gl = dot(g, vec3(0.2126, 0.7152, 0.0722));
+          g = mix(vec3(gl), g, ${sat.toFixed(2)});
+          g = mix(g, vec3(gl * 1.25, gl * 1.1, gl * 0.62), dry);
+          sampledDiffuseColor.rgb = g;
           diffuseColor *= sampledDiffuseColor;
         #endif`);
   };
-  material.customProgramCacheKey = () => 'apex-antitile';
+  material.customProgramCacheKey = () => `apex-antitile-${macro}-${hue}-${sat}`;
   return material;
 }
 
