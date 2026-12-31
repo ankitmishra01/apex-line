@@ -13,6 +13,8 @@ import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
 import { buildWorld } from './world.js';
+import { gridSlot } from './grid.js';
+import { vehicleLod, lodStats } from './lod.js';
 import { CIRCUITS } from './circuits.js';
 import { THEMES } from './themes.js';
 import { TIME_PRESET } from './sky.js';
@@ -25,13 +27,21 @@ let AUTO = params.has('auto');               // computer drives your car too (de
 const TIME_SCALE = Math.max(1, +params.get('ts') || 1);
 const STEP = 1 / 120;
 
+// The field: 11 computer drivers (grid order = array order, quickest first) and you, from the back.
+// All names, teams and liveries are made up. Bikes use the same roster. number = race number.
 const DRIVERS = [
-  { name: 'R. Okafor', livery: { main: 0x0fb5a6, accent: 0xf4f4f4, helmet: 0xffffff }, skill: 0.965 },
-  { name: 'L. Moreau', livery: { main: 0x1d3f9a, accent: 0xffc72c, helmet: 0xffc72c }, skill: 0.95 },
-  { name: 'S. Tanaka', livery: { main: 0xd6336c, accent: 0x111111, helmet: 0xf4f4f4 }, skill: 0.935 },
-  { name: 'M. Ferreira', livery: { main: 0x8bc926, accent: 0x1b1b1b, helmet: 0x8bc926 }, skill: 0.92 },
-  { name: 'A. Novak', livery: { main: 0x6b3fd1, accent: 0xf0f0f0, helmet: 0xff8fd0 }, skill: 0.905 },
-  { name: 'You', livery: { main: 0xff6a13, accent: 0x161616, helmet: 0xffd400 }, player: true },
+  { name: 'R. Okafor', team: 'Aqualis Racing', livery: { main: 0x0fb5a6, accent: 0xf4f4f4, helmet: 0xffffff, number: 7 }, skill: 0.965 },
+  { name: 'E. Lindqvist', team: 'Nordhav Racing', livery: { main: 0x4fb3e8, accent: 0x0e1a33, helmet: 0xffffff, number: 12 }, skill: 0.958 },
+  { name: 'L. Moreau', team: 'Norvel GP', livery: { main: 0x1d3f9a, accent: 0xffc72c, helmet: 0xffc72c, number: 19 }, skill: 0.95 },
+  { name: 'K. Mensah', team: 'Akoma GP', livery: { main: 0x169c4b, accent: 0xffd23f, helmet: 0xffd23f, number: 21 }, skill: 0.943 },
+  { name: 'S. Tanaka', team: 'Hoshiro Works', livery: { main: 0xd6336c, accent: 0x111111, helmet: 0xf4f4f4, number: 28 }, skill: 0.935 },
+  { name: 'Y. Haddad', team: 'Cedrus Racing', livery: { main: 0xc1121f, accent: 0xf4f4f4, helmet: 0xf4f4f4, number: 36 }, skill: 0.928 },
+  { name: 'M. Ferreira', team: 'Verdanta Racing', livery: { main: 0x8bc926, accent: 0x1b1b1b, helmet: 0x8bc926, number: 42 }, skill: 0.92 },
+  { name: 'P. Raghavan', team: 'Suryan Motorsport', livery: { main: 0xf2c800, accent: 0x7a1030, helmet: 0x7a1030, number: 58 }, skill: 0.913 },
+  { name: 'A. Novak', team: 'Morava Corse', livery: { main: 0x6b3fd1, accent: 0xf0f0f0, helmet: 0xff8fd0, number: 64 }, skill: 0.905 },
+  { name: 'I. Valdivia', team: 'Andesta Corse', livery: { main: 0xf0f0f0, accent: 0xff4f5e, helmet: 0x1b1b1b, number: 71 }, skill: 0.898 },
+  { name: 'H. Seo', team: 'Hanul Motorsport', livery: { main: 0x2a2d34, accent: 0x3ef0e0, helmet: 0x3ef0e0, number: 86 }, skill: 0.89 },
+  { name: 'You', team: 'Ember Works', livery: { main: 0xff6a13, accent: 0x161616, helmet: 0xffd400, number: 93 }, player: true },
 ];
 
 // ---------- renderer, scene, camera ----------
@@ -125,7 +135,7 @@ function loadCircuit(id) {
   scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); }); });
   scene = new THREE.Scene();
   T = buildTrack(circuit.layout, circuit);
-  world = buildWorld(scene, T, circuit, theme);
+  world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   fx = new Effects(scene, theme);
   people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   skids = createSkids(scene, { low: 1500, medium: 3000, high: 5000 }[quality().level] || 3000);
@@ -191,11 +201,11 @@ function resetRace() {
   for (const m of meshes) scene.remove(m);
   cars = []; meshes = []; finishOrder = [];
   DRIVERS.forEach((d, k) => {
-    const i = (T.n - Math.round((10 + k * 8) / T.ds)) % T.n;
+    const g = gridSlot(T, k);   // grid slot k: the player is last in DRIVERS, so starts from the back
     const kind = el.vehicleSel?.value === 'bike' ? 'bike' : 'car';
-    const c = makeCar(T, i, k % 2 ? 3.5 : -3.5, kind);
+    const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, {
-      drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, player: !!d.player,
+      drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, team: d.team, player: !!d.player,
       laps: -1, check: true, prevS: c.s, lapStart: 0, lastLap: NaN, best: Infinity,
       finished: false, finishTime: 0, livery: d.livery,
     });
@@ -491,6 +501,7 @@ function frame(now) {
     while (acc >= STEP && steps < 240 * TIME_SCALE) { update(STEP); acc -= STEP; steps++; }
   }
   cars.forEach((c, k) => c.updMesh(meshes[k], c));
+  vehicleLod(meshes, camera, quality().level);   // Low: fewer shadows and parts on distant vehicles
   if (state === 'menu' && camMode !== 'free') {
     // slow orbit around the grid as an attract screen
     menuOrbit += real * 0.15;
@@ -522,7 +533,7 @@ function frame(now) {
       const order = [...cars].sort((a, b) => progress(b) - progress(a));
       const lead = order[0];
       world.setTower(order.map((c, k) => {
-        const nm = c.name.split(' ').pop().toUpperCase().slice(0, 8);
+        const nm = c.name.split(' ').pop().toUpperCase().slice(0, 10);
         if (k === 0) return `${nm}  L${Math.max(1, Math.min(totalLaps, c.laps + 1))}`;
         const gap = c.finished && lead.finished ? c.finishTime - lead.finishTime : (progress(lead) - progress(c)) / Math.max(20, c.v || 20);
         return `${nm}  +${gap.toFixed(1)}`;
@@ -582,6 +593,7 @@ window.__apex = {
   setVehicle: (v) => { el.vehicleSel.value = v; },
   get player() { return player; },
   get quality() { return { ...quality(), frameMs }; },
+  get lod() { return lodStats(meshes); },
   get weather() { return weather; },
   get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
