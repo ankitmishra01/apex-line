@@ -64,6 +64,17 @@ const B = {
     'No drama for {A} at the front.',
     '{A} away cleanly and already pulling a gap.',
   ],
+  start_hold_you: [
+    'Clean launch from pole! You lead into {t1}.',
+    'You convert pole into the lead. Textbook start.',
+    'No drama for you at the front. You lead them away.',
+    'A perfect getaway from pole, and you are already pulling a gap.',
+  ],
+  start_steal_you: [
+    '{A} beats you off the line! {A} leads into {t1}.',
+    'Slow away from pole! {A} sweeps past you into the lead.',
+    'You bogged down on pole, and {A} pounces. {A} leads.',
+  ],
   start_steal: [
     '{A} has beaten {B} off the line! {A} leads!',
     'Brilliant getaway from {A}, round the outside of {B} and into the lead!',
@@ -585,6 +596,16 @@ const fmtLap = (t) => {
 };
 const ITEM_NAME = { cannon: 'Pulse Cannon', seeker: 'Seeker', oil: 'oil', mine: 'Spike Mine', emp: 'EMP', gun: 'twin guns', nitro: 'Nitro', shield: 'Shield' };
 
+// order helpers (no allocation): same cars in the same order?
+function sameOrder(x, y) {
+  if (x.length !== y.length) return false;
+  for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return false;
+  return true;
+}
+function copyInto(dst, src) { dst.length = src.length; for (let k = 0; k < src.length; k++) dst[k] = src[k]; return dst; }
+const DETECT_DT = 0.05;      // detectors run at 20 Hz; only impacts are sampled every physics step
+const DROPPED_MAX = 200;
+
 function mulberry(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -691,14 +712,18 @@ export class Commentary {
     this.raceT = 0; this.talkT = 0; this.lastSaidT = -99; this.nextFree = 0; this.lastPri = 0;
     this.state = 'countdown'; this.started = false;
     this.info = new Map();
-    const grid = [...cars].sort((a, b) => this._prog(b) - this._prog(a));
+    this.pval = new Map();
+    this.raw = cars.slice();
+    const grid = this._sortRaw().slice();
     grid.forEach((c, k) => this.info.set(c, {
       grid: k + 1, passes: 0, passLap: -1, passesThisLap: 0, spinCool: 0, contactCool: 0, wingSaid: false,
       fallen: false, trouble: -99, hits: 0, hitsTaken: 0, laps: c.laps ?? -1, best: Infinity,
+      candS: c.s, imp: null, btlAhead: null, btlT: 0, btlSaid: new Map(),
     }));
-    this.order = grid; this.cand = grid; this.candT = 0; this.candS = new Map();
+    this.recs = cars.map((c) => this.info.get(c));      // per-step impact sampling, aligned with cars
+    this.order = grid; this.cand = grid.slice(); this.candT = 0;
     this.pole = grid[0];
-    this.battles = new Map(); this.leadChanges = 0;
+    this.leadChanges = 0; this.detAcc = 0; this.allDone = false;
     this.lapTimes = []; this.fastest = Infinity; this.fastestBy = null;
     this.leaderLap = 0; this.finalSaid = false; this.finished = []; this.podiumSaid = false;
     this.wx = { rain: false, deep: false, clearing: false, dryLine: false, dry: true, clouds: false, everWet: (weather?.wet || 0) > 0.08 };
@@ -713,6 +738,19 @@ export class Commentary {
   }
 
   _prog(c) { return (c.laps ?? -1) * this.T.L + c.s; }
+  // running order into this.raw, in place (insertion sort: the order barely changes between ticks)
+  _sortRaw() {
+    const raw = this.raw, pv = this.pval;
+    for (let k = 0; k < raw.length; k++) pv.set(raw[k], this._prog(raw[k]));
+    for (let i = 1; i < raw.length; i++) {
+      const c = raw[i], v = pv.get(c);
+      let j = i - 1;
+      while (j >= 0 && pv.get(raw[j]) < v) { raw[j + 1] = raw[j]; j--; }
+      raw[j + 1] = c;
+    }
+    return raw;
+  }
+  clearQueue() { if (this.queue) this.queue.length = 0; }
   _name(c) { if (!c) return 'a hazard'; return c.player ? 'you' : String(c.name || '?').split(' ').pop(); }
   _pos(c) { return this.order.indexOf(c) + 1; }
 
@@ -735,13 +773,25 @@ export class Commentary {
     if (state !== 'race' && state !== 'done') return;
     this.raceT = ctx.raceT ?? this.raceT + dt;
     if (!this.enabled) return;
-    if (!this.started) { this.started = true; this.queue = []; this._say('lights', { pri: 10, ttl: 3 }); }
-    this._watchOrder(dt);
+    if (!this.started) { this.started = true; this.queue = []; this._say('lights', { pri: 10, ttl: 3 }); this._flush(false); }
+    if (this.allDone && !this.queue.length && !this.arcBuf.length) return;   // race over, booth has finished
+    // impacts are consumed by main.js every step, so sample them every step (cheap, no allocation)
+    const recs = this.recs, cars = this.cars;
+    for (let k = 0; k < cars.length; k++) {
+      const im = cars[k].impact;
+      if (!im || (im.kind !== 'car' && im.kind !== 'wall')) continue;
+      const r = recs[k];
+      if (!r.imp || (im.strength || 0) > (r.imp.strength || 0)) r.imp = im;
+    }
+    this.detAcc += dt;
+    if (this.detAcc < DETECT_DT) return;
+    const ddt = this.detAcc; this.detAcc = 0;
+    this._watchOrder(ddt);
     this._watchStart();
     this._watchLaps(ctx);
-    this._watchIncidents(dt);
+    this._watchIncidents(ddt);
     this._watchArcade();
-    this._watchBattles(dt);
+    this._watchBattles(ddt);
     this._watchWeather();
     this._idle();
     this._flush(false);
@@ -749,16 +799,16 @@ export class Commentary {
 
   // ---- detectors ----
   _watchOrder(dt) {
-    const raw = [...this.cars].sort((a, b) => this._prog(b) - this._prog(a));
-    const same = (x, y) => x.length === y.length && x.every((c, k) => c === y[k]);
-    if (!same(raw, this.cand)) {
-      this.cand = raw; this.candT = 0;
-      this.candS = new Map(raw.map((c) => [c, c.s]));
+    const raw = this._sortRaw();
+    if (!sameOrder(raw, this.cand)) {
+      copyInto(this.cand, raw); this.candT = 0;
+      for (let k = 0; k < raw.length; k++) this.info.get(raw[k]).candS = raw[k].s;   // where the move happened
       return;
     }
     this.candT += dt;
-    if (this.candT < 0.6 || same(raw, this.order)) return;
-    const old = this.order; this.order = raw;
+    if (this.candT < 0.6 || sameOrder(raw, this.order)) return;
+    // a confirmed change (rare): allocation is fine from here on
+    const old = this.order; this.order = raw.slice();
     const moves = [];
     for (const a of raw) {
       const was = old.indexOf(a), now = raw.indexOf(a);
@@ -794,7 +844,7 @@ export class Commentary {
     // name the car that mattered: the old leader for a lead change, else the player, else the first one passed
     const b = (now === 1 && m.beaten.includes(m.oldLead) && m.oldLead) || m.beaten.find((x) => x.player) || m.beaten[0];
     const I = this.info.get(a), Ib = this.info.get(b);
-    const where = placeName(this.map, this.candS.get(a) ?? a.s, this.T.L);
+    const where = placeName(this.map, I.candS ?? a.s, this.T.L);
     const vars = { A: a, B: b, where, pos: `P${now}`, posw: ordw(now) };
     if (now === 1) {
       this.leadChanges++;
@@ -833,8 +883,8 @@ export class Commentary {
     const lead = this.order[0];
     const t1 = this.map.corners[0]?.name || 'the first corner';
     if (this.leadChanges) { /* already called as it happened */ }
-    else if (lead === this.pole) this._say('start_hold', { pri: 8, ttl: 6, vars: { A: lead, t1 } });
-    else this._say(lead.player ? 'player_lead' : 'start_steal', { pri: 8, ttl: 6, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
+    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 8, ttl: 6, vars: { A: lead, t1 } });
+    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 8, ttl: 6, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
     const P = this.player;
     if (P && P !== lead) {
       const g = this.info.get(P).grid, now = this._pos(P);
@@ -903,6 +953,7 @@ export class Commentary {
   _finish(c, ctx) {
     const fo = ctx.finishOrder?.length ? ctx.finishOrder : null;
     this.finished.push(c);
+    if (this.finished.length >= this.cars.length) this.allDone = true;
     const k = fo ? fo.indexOf(c) + 1 || this.finished.length : this.finished.length;
     if (k === 1) {
       const second = this.order.find((x) => x !== c);
@@ -930,14 +981,14 @@ export class Commentary {
       const I = this.info.get(c);
       I.spinCool -= dt; I.contactCool -= dt;
       if (c.finished) continue;
-      const where = () => placeName(this.map, c.s, this.T.L);
+
       // bikes: rider thrown off
       if (c.kind === 'bike') {
         const down = (c.fallen || 0) > 0;
         if (down && !I.fallen) {
           I.trouble = this.raceT;
           if (this.raceT - (I.hitT ?? -99) > 1.5)
-            this._say(c.player ? 'crash_bike_you' : 'crash_bike', { pri: c.player ? 8 : 7, vars: { A: c, where: where() }, follow: 'c_crash_bike', fp: 0.45 });
+            this._say(c.player ? 'crash_bike_you' : 'crash_bike', { pri: c.player ? 8 : 7, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: 'c_crash_bike', fp: 0.45 });
           I.spinCool = 8;
         }
         I.fallen = down;
@@ -947,7 +998,7 @@ export class Commentary {
       if (off > 1.4 && Math.abs(c.v) > 3 && I.spinCool <= 0 && c.kind !== 'bike') {
         I.spinCool = 12; I.trouble = this.raceT;
         if (this.raceT > 4 && this.raceT - (I.hitT ?? -99) > 2)
-          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? 'spin_wet' : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: where() }, follow: 'c_spin', fp: 0.3 });
+          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? 'spin_wet' : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: 'c_spin', fp: 0.3 });
       }
       // front wing
       if ((c.wingDamage || 0) >= 0.9 && !I.wingSaid) {
@@ -956,17 +1007,17 @@ export class Commentary {
       }
       if ((c.wingDamage || 0) < 0.5) I.wingSaid = false;
       // contact and barrier hits
-      const im = c.impact;
+      const im = I.imp; I.imp = null;
       if (im && I.contactCool <= 0 && this.raceT > 7 && (im.kind === 'car' || im.kind === 'wall') && (im.strength || 0) > (im.kind === 'car' ? 0.4 : 0.5)) {
         I.contactCool = 10;
         if (im.kind === 'car') {
           let o = null, od = Infinity;
-          for (const x of this.cars) if (x !== c) { const d = (x.x - c.x) ** 2 + (x.z - c.z) ** 2; if (d < od) { od = d; o = x; } }
+          for (let q = 0; q < this.cars.length; q++) { const x = this.cars[q]; if (x === c) continue; const d = (x.x - c.x) ** 2 + (x.z - c.z) ** 2; if (d < od) { od = d; o = x; } }
           if (o) this.info.get(o).contactCool = 10;
           const you = o?.player ? o : c.player ? c : null;
           const other = you === c ? o : c;
-          this._say(you ? 'contact_you' : 'contact', { pri: you ? 6 : 5, ttl: 2.5, vars: { A: c, B: you ? other : o, where: where() } });
-        } else this._say(c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: where() } });
+          this._say(you ? 'contact_you' : 'contact', { pri: you ? 6 : 5, ttl: 2.5, vars: { A: c, B: you ? other : o, where: placeName(this.map, c.s, this.T.L) } });
+        } else this._say(c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) } });
       }
     }
   }
@@ -1009,13 +1060,12 @@ export class Commentary {
     for (let k = 0; k + 1 < this.order.length; k++) {
       const a = this.order[k], b = this.order[k + 1];
       if (a.finished || b.finished) continue;
-      const key = `${a.name}>${b.name}`;
-      const st = this.battles.get(key) || { t: 0, said: -99 };
-      this.battles.set(key, st);
+      const Ib = this.info.get(b);                 // the battle lives on the car behind
+      if (Ib.btlAhead !== a) { Ib.btlAhead = a; Ib.btlT = 0; }
       const gap = this._gap(a, b);
-      st.t = gap < 0.6 ? st.t + dt : Math.max(0, st.t - dt * 2);
-      if (st.t < 6 || this.raceT - st.said < 40) continue;
-      st.said = this.raceT;
+      Ib.btlT = gap < 0.6 ? Ib.btlT + dt : Math.max(0, Ib.btlT - dt * 2);
+      if (Ib.btlT < 6 || this.raceT - (Ib.btlSaid.get(a) ?? -99) < 40) continue;
+      Ib.btlSaid.set(a, this.raceT);
       const vars = { A: a, B: b, gap: gap.toFixed(1), pos: `P${k + 1}` };
       if (b.player) this._say('battle_you_behind', { pri: 5, ttl: 4, vars: { ...vars, pos: `P${k + 1}` } });
       else if (a.player) this._say('battle_you_ahead', { pri: 5, ttl: 4, vars });
@@ -1105,7 +1155,7 @@ export class Commentary {
     };
     let got = tryIdx(fresh);
     if (!got && pri >= 5) got = tryIdx(list.map((t, k) => k));
-    if (!got) { this.dropped.push({ bank, why: 'no fresh line', t: this.raceT }); return; }
+    if (!got) { this._drop(bank, 'no fresh line'); return; }
     [pick, text] = got;
     text = text.charAt(0).toUpperCase() + text.slice(1);
     // high-priority news pushes out stale chatter still waiting
@@ -1114,19 +1164,25 @@ export class Commentary {
     this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow });
   }
 
+  _drop(bank, why) { if (this.dropped.length < DROPPED_MAX) this.dropped.push({ bank, why, t: this.raceT }); }
+
   _flush(countdown) {
     if (!this.queue.length) return;
     const now = this.talkT;
-    for (const q of this.queue) if (q.until < now) this.dropped.push({ bank: q.bank, why: 'stale', t: this.raceT });
-    this.queue = this.queue.filter((q) => q.until >= now);
+    let stale = false;
+    for (const q of this.queue) if (q.until < now) { this._drop(q.bank, 'stale'); stale = true; }
+    if (stale) this.queue = this.queue.filter((q) => q.until >= now);
     if (!this.queue.length) return;
     // during the countdown only the intro, and nothing once the lights start coming on
-    const ready = this.queue.filter((q) => q.at <= now);
-    if (!ready.length) return;
-    // the analyst's reply goes straight after the line it answers, ahead of equal news
-    const rank = (x) => x.pri + (x.isFollow ? 0.5 : 0);
-    ready.sort((a, b) => rank(b) - rank(a) || a.at - b.at);
-    const q = ready[0];
+    // best ready line; the analyst's reply goes straight after the line it answers, ahead of equal news
+    let q = null, qr = -1;
+    for (let k = 0; k < this.queue.length; k++) {
+      const x = this.queue[k];
+      if (x.at > now) continue;
+      const r = x.pri + (x.isFollow ? 0.5 : 0);
+      if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
+    }
+    if (!q) return;
     if (countdown && q.bank !== 'intro' && q.bank !== 'intro_wet' && q.bank !== 'intro_night') return;
     // rate limit: a gap after every line (longer after long lines); big news can cut in sooner;
     // chatter waits for a proper silence
@@ -1167,7 +1223,8 @@ export class CommentaryUI {
   // engine: the audio Engine (muted flag; duck for engine volume). select: the menu <select>.
   constructor({ engine = null, select = null, commentary = null } = {}) {
     this.engine = engine; this.select = select; this.commentary = commentary;
-    this.captions = true; this.hideT = null; this.speaking = 0;
+    this.captions = true; this.hideT = null; this.cur = null; this.watchT = null;
+    this.synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
     let saved = null;
     try { saved = localStorage.getItem(MODE_KEY); } catch {}
     this.mode = COMMENTARY_MODES.includes(saved) ? saved : 'captions';
@@ -1202,13 +1259,17 @@ export class CommentaryUI {
       this.select.value = this.mode;
       this.select.addEventListener('change', () => this.setMode(this.select.value));
     }
-    this.synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
     if (this.synth) {
       this._pickVoices();
       this.synth.addEventListener?.('voiceschanged', () => this._pickVoices());
     }
     if (this.commentary) this.commentary.enabled = this.mode !== 'off';
+    // never keep talking in a hidden tab or after the page goes away
+    document.addEventListener?.('visibilitychange', () => { if (document.hidden) this.silence(); });
+    if (typeof addEventListener === 'function') addEventListener('pagehide', () => this.silence());
   }
+
+  get speaking() { return this.cur ? 1 : 0; }
 
   setMode(m) {
     if (!COMMENTARY_MODES.includes(m)) return;
@@ -1221,7 +1282,11 @@ export class CommentaryUI {
   }
 
   // V: captions on/off (the booth keeps talking in the log, and in the voice if that is on)
-  toggleCaptions() { this.captions = !this.captions; if (!this.captions) this.clear(); return this.captions; }
+  // In Off mode there is nothing to caption: report "off" and leave the setting alone.
+  toggleCaptions() {
+    if (this.mode === 'off') return false;
+    this.captions = !this.captions; if (!this.captions) this.clear(); return this.captions;
+  }
 
   _pickVoices() {
     const all = (this.synth?.getVoices() || []).filter((v) => /^en/i.test(v.lang));
@@ -1231,7 +1296,10 @@ export class CommentaryUI {
     this.voices = { lead, colour: other || lead, same: !other };
   }
 
-  voiceOn() { return this.mode === 'voice' && !!this.synth && !!this.engine && !this.engine.muted; }
+  // the only gate to speech: voice mode AND sound on (M). Silent by default.
+  voiceOn() {
+    return this.mode === 'voice' && !!this.synth && typeof SpeechSynthesisUtterance === 'function' && !!this.engine && !this.engine.muted;
+  }
 
   show(line) {
     if (this.mode === 'off') return;
@@ -1259,16 +1327,28 @@ export class CommentaryUI {
     u.rate = lead ? (line.pri >= 8 ? 1.15 : 1.08) : 0.98;
     u.pitch = this.voices?.same || !v ? (lead ? 1.1 : 0.8) : (lead ? 1.0 : 0.95);
     u.volume = 1;
-    u.onstart = () => { this.speaking++; this.curPri = line.pri; this._duck(); };
-    u.onend = u.onerror = () => { this.speaking = Math.max(0, this.speaking - 1); this._duck(); };
-    s.speak(u);
+    // this.cur is the utterance we duck for. Only its own end can un-duck, so a late onend from a
+    // cancelled utterance never un-ducks a newer one; a watchdog un-ducks if the end never comes.
+    const arm = () => {
+      clearTimeout(this.watchT);
+      this.watchT = setTimeout(() => { if (this.cur === u) { this.cur = null; this._duck(); } }, (line.dur + 3) * 1000);
+    };
+    u.onstart = () => { this.cur = u; this.curPri = line.pri; this._duck(); arm(); };
+    u.onend = u.onerror = () => { if (this.cur === u) { this.cur = null; clearTimeout(this.watchT); this._duck(); } };
+    this.cur = u; this.curPri = line.pri; this._duck(); arm();
+    try { s.speak(u); } catch { this.cur = null; this._duck(); }
   }
 
-  _duck() { if (this.engine) this.engine.duck = this.speaking > 0 ? 0.3 : 1; }
+  _duck() { if (this.engine) this.engine.duck = this.cur ? 0.3 : 1; }
 
-  silence() { if (this.synth) this.synth.cancel(); this.speaking = 0; this._duck(); }
-  clear() { if (this.el) this.el.classList.remove('on'); clearTimeout(this.hideT); }
-  stop() { this.silence(); this.clear(); }
+  // All of these are safe to call any number of times, with or without speechSynthesis.
+  silence() {
+    this.cur = null; clearTimeout(this.watchT); this.watchT = null;
+    try { this.synth?.cancel(); } catch {}
+    this._duck();
+  }
+  clear() { if (this.el) this.el.classList.remove('on'); clearTimeout(this.hideT); this.hideT = null; }
+  stop() { this.silence(); this.clear(); this.commentary?.clearQueue(); }   // menu, replay, podium
   pause(on) { if (on) this.stop(); }
   onMute(muted) { if (muted) this.silence(); }
 }

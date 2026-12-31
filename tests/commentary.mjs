@@ -162,5 +162,12 @@ if (!PRINT) {
   console.log('\n-- sample transcript (arcade lakeside) --');
   for (const l of r1.log) console.log(`  [${l.t.toFixed(1).padStart(6)}s L${l.lap}] ${l.name}: ${l.text}`);
 }
+// the UI (captions, voice gating, cancel, duck) has its own stubbed test; run it here too
+{
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, [new URL('./commentary-ui.mjs', import.meta.url).pathname], { encoding: 'utf8' });
+  const n = (r.stdout.match(/^PASS/gm) || []).length;
+  check(r.status === 0, `commentary UI checks (tests/commentary-ui.mjs): ${n} passed${r.status ? '\n' + r.stdout.split('\n').filter((l) => /^FAIL/.test(l)).join('\n') : ''}`);
+}
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll commentary checks passed');
 process.exit(fails ? 1 : 0);
