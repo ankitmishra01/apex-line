@@ -5,6 +5,7 @@
 // pairs, half size) + bloom + grade + FXAA; 'high' adds MSAA on the scene target, 10 AO pairs, a 5th bloom
 // level and the speed blur.
 import * as THREE from '../vendor/three.module.js';
+import { SKY_SHARED } from './sky.js';
 
 const VERT = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -33,7 +34,9 @@ void main() {
 
 const COMPOSITE = `
 uniform sampler2D tScene, tB0, tB1, tB2, tB3, tB4, tAO;
-uniform float uAO;
+uniform float uAO, uSunVis;
+uniform vec2 uSunUv;
+uniform vec3 uSunCol;
 uniform float uBloom, uExposure, uBlur, uVig, uSat, uTime, uRain;
 uniform vec2 uAspect;
 uniform vec3 uLift, uGamma, uGain;
@@ -119,6 +122,28 @@ void main() {
 #ifdef AO_DEBUG
   gl_FragColor = vec4(vec3(texture2D(tAO, vUv).r), 1.0); return;
 #endif
+  // sun glare when the sun is on screen and not hidden: a soft veil around it, a faint horizontal streak and
+  // three small ghosts on the line through the centre. Visibility from the scene's alpha (0 = sky) at the sun.
+  if (uSunVis > 0.0) {
+    float vis = 0.0;
+    for (int k = 0; k < 5; k++) {
+      vec2 o = k == 0 ? vec2(0.0) : vec2(k == 1 ? 1.0 : k == 2 ? -1.0 : 0.0, k == 3 ? 1.0 : k == 4 ? -1.0 : 0.0) * 0.012;
+      vec2 q = uSunUv + o;
+      vis += (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) ? 1.0 - texture2D(tScene, q).a : 0.0;
+    }
+    vis *= 0.2 * uSunVis;
+    vec2 d = (vUv - uSunUv) * uAspect;
+    float r = length(d);
+    vec3 g = uSunCol * (exp(-r * 9.0) * 0.55 + exp(-r * 2.6) * 0.12 + exp(-abs(d.y) * 160.0 - abs(d.x) * 3.0) * 0.25);
+    vec2 axis = vec2(0.5) - uSunUv;
+    for (int k = 0; k < 3; k++) {
+      float f = k == 0 ? 0.55 : k == 1 ? 1.2 : 1.7, rad = k == 0 ? 0.035 : k == 1 ? 0.06 : 0.022;
+      vec2 gp = uSunUv + axis * f;
+      float m = 1.0 - smoothstep(rad * 0.7, rad, length((vUv - gp) * uAspect));
+      g += uSunCol * m * (k == 1 ? vec3(0.25, 0.4, 0.55) : vec3(0.5, 0.42, 0.3)) * 0.12;
+    }
+    c += g * vis;
+  }
   vec3 b = texture2D(tB0, vUv).rgb * 0.30 + texture2D(tB1, vUv).rgb * 0.26 + texture2D(tB2, vUv).rgb * 0.20
          + texture2D(tB3, vUv).rgb * 0.14 + texture2D(tB4, vUv).rgb * 0.10;
   vec3 bl = b * uBloom;
@@ -213,11 +238,12 @@ export class Post {
       uBloom: { value: 0.55 }, uExposure: { value: 1 }, uBlur: { value: 0 }, uVig: { value: 0.28 }, uSat: { value: 1.06 }, uTime: { value: 0 }, uRain: { value: 0 }, uAspect: { value: new THREE.Vector2(1, 1) },
       uLift: { value: new THREE.Vector3() }, uGamma: { value: new THREE.Vector3(1, 1, 1) }, uGain: { value: new THREE.Vector3(1, 1, 1) },
       uCenter: { value: new THREE.Vector2(0.5, 0.5) }, tAO: { value: null }, uAO: { value: 0 },
+      uSunVis: { value: 0 }, uSunUv: { value: new THREE.Vector2() }, uSunCol: { value: new THREE.Color() },
     });
     this.aoPairs = 0;
     // tone curve: AgX by default; ?tone=aces keeps the old curve (for comparisons)
     const tone = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('tone')) || 'agx';
-    this.mComp.defines = tone === 'aces' ? {} : { TONE_AGX: '', AGX_GAIN: '2.0' };
+    this.mComp.defines = tone === 'aces' ? {} : { TONE_AGX: '', AGX_GAIN: '1.85' };
     if (typeof location !== 'undefined' && /[?&]aodebug/.test(location.search)) this.mComp.defines.AO_DEBUG = '';   // debug: show the AO buffer
     this.mFxaa = mk(FXAA, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
     this.grade = { ...DEFAULT_GRADE };
@@ -324,6 +350,7 @@ export class Post {
     ['tB0', 'tB1', 'tB2', 'tB3', 'tB4'].forEach((k, i) => (u[k].value = (T.bloom[i] || T.bloom[T.bloom.length - 1]).a.texture));
     u.uBloom.value = this.grade.bloom * (1 + 0.4 * this.night);
     // exposure: the eye opens up a little after dark (floodlit scenes keep their contrast)
+    this._sun(camera, u);
     u.uExposure.value = r.toneMappingExposure * (1 + 0.08 * this.night);
     this.speedBlur += ((this.level === 'high' ? speed : 0) - this.speedBlur) * 0.1;
     u.uBlur.value = this.speedBlur;
@@ -334,6 +361,24 @@ export class Post {
     this.mFxaa.uniforms.tSrc.value = T.ldr.texture;
     this.mFxaa.uniforms.uTexel.value.set(1 / T.w, 1 / T.h);
     this._pass(this.mFxaa, null);
+  }
+
+  // where the sun is on screen (for the glare), and how strong: none at night, in cloud, or behind the camera
+  _sun(camera, u) {
+    const sk = SKY_SHARED.skyU;
+    u.uSunVis.value = 0;
+    if (!sk) return;
+    const dir = sk.sunDir.value, night = SKY_SHARED.uNight.value, oc = SKY_SHARED.uOvercast.value;
+    const k = (1 - night) * (1 - oc) * Math.max(0, Math.min(1, dir.y * 8));
+    if (k < 0.01) return;
+    const v = this._v || (this._v = new THREE.Vector3()), f = this._f || (this._f = new THREE.Vector3());
+    camera.getWorldDirection(f);
+    if (f.dot(dir) < 0.2) return;
+    v.copy(dir).multiplyScalar(1000).add(camera.position).project(camera);
+    if (Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3) return;
+    u.uSunUv.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5);
+    u.uSunCol.value.copy(sk.sunColor.value).multiplyScalar(1.4);
+    u.uSunVis.value = k;
   }
 
   dispose() { this._free(); }

@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky, useSkyEnv } from './sky.js';
 import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
+import { createTrackLights } from './lights.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
@@ -1207,7 +1208,7 @@ export function buildWorld(scene, T, circuit, theme) {
   if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
   // Floodlight towers (lit as the light fades)
-  const lampMats = [];
+  const lampMats = [], floodSpots = [];
   if (theme.floodlights || circuit.timeOfDay === 'night') {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x8a8f98, metalness: 0.5, roughness: 0.5 });
     const lampMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xfff4d8, emissiveIntensity: 0 });
@@ -1220,8 +1221,10 @@ export function buildWorld(scene, T, circuit, theme) {
       if (clearance(T, x, z) < WALL + 1.5) continue;
       const p = new THREE.Mesh(pole, poleMat); p.position.set(x, 8, z); scene.add(p);
       const h = new THREE.Mesh(head, lampMat); h.position.set(x, 16.2, z); h.rotation.y = -T.ang[i]; scene.add(h);
+      floodSpots.push({ x, z, i, side });
     }
   }
+  const trackLights = createTrackLights(scene, T, floodSpots);   // light pools, spot lights, vehicle lights (lights.js)
 
   // City skyline (harbour circuit): towers whose windows light up after dark
   const windowMats = [];
@@ -1388,5 +1391,7 @@ export function buildWorld(scene, T, circuit, theme) {
   function setTower(lines) { if (tower) tower.draw(Array.isArray(lines) ? lines : null); }
 
   scene.userData.track = { setWet, setTower };    // debug / headless checks
-  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
+  // after-dark lights: call each frame with the race field (see lights.js)
+  const updateLights = (cars, focus, rain = 0) => trackLights.update(cars, focus, sky.state.night, Math.max(0, wetK), rain);
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
 }
