@@ -2,13 +2,14 @@
 // stands, floodlights, skyline or far hills, trees, and the sky (see sky.js, themes.js).
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
-import { createSky, useSkyEnv } from './sky.js';
+import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
 import { createTrackLights } from './lights.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
+import { GRID_SLOTS, gridSlot } from './grid.js';
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds() {
@@ -276,7 +277,8 @@ function asphaltMaps(street, res) {
   return { map: texOf(col, true), normal: texOf(normalFromHeight(hc, 2.2), false), rough: texOf(rc, false) };
 }
 
-export function buildWorld(scene, T, circuit, theme) {
+// opts.teamColors: the field's livery colours (crowd shirts and flags).
+export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const hw = T.hw, WALL = T.wall, TRACK_WIDTH = T.width;
   const updaters = [];
 
@@ -326,6 +328,7 @@ export function buildWorld(scene, T, circuit, theme) {
     grassDetail(antiTile(new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 })), 20, theme.street ? 0.25 : 0.55));
   ground.rotation.x = -Math.PI / 2; ground.position.set((gx0 + gx1) / 2, -0.08, (gz0 + gz1) / 2);
   ground.receiveShadow = true;
+  addCloudShadows(ground.material, 0.5);   // moving cloud shade (Medium/High)
   scene.add(ground);
 
   // Sea or lake beyond one edge of the circuit
@@ -612,7 +615,8 @@ export function buildWorld(scene, T, circuit, theme) {
 
     // gravel: pebbly texture tinted per region, raised lip on the track side
     const GRAVEL = { alpine: '#a8a399', 'desert-night': '#d8be8e', 'tropical-coast': '#ddd3b8', 'autumn-forest': '#a29a8c',
-      outback: '#c79c74', 'south-asia': '#cbb68c', 'cape-coast': '#b8ae9c' };
+      outback: '#c79c74', 'south-asia': '#cbb68c', 'cape-coast': '#b8ae9c',
+      'nordic-fjord': '#8e8d88', patagonia: '#a89f88', savanna: '#b4633c' };
     const gravelMaps = cached('gravel', () => {
       const S = 256, col = makeCanvas(S, S), c = col.getContext('2d'), hc = makeCanvas(S, S), h = hc.getContext('2d');
       c.fillStyle = '#b9b6b0'; c.fillRect(0, 0, S, S); h.fillStyle = '#404040'; h.fillRect(0, 0, S, S);
@@ -804,9 +808,9 @@ export function buildWorld(scene, T, circuit, theme) {
   line.position.set(T.px[0], 0.034, T.pz[0]);
   line.receiveShadow = true;
   scene.add(line);
-  // Grid boxes: painted brackets with slot numbers (cars stand at 10 + 8k m behind the line, lat ±3.5)
+  // Grid boxes: painted brackets with slot numbers, one per grid slot (src/grid.js: 10 + 8k m behind the line, lat ±3.5)
   {
-    const NS = 10;
+    const NS = GRID_SLOTS;
     const gridTex = cached('gridnums', () => canvasTex(128 * NS, 128, (c, w, h) => {
       c.clearRect(0, 0, w, h);
       for (let s = 0; s < NS; s++) {
@@ -820,8 +824,7 @@ export function buildWorld(scene, T, circuit, theme) {
     }, false));
     const acc = new Acc();
     for (let k = 0; k < NS; k++) {
-      const i = (T.n - Math.round((10 + k * 8) / T.ds)) % T.n;
-      const lat = k % 2 ? 3.5 : -3.5, y = 0.034;
+      const { i, lat } = gridSlot(T, k), y = 0.034;
       const cxg = T.px[i] + T.nx[i] * lat, czg = T.pz[i] + T.nz[i] * lat, tx = T.tx[i], tz = T.tz[i], nx = T.nx[i], nz = T.nz[i];
       const P = (a, b) => [cxg + tx * a + nx * b, y, czg + tz * a + nz * b];
       // the cell: forward = +v, driver's right = +u; covers 0.6 .. 3.4 m ahead of the car's centre
@@ -1064,15 +1067,17 @@ export function buildWorld(scene, T, circuit, theme) {
         while (ctx.measureText(short).width > 236 && fs > 12) { fs--; ctx.font = `bold ${fs}px Arial, sans-serif`; }
         ctx.fillText(short, 128, 60);
         ctx.textAlign = 'left';
-        for (let r = 0; r < 10; r++) {
-          const y = 96 + r * 65, txt = lines && lines[r] != null ? String(lines[r]) : '';
-          ctx.fillStyle = r % 2 ? '#12151c' : '#171b24'; ctx.fillRect(0, y, 256, 61);
-          ctx.fillStyle = r === 0 ? '#e0b400' : '#e9edf2'; ctx.fillRect(6, y + 8, 44, 45);
-          ctx.fillStyle = '#0a0c11'; ctx.font = 'bold 30px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(String(r + 1), 28, y + 32);
+        // one row per grid slot (12 rows of 54 px under the header)
+        const ROWS = Math.max(GRID_SLOTS, 10), rh = Math.floor((752 - 96) / ROWS), fs0 = Math.min(30, Math.round(rh * 0.5));
+        for (let r = 0; r < ROWS; r++) {
+          const y = 96 + r * rh, txt = lines && lines[r] != null ? String(lines[r]) : '', mid = y + (rh - 4) / 2;
+          ctx.fillStyle = r % 2 ? '#12151c' : '#171b24'; ctx.fillRect(0, y, 256, rh - 4);
+          ctx.fillStyle = r === 0 ? '#e0b400' : '#e9edf2'; ctx.fillRect(6, y + 5, 44, rh - 14);
+          ctx.fillStyle = '#0a0c11'; ctx.font = `bold ${fs0}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.fillText(String(r + 1), 28, mid);
           ctx.textAlign = 'left'; ctx.fillStyle = '#f4f6f8';
-          let f2 = 30; ctx.font = `bold ${f2}px Arial, sans-serif`;
+          let f2 = fs0; ctx.font = `bold ${f2}px Arial, sans-serif`;
           while (ctx.measureText(txt).width > 192 && f2 > 12) { f2--; ctx.font = `bold ${f2}px Arial, sans-serif`; }
-          ctx.fillText(txt, 58, y + 32);
+          ctx.fillText(txt, 58, mid);
         }
         tex.needsUpdate = true;
       };
@@ -1203,7 +1208,7 @@ export function buildWorld(scene, T, circuit, theme) {
     inst.castShadow = hi; inst.receiveShadow = true; scene.add(inst);
   }
 
-  const crowd = buildCrowd(scene, fanSpots, [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  const crowd = buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
   const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) }) : null;
   if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
@@ -1387,11 +1392,23 @@ export function buildWorld(scene, T, circuit, theme) {
     puddleMat.opacity = 0.7 * pk;
     puddleMat.userData.skyEnvScale = 1.6 * pk; puddleMat.envMapIntensity = env * 1.6 * pk;   // water mirrors the sky
   }
-  // Timing tower: up to 10 lines, one per position (e.g. 'VERNE  +1.2'). Redraws a canvas; call at most ~1/s.
+  // Timing tower: up to 12 lines (GRID_SLOTS), one per position (e.g. 'VERNE  +1.2'). Redraws a canvas; call at most ~1/s.
   function setTower(lines) { if (tower) tower.draw(Array.isArray(lines) ? lines : null); }
+
+  // Podium spot (used after the race by podium.js): in the pit lane if there is one, else beside the start
+  // straight on whichever side has room. {x, z, tx, tz, nx, nz, o}: o is the side (+1 = right of the track).
+  let podium = null;
+  if (pit) { const p = at(pit.sc, pit.o * (WALL + 4.2)); podium = { ...p, o: pit.o }; }
+  else {
+    for (const [o, s0] of [[1, -40], [-1, -40], [1, 40], [-1, 40], [1, -90], [-1, -90]]) {
+      const p = at(s0, o * (WALL + 6));
+      if (clearance(T, p.x, p.z) >= WALL + 3) { podium = { ...p, o }; break; }
+    }
+    if (!podium) podium = { ...at(-40, WALL + 6), o: 1 };
+  }
 
   scene.userData.track = { setWet, setTower };    // debug / headless checks
   // after-dark lights: call each frame with the race field (see lights.js)
   const updateLights = (cars, focus, rain = 0) => trackLights.update(cars, focus, sky.state.night, Math.max(0, wetK), rain);
-  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium };
 }

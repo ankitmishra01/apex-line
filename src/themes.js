@@ -68,4 +68,50 @@ export const THEMES = {
     landmarks: 'cape',
     tint: { day: [0x2f86d8, 0xcfe4f2], sunset: [0x2a3470, 0xff9a5c] },
   },
+  // ---- four more regions ----
+  // Fjord country: dark cliffs into still water, waterfalls, red and ochre timber houses, snow on the tops,
+  // a cold blue grade and the northern lights at dusk (sky.js buildAurora). Scenery: landmarks.js fjord().
+  'nordic-fjord': {
+    grade: { lift: [0, 0.008, 0.024], gain: [0.94, 0.99, 1.07], sat: 0.94, bloom: 0.75, vig: 0.32 },
+    ground: '#3f5a36', groundSpread: 60, water: 0x14303c,
+    barrier: ['#b3261e', '#f2f2f2'], kerb: ['#c62828', '#f4f4f4'],
+    trees: { kind: 'pine', colors: [0x1f3d26, 0x24452a, 0x2c4c2e, 0x1b3522], count: 380 },
+    backdrop: { kind: 'fjord', color: 0x3b4046, snow: true },
+    floodlights: true, aurora: { dir: -Math.PI / 2 },
+    landmarks: 'fjord',
+    tint: { day: [0x3f78b8, 0xb7cada], sunset: [0x1d2a5a, 0xe0907a] },
+  },
+  // Patagonian Andes: granite spires and a glacier over a turquoise lake, wind-bent shrubs and tussock grass
+  // that sway in the wind, a deep clear sky. Scenery: landmarks.js patagonia().
+  patagonia: {
+    grade: { lift: [0, 0.004, 0.014], gain: [1.0, 1.0, 1.03], sat: 1.06, vig: 0.24 },
+    ground: '#8c8a58', groundSpread: 55, water: 0x3fb4bf,
+    barrier: ['#2b5fa8', '#f2f2f2'], kerb: ['#2b5fa8', '#f4f4f4'],
+    trees: { kind: 'round', colors: [0x4f5f2c, 0x5a6a34, 0x46552a], count: 50 },
+    backdrop: { kind: 'andes', color: 0x8a7a5c, snow: true },
+    landmarks: 'patagonia',
+    tint: { day: [0x1f6fd6, 0xc4dcf0], sunset: [0x26306e, 0xff9f6a] },
+  },
+  // East African savanna: golden grass, flat-topped acacias, red-earth run-off, termite mounds, herds on the
+  // plain and a lone snow-capped volcano on the horizon. Golden hour by default. Scenery: landmarks.js savanna().
+  savanna: {
+    grade: { lift: [0.014, 0.006, 0], gain: [1.06, 1.0, 0.9], sat: 1.1, bloom: 0.62 },
+    ground: '#b69a52', groundSpread: 55, water: null,
+    barrier: ['#d2691e', '#f2f2f2'], kerb: ['#b5402a', '#f4f4f4'],
+    trees: { kind: 'umbrella', colors: [0x5f6e2e, 0x6b7a34, 0x55652a], count: 160 },
+    backdrop: { kind: 'savanna', color: 0xa88a4a },
+    landmarks: 'savanna',
+    tint: { day: [0x3f8ad6, 0xe6dcc0], sunset: [0x3a2f6a, 0xffa24c] },
+  },
+  // Aegean hill town: whitewashed houses with blue doors stacked up the hill, narrow walled streets, a covered
+  // section under the old town, a harbour with a lighthouse, cypresses and a bright midday sea. Street circuit.
+  'med-island': {
+    grade: { lift: [0, 0.004, 0.012], gain: [1.02, 1.01, 1.0], sat: 1.12, vig: 0.26 },
+    ground: '#cbbf9f', groundSpread: 45, water: 0x1b7fb0,
+    barrier: ['#f4f4f4', '#1f5fb4'], kerb: ['#1f5fb4', '#f4f4f4'], street: true,
+    trees: { kind: 'umbrella', colors: [0x3f5a2a, 0x4a6630], count: 40 },
+    backdrop: { kind: 'aegean', color: 0xa89a74 },
+    landmarks: 'med-island',
+    tint: { day: [0x1f7ee0, 0xc9e6f7], sunset: [0x2a3474, 0xffa060] },
+  },
 };

@@ -49,6 +49,11 @@ await shot('t1-menu.png');
 // Human driving: hold throttle from the start.
 await ev('__apex.start(1)');
 check(await waitFor(`__apex.state === 'race'`, 20), 'start lights go out and the race begins');
+check((await ev('__apex.cars.length')) === 12, `full field of 12 on the grid (${await ev('__apex.cars.length')})`);
+if (/quality=low/.test(URL)) {
+  const lod = await ev('__apex.lod');
+  check(lod && lod.shadows <= 4, `Low graphics: only the nearest vehicles cast shadows (${JSON.stringify(lod)})`);
+}
 await key('keyDown', 'ArrowUp', 'ArrowUp', 38);
 check(await waitFor('__apex.player.v > 25', 15), 'holding the throttle accelerates the player car');
 await shot('t2-chase.png');
