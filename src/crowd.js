@@ -362,6 +362,10 @@ function buildBody(lod) {
 // ---------------- shared shader code ----------------
 // Up to four cars the fans react to: (x, z, cheer weight, present). Shared by every crowd and people.js.
 const CARS = { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) };
+// After dark (0 day .. 1 night): a floodlight fill on every fan and trackside person, so the stands read as a
+// lit mass from the track and faces read close up. Zero by day; one multiply-add in the fragment shader.
+const NIGHT = { value: 0 };
+export function setCrowdNight(k) { NIGHT.value = Math.min(1, Math.max(0, k || 0)); }
 // cars: array of car states (x, z, laps, s, player, finished). Picks the leader and the player (fans stand
 // and cheer as they go by) and the two cars nearest the player (heads follow them). No allocation.
 // cheering needs a car at speed (not the grid in the menu); heads follow any car
@@ -431,6 +435,9 @@ function animated(mat, uniforms, body = '', { decl = '', pre = '', frag = null, 
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime; sh.uniforms.uExcite = uniforms.uExcite; sh.uniforms.uRain = uniforms.uRain;
     sh.uniforms.uCalm = uniforms.uCalm; sh.uniforms.uCars = CARS;
+    sh.uniforms.uNight = NIGHT;
+    sh.fragmentShader = 'uniform float uNight;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.96, 0.9) * (0.34 * uNight);');
     if (frag?.uniforms) Object.assign(sh.uniforms, frag.uniforms);
     sh.vertexShader = COMMON_DECL + '\n' + decl + '\n' + sh.vertexShader
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + PRELUDE + '\n' + pre)

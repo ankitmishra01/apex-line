@@ -5,7 +5,7 @@ import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
 import { createTrackLights, createTunnelLights } from './lights.js';
-import { buildCrowd } from './crowd.js';
+import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
@@ -1371,6 +1371,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     crowd.update(dt, excite);
     for (const u of updaters) u(dt);
     const night = sky.state.night;
+    setCrowdNight(night);
     for (const m of lampMats) m.emissiveIntensity = night * 2.2;
     for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
     for (const [m, base, k] of lampMatsExtra) m.emissiveIntensity = base + night * k;
