@@ -37,7 +37,7 @@ const POOL_FRAG = `
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
     float r = length(p);
-    float f = pow(clamp(1.0 - r, 0.0, 1.0), 1.6);
+    float f = pow(clamp(1.0 - r, 0.0, 1.0), 2.2);
     gl_FragColor = vec4(uColor * f * uK * vK, 1.0);
   }`;
 // headlight: a cone opening forward (uv.y 0 at the car, 1 far), brightest a few metres ahead
@@ -91,7 +91,7 @@ const GLOW_FRAG = `
   varying vec2 vUv; varying float vK;
   void main() {
     float r = length(vUv * 2.0 - 1.0);
-    float f = exp(-r * r * 6.0) + 0.25 * exp(-r * 2.5);
+    float f = exp(-r * r * 14.0) + 0.12 * exp(-r * 4.0);
     gl_FragColor = vec4(uColor * f * uK * vK * (1.0 - smoothstep(0.85, 1.0, r)), 1.0);
   }`;
 
@@ -128,7 +128,7 @@ export function createTrackLights(scene, T, spots = []) {
   if (spots.length) {
     const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
     const mat = lightBlend(new THREE.ShaderMaterial({ vertexShader: DECAL_VERT, fragmentShader: POOL_FRAG,
-      uniforms: { uColor: { value: new THREE.Color(1.0, 0.93, 0.8).multiplyScalar(1.6) }, uK: uNight } }));
+      uniforms: { uColor: { value: new THREE.Color(1.0, 0.93, 0.8).multiplyScalar(1.15) }, uK: uNight } }));
     pools = instanced(g, mat, spots.length);
     spots.forEach((s, k) => {
       // the pool sits on the track in front of the tower, stretched along the track
@@ -160,7 +160,7 @@ export function createTrackLights(scene, T, spots = []) {
   cones.renderOrder = 5;
   const glowGeo = new THREE.PlaneGeometry(1, 1);
   const glows = instanced(glowGeo, addBlend(new THREE.ShaderMaterial({ vertexShader: GLOW_VERT, fragmentShader: GLOW_FRAG,
-    uniforms: { uColor: { value: new THREE.Color(1.0, 0.06, 0.03).multiplyScalar(2.2) }, uK: uCar } })), MAX_CARS);
+    uniforms: { uColor: { value: new THREE.Color(1.0, 0.06, 0.03).multiplyScalar(1.1) }, uK: uCar } })), MAX_CARS);
   glows.renderOrder = 6;
   cones.count = glows.count = 0;
   group.add(cones, glows);
@@ -175,8 +175,10 @@ export function createTrackLights(scene, T, spots = []) {
   {
     const col = sGeo.attributes.aColor.array, kA = sGeo.attributes.aK.array;
     spots.forEach((s, k) => {
-      M.compose(P.set(s.x, 0.06, s.z), Q.identity(), S.set(40, 1, 1.6)); streaks.setMatrixAt(k, M);
-      col.set([1.0, 0.9, 0.75], k * 3); kA[k] = 0.35;
+      // starts on the track under the tower (the mirror image lies on the road, not behind the barrier)
+      const lat = s.side * (T.width * 0.35), x = T.px[s.i] + T.nx[s.i] * lat, z = T.pz[s.i] + T.nz[s.i] * lat;
+      M.compose(P.set(x, 0.06, z), Q.identity(), S.set(45, 1, 2.2)); streaks.setMatrixAt(k, M);
+      col.set([1.0, 0.9, 0.75], k * 3); kA[k] = 0.7;
     });
   }
   streaks.count = spots.length;
@@ -219,7 +221,7 @@ export function createTrackLights(scene, T, spots = []) {
       Q.setFromAxisAngle(UP, -c.h - Math.PI / 2);
       M.compose(P.set(c.x + ch * pr.front, 0.06, c.z + sh * pr.front), Q, S.set(11 * pr.head, 1, 26 * pr.head)); cones.setMatrixAt(k, M);
       kc[k] = pr.head * off;
-      M.compose(P.set(c.x + ch * pr.rear, pr.rearY, c.z + sh * pr.rear), Q.identity(), S.set(1.1 * pr.tail, 1, 1)); glows.setMatrixAt(k, M);
+      M.compose(P.set(c.x + ch * pr.rear, pr.rearY, c.z + sh * pr.rear), Q.identity(), S.set(0.42 * pr.tail, 1, 1)); glows.setMatrixAt(k, M);
       kg[k] = pr.tail * off;
       // wet streaks: one white from the headlights, one red from the tail light
       M.compose(P.set(c.x + ch * (pr.front + 1), 0.06, c.z + sh * (pr.front + 1)), Q.identity(), S.set(14, 1, 0.9)); streaks.setMatrixAt(ns, M);
