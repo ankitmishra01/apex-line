@@ -433,10 +433,12 @@ export function buildTruckMesh(livery) {
   d.number = num; d.numMat = decal; d.grime = grime;
   d.phase = (num % 7) * 0.13;
   d.pose = { roll: 0, pitch: 0, steer: 0 };   // what the mesh shows (replays can record and set this)
+  d.cab = { r: 0, p: 0, rv: 0, pv: 0, t: undefined };   // cab-on-chassis lag spring state
   return root;
 }
 
 // Pose the truck from the simulation state c (or, for a replay, from c.roll / c.pitch recorded earlier).
+const CAB_W = 2 * Math.PI * 1.2, NO_KICK = { pitch: 0, roll: 0, head: 0 };
 export function updateTruckMesh(mesh, c) {
   const d = mesh.userData;
   mesh.position.set(c.x, c.airY || 0, c.z);
@@ -445,15 +447,30 @@ export function updateTruckMesh(mesh, c) {
     if (w.front) w.pivot.rotation.y = -(c.steer || 0);
     w.spin.rotation.z = -(c.wheelRot || 0);
   }
+  // pose = the chassis attitude (physics, ~1.75 Hz). The cab rides on its own ~1.2 Hz spring on top, so the
+  // visible body lags the chassis by ~0.1-0.2 s. Replays (no c.t step) and the first frame snap to the pose.
   const roll = c.roll ?? d.pose.roll, pitch = c.pitch ?? d.pose.pitch;
   d.pose.roll = roll; d.pose.pitch = pitch; d.pose.steer = c.steer || 0;
-  d.sprung.rotation.set(roll, 0, pitch);
+  const cab = d.cab, t = c.t;
+  const dt = typeof t === 'number' && typeof cab.t === 'number' ? t - cab.t : 0;
+  cab.t = t;
+  if (dt > 0 && dt < 0.1) {
+    const w = CAB_W, z = 0.35, k = w * w, cd = 2 * z * w;
+    for (const [q, qv, tgt] of [['r', 'rv', roll], ['p', 'pv', pitch]]) {
+      cab[qv] += (k * (tgt - cab[q]) - cd * cab[qv]) * dt;
+      cab[q] += cab[qv] * dt;
+    }
+  } else { cab.r = roll; cab.p = pitch; cab.rv = cab.pv = 0; }
+  // impact kick from the impact / springs modules when present ({pitch, roll, head}, rad); absent = 0
+  const kick = c.kick || NO_KICK;
+  d.sprung.rotation.set(cab.r + (kick.roll || 0), 0, cab.p + (kick.pitch || 0));
   d.steeringWheel.rotation.x = clamp((c.steer || 0) * 9, -2.4, 2.4);   // ~18:1 steering ratio
   d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 ? 4 : 0.6;
   d.rainLight.emissiveIntensity = rainPulse(c.t || 0, d.phase) * 1.2;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
-  d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
+  const lost = Array.isArray(c.partsLost) ? c.partsLost.length : 0;   // panels are baked: lost parts read as dirt/scuffs
+  d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09 + lost * 0.08, 0, 0.85);
 }
 
 // World position of the driver's eyes (for the cockpit camera).
@@ -490,9 +507,11 @@ export function emitTruckFx(fx, c) {
   st.gear = gear;
   // water-cooled brakes: a fine spray from each wheel while they work hot (c.water from the physics)
   const pool = fx.spray || fx.smoke;
-  if (pool && (c.water || 0) > 0.15 && sp > 6) {
-    for (const [f, l] of [[1.85, 1.15], [1.85, -1.15], [-1.85, 1.15], [-1.85, -1.15]]) {
-      if (Math.random() > c.water * 0.3 * rate) continue;
+  // above ~60 km/h; more from the front axle (it does most of the braking), more when the brakes are hot
+  if (pool && (c.water || 0) > 0.15 && sp > 16.7) {
+    const heat = 0.7 + 0.6 * (c.brakeHeat || 0);
+    for (const [f, l, w] of [[1.85, 1.15, 1.4], [1.85, -1.15, 1.4], [-1.85, 1.15, 0.6], [-1.85, -1.15, 0.6]]) {
+      if (Math.random() > c.water * 0.3 * rate * w * heat) continue;
       const s = Math.sign(l);
       const x = c.x + ch * f + rx * l, z = c.z + sh * f + rz * l;
       pool.emit(x, 0.3 + Math.random() * 0.4, z, ch * v * 0.55 + rx * s * (1 + Math.random() * 2), 0.6 + Math.random() * 1.2,

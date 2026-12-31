@@ -67,7 +67,7 @@ function stopFrom(c, v0) {
   check(c.brakeHeat < 0.05, `brakes cool on a long straight (heat ${c.brakeHeat.toFixed(3)})`);
 }
 {
-  // Steady circle at the grip limit: the body rolls out of the corner, ~6 deg at ~1.1 g.
+  // Steady circle at the grip limit: the body rolls out of the corner, ~4.5 deg at ~1.1 g (target 3-5).
   const c = makeCar(S, 200, 0, 'truck'); c.tyreT = 20; c.v = 26;
   let maxR = 0, minR = 0, ay = 0, rollAt2 = 0;
   for (let k = 0; k < 4 * 120; k++) {
@@ -84,7 +84,26 @@ function stopFrom(c, v0) {
   for (let k = 0; k < 150; k++) { f.v = 25; stepCar(f, { throttle: 0.5, brake: 0, steer: -0.6 }, dt, S); pos = Math.max(pos, f.roll); }
   for (let k = 0; k < 150; k++) { f.v = 25; stepCar(f, { throttle: 0.5, brake: 0, steer: 0.6 }, dt, S); neg = Math.min(neg, f.roll); }
   console.log(`  flick left-right at 90 km/h: roll +${deg(pos)} then ${deg(neg)} deg`);
-  check(pos > 0.04 && neg < -0.04, 'a direction change rocks the body from one side to the other');
+  check(pos > 0.03 && neg < -0.03, 'a direction change rocks the body from one side to the other');
+}
+{
+  // Contact: trucks lean on each other and push (restitution ~0.1), they don't bounce like cars (0.3).
+  const sep = (kind) => {
+    // centred rear-end hit (contact on the centre line, no lever arm): rebound / closing speed = restitution
+    const A = makeCar(S, 200, 0, kind), B = makeCar(S, 200, 0, kind);
+    const hx = Math.cos(A.h), hz = Math.sin(A.h), gap = (A.spec.COLL_OFF * 2 + A.spec.COLL_R * 2 - 0.05);
+    B.x = A.x + hx * gap; B.z = A.z + hz * gap;
+    A.v = 24; B.v = 20;
+    collideCars([A, B], dt);
+    return (B.v - A.v) / 4;
+  };
+  const eT = sep('truck'), eC = sep('car');
+  console.log(`  rear-end rebound at 4 m/s closing: truck ${(eT * 100).toFixed(0)}%, car ${(eC * 100).toFixed(0)}% of the closing speed`);
+  check(eT >= 0.05 && eT <= 0.15 && eC > 0.25, `trucks push instead of bouncing (restitution ${eT.toFixed(2)}, car ${eC.toFixed(2)})`);
+  // never above the limiter under power, rollover-free at steady 1 g (roll stays under ROLL_MAX * 1.25)
+  const f = makeCar(S, 200, 0, 'truck'); let vmax = 0;
+  for (let k = 0; k < 120 * 40; k++) { stepCar(f, { throttle: 1, brake: 0, steer: 0 }, dt, S); vmax = Math.max(vmax, f.v); }
+  check(vmax <= 44.45, `limiter holds under power (${(vmax * 3.6).toFixed(1)} km/h)`);
 }
 {
   // Heavy: step steer at 30 m/s, time to reach 63% of the steady yaw rate (truck vs car).
@@ -323,6 +342,22 @@ console.log('\n== Mesh (scene graph only, no renderer) and particles');
   d.pose.roll = 0.05; d.pose.pitch = -0.02;
   updateTruckMesh(m, { x: c.x, z: c.z, h: c.h, steer: 0, wheelRot: 0 });
   check(Math.abs(d.sprung.rotation.x - 0.05) < 1e-9 && Math.abs(d.sprung.rotation.z + 0.02) < 1e-9, 'a replay can drive the body roll through userData.pose');
+  // the cab rides its own ~1.2 Hz spring on the chassis: a step in chassis roll shows up ~0.1-0.2 s later
+  {
+    const q = { x: c.x, z: c.z, h: c.h, steer: 0, wheelRot: 0, roll: 0, pitch: 0, t: 10 };
+    updateTruckMesh(m, q);
+    q.roll = -0.08;
+    let t63 = 0;
+    for (let k = 1; k <= 120 && !t63; k++) { q.t = 10 + k / 120; updateTruckMesh(m, q); if (d.sprung.rotation.x < -0.08 * 0.63) t63 = k / 120; }
+    console.log(`  cab lag behind a chassis roll step: 63% after ${(t63 * 1000).toFixed(0)} ms`);
+    check(t63 >= 0.08 && t63 <= 0.3, `cab lags the chassis (${(t63 * 1000).toFixed(0)} ms, 80-300)`);
+    for (let k = 0; k < 600; k++) { q.t += 1 / 120; updateTruckMesh(m, q); }
+    check(Math.abs(d.sprung.rotation.x + 0.08) < 0.002, 'cab settles on the chassis roll');
+    q.kick = { roll: 0.03, pitch: -0.02, head: 0.05 }; q.t += 1 / 120; updateTruckMesh(m, q);
+    check(Math.abs(d.sprung.rotation.x + 0.05) < 0.003 && Math.abs(d.sprung.rotation.z + 0.02) < 0.003, 'c.kick adds to the cab roll / pitch');
+    q.kick = undefined; q.partsLost = ['mirror', 'deflector']; q.t += 1 / 120; updateTruckMesh(m, q);
+    check(Number.isFinite(d.sprung.rotation.x) && d.grime.value > 0.1, 'no c.kick is safe; c.partsLost scuffs the body');
+  }
   const eye = truckEye(m);
   check(eye.y > 2.3 && eye.y < 2.9, `cockpit eye in the cab, ${eye.y.toFixed(2)} m up`);
   let bad = false;

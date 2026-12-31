@@ -375,8 +375,10 @@ function updateCamera(dt) {
     // TRUCK: from the driver's seat, rolling and pitching with the cab
     const m = meshes[cars.indexOf(c)];
     truckEye(m, camera.position);
-    camera.lookAt(c.x + hx * 40, camera.position.y - 1.2 + (c.pitch || 0) * 40, c.z + fz * 40);
-    camera.rotateZ(-(c.roll || 0));
+    const cab = m.userData.cab, kick = c.kick || {};   // the cab's lagged attitude + impact kick (if any)
+    camera.lookAt(c.x + hx * 40, camera.position.y - 1.2 + (cab.p + (kick.pitch || 0)) * 40, c.z + fz * 40);
+    camera.rotateZ(-(cab.r + (kick.roll || 0)));
+    if (kick.head) camera.rotateX(-kick.head);
     camera.fov = 66 + sp * 0.08;
   } else if (camMode === 'cockpit' && bikeUd) {
     if (bikeUd.eyeValid) camera.position.copy(bikeUd.eye);

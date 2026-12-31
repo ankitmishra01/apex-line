@@ -145,24 +145,26 @@ const TRUCK = {
   FALL_F: 0.06, FALL_R: 0.08,
   TRANSFER: 0.05, TRANSFER_CAP: 0.12,
   BRAKE_LAT: 0.35,
-  TRACTION: 2.0, TC: 0.8,
+  TRACTION: 2.0, TC: 0.6, // no TC or ABS in the series; this light cut stands in for the driver feathering 5,500 Nm (keyboard / AI)
   ASSIST: 3,
   LLT_MU: 0.05,       // grip lost at full body roll (load piled onto the outside tyres)
-  ROLL_K: 0.0095,     // rad of body roll per m/s^2 of lateral acceleration (~6 deg at 1.1 g)
-  ROLL_MAX: 0.12,
-  ROLL_W: 7, ROLL_Z: 0.45,    // roll / pitch natural frequency (rad/s) and damping ratio
+  ROLL_K: 0.0072,     // rad of body roll per m/s^2 of lateral acceleration (~4.5 deg at 1.1 g; target 3-5)
+  ROLL_MAX: 0.09,
+  ROLL_W: 11, ROLL_Z: 0.45,   // chassis roll / pitch ~1.75 Hz (target 1.5-2 Hz), damping ratio; the cab lags on its own
+                              // ~1.2 Hz spring in truckMesh.js. Rollover only if tripped: none in steady cornering
   PITCH_K: 0.0045, PITCH_MAX: 0.05,
   TOW_RANGE: 55, TOW_WIDTH: 3.5, TOW_DRAG: 0.42,  // a big hole in the air
   DIRTY_GRIP: 0.02,
   WET_MU: 0.28,
   GRASS_MU: 0.45, GRASS_DF: 1, GRASS_DRIVE: 0.6,
   DMG_V0: 5, DMG_V1: 60, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0, DMG_ENGINE: 0.15,
+  E_CAR: 0.1, E_WALL: 0.12, FR_CAR: 0.6,   // trucks lean on each other and push, they don't bounce
   COLL_R: 1.3, COLL_OFF: 1.6,
   CORNERS: [[2.95, 1.25], [2.95, -1.25], [-2.95, 1.25], [-2.95, -1.25], [0, 1.28], [0, -1.28]],
   AI_MARGIN: 0.97, AI_FOLLOW_DECEL: 7,
   AI_LOOK: 1.3, AI_GAP: 3.4, AI_ALONG: 7.5, AI_UNSTICK: 2.2,   // AI_UNSTICK: s crawling before it reverses (slow to get going)   // AI: look further ahead, leave wider gaps
   AI_BRAKE: 0.7,      // the AI plans its braking zones on 70% of the brakes (car / bike 80%): brake early
-  SPIN_YAW: 2.4, SPIN_SLOW: 0.45, SPIN_T: 0.9, HOP_H: 0.5, // Arcade hits on 5.3 t: less rotation, still a big loss
+  SPIN_YAW: 1.5, SPIN_SLOW: 0.45, SPIN_T: 0.9, HOP_H: 0.5, // Arcade hits on 5.3 t: yaw capped at 1.5 rad/s per hit, still a big loss
 };
 export const SPECS = { car: P, bike: { ...P, ...BIKE }, truck: { ...P, ...TRUCK } };
 P.KIND = 'car';
@@ -509,7 +511,7 @@ function truckAttitude(c, S, dt, ay, ax, braking, sp) {
   const pT = clamp(S.PITCH_K * ax, -S.PITCH_MAX, S.PITCH_MAX);
   c.pitchV += (w * w * 1.4 * (pT - c.pitch) - 2 * z * w * 1.2 * c.pitchV) * dt;
   c.pitch = clamp(c.pitch + c.pitchV * dt, -S.PITCH_MAX * 1.3, S.PITCH_MAX * 1.3);
-  const want = braking > 2 && sp > 8 && c.brakeHeat > 0.25 ? 1 : 0;
+  const want = braking > 2 && sp > 16.7 && c.brakeHeat > 0.25 ? 1 : 0;   // spray works above ~60 km/h
   c.water += (want - c.water) * Math.min(1, dt * (want ? 6 : 2.5));
   c.brakeHeat = clamp(c.brakeHeat + (S.HEAT_IN * braking * sp - S.HEAT_OUT * (1 + c.water) * c.brakeHeat) * dt, 0, 1);
 }
@@ -642,7 +644,7 @@ export function collideCars(cars, dt = 1 / 120) {
         const ran = rax * uz - raz * ux, rbn = rbx * uz - rbz * ux;
         const K = same ? 2 / SA.M + (ran * ran + rbn * rbn) / IZ(A)
           : 1 / SA.M + 1 / SB.M + (ran * ran) / IZ(A) + (rbn * rbn) / IZ(B);
-        const jn = (-(1 + P.E_CAR) * vn) / K;
+        const jn = (-(1 + Math.min(SA.E_CAR, SB.E_CAR)) * vn) / K;   // car / bike: P.E_CAR; a truck in it: 0.1
         applyImpulse(A, -ux * jn, -uz * jn, rax, raz);
         applyImpulse(B, ux * jn, uz * jn, rbx, rbz);
         // friction
@@ -651,7 +653,8 @@ export function collideCars(cars, dt = 1 / 120) {
         const rat = rax * tz - raz * tx, rbt = rbx * tz - rbz * tx;
         let jt = -vt / (same ? 2 / SA.M + (rat * rat + rbt * rbt) / IZ(A)
           : 1 / SA.M + 1 / SB.M + (rat * rat) / IZ(A) + (rbt * rbt) / IZ(B));
-        jt = clamp(jt, -P.FR_CAR * jn, P.FR_CAR * jn);
+        const fr = Math.max(SA.FR_CAR, SB.FR_CAR);
+        jt = clamp(jt, -fr * jn, fr * jn);
         applyImpulse(A, -tx * jt, -tz * jt, rax, raz);
         applyImpulse(B, tx * jt, tz * jt, rbx, rbz);
         const closing = -vn;
