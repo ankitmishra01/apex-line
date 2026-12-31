@@ -19,6 +19,7 @@ import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
 import { readInput, takePressed } from './input.js';
 import { Engine, gearAndRpm } from './audio.js';
+import { Sfx } from './sfx.js';   // AUDIO HOOK
 // ---- replay + podium (see the "REPLAY + PODIUM" block further down) ----
 import { ReplayRecorder, ReplayPlayer, makeProxies } from './replay.js';
 import { createPodium } from './podium.js';
@@ -75,6 +76,7 @@ let timeMode = 'circuit', timeNow = 0;
 let arcade = null, arcadeOn = true;
 let weather = createWeather({ mode: 'dry' }), rainFx = null, skids = null, towerT = 0, people = null;
 const engine = new Engine();
+const sfx = new Sfx(engine, () => ({ state, paused, world, T, circuit, wet: weather?.wet || 0 }));   // AUDIO HOOK
 // ---------- commentary (src/commentary.js): booth logic + lower-third captions + optional voice ----------
 const commentary = new Commentary({ pace: TIME_SCALE, seed: params.get('seed') ? +params.get('seed') : undefined });
 const cmtUI = new CommentaryUI({ engine, select: document.getElementById('commentary'), commentary });
@@ -351,6 +353,7 @@ function update(dt) {
   for (const c of cars) {
     if (c.impact) {
       const im = c.impact; c.impact = null;
+      sfx.impact(c, im, player);   // AUDIO HOOK
       fx.impact(im.x ?? c.x, im.z ?? c.z, im.strength || 0.3, c.livery.main);
       if (c.player) fx.shake = Math.min(1.2, fx.shake + (im.strength || 0.3) * 1.4);
     }
@@ -455,6 +458,7 @@ function updateHud() {
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
   engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown');
+  engine.updateFrom(c, undefined);   // AUDIO HOOK: virtual gearbox + per-class voice
 
   mapCtx.clearRect(0, 0, MAPW, MAPH);
   mapCtx.drawImage(mapBase, 0, 0);
@@ -1010,6 +1014,7 @@ function frame(now) {
     world.setExcite(e);
   }
   world.update(real, replayFocus || podium?.centre || player);
+  sfx.update(cars, player, camMode, real);   // AUDIO HOOK: tyres, kerbs, AI voices, reverb, crowd, mute/pause gate
   if (!paused && (state === 'race' || state === 'done')) {
     for (const c of cars) skids.add(c, real * TIME_SCALE);
     // timing tower by the pits: running order, refreshed once a second
