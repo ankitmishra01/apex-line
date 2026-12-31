@@ -52,6 +52,29 @@ Drive through the glowing drones to pick up an item. Cars further back get stron
 
 The track also has cones and tyre stacks, oil patches, and chevron boost pads. Your car is repaired a little at the end of each lap.
 
+## After the race: podium and replay
+
+When you cross the line the top three drive onto a podium in the pit lane (or beside the start straight)
+while confetti in their colours comes down, and the results slide in next to it. **Watch replay** plays the
+whole race back like a TV broadcast: the director cuts between 8 to 12 trackside cameras per circuit (placed on
+the outside of the bends and on the long straights, zooming to keep the car framed), a helicopter shot and an
+onboard camera. Follow the leader or yourself, play at ½×, 1× or 2×, drag the timeline, skip to the end or
+exit back to the results. Keys: Space play/pause, ← → jump 5 s, End skip to the end, Esc or P exit.
+
+The recorder keeps every car's position, heading, steering, wheel spin, brake light, bike lean, wheelie and
+crash state at 30 Hz in a ring buffer covering the last 5 minutes (about 12 MB with 12 cars). Weather and
+time of day aren't replayed: the replay shows the conditions at the finish.
+
+## Menu and HUD
+
+The menu shows the selected circuit as a large track map: the centre line is chalk where it's flat out and
+amber where you brake, corners are numbered in race order, and a marker laps it at four times the speed the
+computer drivers aim for. Pick the circuit from the thumbnails or the arrows; pick race type and vehicle from
+the cards. In the race the left side shows your position and lap and a running order with the interval to the
+leader (on short screens it shows the leaders plus you and the cars either side of you). Bottom right is
+the rev lights, gear and speed; the rev lights flash at the shift point. Animations are switched off when your
+system asks for reduced motion.
+
 ## Driving
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
@@ -106,12 +129,15 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
-| `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
+| `src/replay.js` | Replay recorder (30 Hz ring buffer, any grid size) and the TV director: trackside, helicopter and onboard cameras |
+| `src/podium.js` | Post-race podium: steps, backboard, confetti, camera swing |
+| `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
+- `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
 - `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
 
 ## Tests
@@ -122,6 +148,7 @@ node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
+node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 
