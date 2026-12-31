@@ -8,7 +8,9 @@ Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com
 
 ## Vehicles
 
-Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
+Pick **Single-seater**, **Superbike** or **Race truck** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
+
+**Race trucks** are original cab-over tractor units (no trailer) in the team colours: 5,300 kg, a 160 km/h speed limiter, 0-100 km/h in about 5 s and water-cooled brakes that stop from 160 km/h in about 100 m, but fade a little when they get hot (you see the cooling water spray off the wheels). They are heavy to turn, their tall bodies roll about 6° in the corners and pitch under braking and power, and their big frontal area gives a strong slipstream. Black diesel smoke puffs from the stacks on full throttle. Trucks race only trucks, in Grand Prix and Arcade, and lap about 30-50% slower than the cars (75% on Red Gum Downs, where the limiter holds them back on the long straights). The chase camera sits higher and further back; the cockpit view is from the driver's seat. With sound on (M) you hear a diesel note and the air brakes hiss. Add `?vehicle=truck` to the URL to start on trucks.
 
 ## Circuits
 
@@ -68,7 +70,7 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | C | Chase or cockpit camera |
 | R | Reset onto the track |
 | P / Esc | Pause |
-| M | Engine sound on/off (silent by default) |
+| M | Engine sound on/off (silent by default; trucks add an air-brake hiss) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 
 Your best lap on each circuit is saved in the browser.
@@ -93,9 +95,11 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
-| `src/physics.js` | Arcade car model: engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact |
+| `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade and body roll |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
+| `src/bikeMesh.js` | The superbike and rider: lean, wheelie, stoppie, tuck, crashes |
+| `src/truckMesh.js` | The race truck: cab with livery and door numbers, grille, splitter, stacks, mirrors, driver in the cab; body roll, diesel smoke and brake water spray |
 | `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
 | `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
@@ -112,7 +116,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike|truck`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
 
 ## Tests
 
@@ -121,6 +125,7 @@ node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recover
 node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
+node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll, 12-truck races, lap ratio vs cars, Arcade, mesh
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```

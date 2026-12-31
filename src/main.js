@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
+import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from './truckMesh.js';   // TRUCK
 import { Post } from './post.js';
 import { createWeather } from './weather.js';
 import { createRain } from './rain.js';
@@ -192,7 +193,7 @@ function resetRace() {
   cars = []; meshes = []; finishOrder = [];
   DRIVERS.forEach((d, k) => {
     const i = (T.n - Math.round((10 + k * 8) / T.ds)) % T.n;
-    const kind = el.vehicleSel?.value === 'bike' ? 'bike' : 'car';
+    const kind = ['bike', 'truck'].includes(el.vehicleSel?.value) ? el.vehicleSel.value : 'car';   // trucks race only trucks
     const c = makeCar(T, i, k % 2 ? 3.5 : -3.5, kind);
     Object.assign(c, {
       drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, player: !!d.player,
@@ -200,8 +201,8 @@ function resetRace() {
       finished: false, finishTime: 0, livery: d.livery,
     });
     cars.push(c);
-    const m = kind === 'bike' ? buildBikeMesh(d.livery) : buildCarMesh(d.livery);
-    c.updMesh = kind === 'bike' ? updateBikeMesh : updateCarMesh;
+    const m = kind === 'bike' ? buildBikeMesh(d.livery) : kind === 'truck' ? buildTruckMesh(d.livery) : buildCarMesh(d.livery);
+    c.updMesh = kind === 'bike' ? updateBikeMesh : kind === 'truck' ? updateTruckMesh : updateCarMesh;
     scene.add(m); meshes.push(m);
     c.updMesh(m, c);
   });
@@ -261,7 +262,7 @@ function updateLaps(c) {
     c.lapStart = raceT;
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
-      if (c.player) flash('Lap repair: wing fixed', 1.4);
+      if (c.player) flash(c.kind === 'truck' ? 'Lap repair' : 'Lap repair: wing fixed', 1.4);
     }
     if (c.laps >= totalLaps && !c.finished) {
       c.finished = true; c.finishTime = raceT; finishOrder.push(c);
@@ -331,6 +332,15 @@ function update(dt) {
       emitBikeFx(fx, c);
       if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
       if (!(c.fallen > 0)) c.crashFlashed = false;
+    } else if (c.kind === 'truck') {
+      // ---- TRUCK: diesel smoke, brake water spray; air-brake hiss as the player comes off a big stop ----
+      emitTruckFx(fx, c);
+      if (c.player) {
+        const b = c.input?.brake || 0;
+        c.brakeHold = b > 0.5 ? (c.brakeHold || 0) + dt : c.brakeHold || 0;
+        if (b < 0.1 && c.brakeHold > 0.35) { engine.hiss(Math.min(1, c.brakeHold / 1.5)); c.brakeHold = 0; }
+        else if (b < 0.1) c.brakeHold = 0;
+      }
     } else fx.tyre(c);
   }
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) el.msg.textContent = ''; }
@@ -360,7 +370,15 @@ function updateCamera(dt) {
   const hx = Math.cos(c.h), fz = Math.sin(c.h);
   const sp = Math.max(0, c.v);
   const bikeUd = c.kind === 'bike' ? meshes[cars.indexOf(c)]?.userData : null;
-  if (camMode === 'cockpit' && bikeUd) {
+  const truck = c.kind === 'truck';
+  if (camMode === 'cockpit' && truck) {
+    // TRUCK: from the driver's seat, rolling and pitching with the cab
+    const m = meshes[cars.indexOf(c)];
+    truckEye(m, camera.position);
+    camera.lookAt(c.x + hx * 40, camera.position.y - 1.2 + (c.pitch || 0) * 40, c.z + fz * 40);
+    camera.rotateZ(-(c.roll || 0));
+    camera.fov = 66 + sp * 0.08;
+  } else if (camMode === 'cockpit' && bikeUd) {
     if (bikeUd.eyeValid) camera.position.copy(bikeUd.eye);
     else camera.position.set(c.x - hx * 6, 2.5, c.z - fz * 6);
     camera.lookAt(c.x + hx * 30, 0.8, c.z + fz * 30);
@@ -371,15 +389,15 @@ function updateCamera(dt) {
     camera.lookAt(c.x + hx * 30, 0.75, c.z + fz * 30);
     camera.fov = 58 + sp * 0.06;
   } else {
-    const back = bikeUd ? 5.5 : 7, up = bikeUd ? 2.0 : 2.2;
+    const back = bikeUd ? 5.5 : truck ? 11.5 : 7, up = bikeUd ? 2.0 : truck ? 4.6 : 2.2;   // TRUCK: higher, further back
     const want = new THREE.Vector3(c.x - hx * back, up, c.z - fz * back);
-    const look = new THREE.Vector3(c.x + hx * 6, 1.0, c.z + fz * 6);
+    const look = new THREE.Vector3(c.x + hx * (truck ? 9 : 6), truck ? 2.0 : 1.0, c.z + fz * (truck ? 9 : 6));
     const k = camInit ? 1 - Math.exp(-dt * 9) : 1;
     camPos.lerp(want, k); camLook.lerp(look, camInit ? 1 - Math.exp(-dt * 14) : 1);
     camInit = true;
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    camera.fov = 62 + sp * 0.17;
+    camera.fov = 62 + sp * (truck ? 0.2 : 0.17);
   }
   if (fx && fx.shake > 0) {
     const a = fx.shake * 0.12;
@@ -404,7 +422,7 @@ function updateHud() {
   el.last.textContent = fmt(c.lastLap);
   el.best.textContent = fmt(c.best);
   el.speed.textContent = Math.round(Math.abs(c.v) * 3.6);
-  const g = gearAndRpm(c.v);
+  const g = gearAndRpm(c.v, c.kind);
   el.gear.textContent = c.v < -0.3 ? 'R' : g.gear;
   const it = arcade && c.item && Arcade.ITEMS[c.item];
   el.item.innerHTML = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : '<span class="ic">·</span>No item<small>drive through a drone</small>') : '';
@@ -421,7 +439,7 @@ function updateHud() {
   const dmg = Math.round((c.damage || 0) * 100);
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
-  engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown');
+  engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown', c.kind);
 
   mapCtx.clearRect(0, 0, MAPW, MAPH);
   mapCtx.drawImage(mapBase, 0, 0);
@@ -446,7 +464,7 @@ function handleKeys() {
   }
   if (p.has('KeyR') && state === 'race' && player && !player.finished) {
     const i = player.idx;
-    if (player.kind === 'bike') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
+    if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
   }
 }
 $('start').addEventListener('click', startCountdown);
@@ -565,7 +583,7 @@ if (params.has('debug')) {
 
 // Test / debug hook
 window.__apex = {
-  get state() { return state; }, get cars() { return cars; }, get T() { return T; },
+  get state() { return state; }, get cars() { return cars; }, get T() { return T; }, get meshes() { return meshes; },
   get circuit() { return circuit; }, get fans() { return world.fans; }, circuits: CIRCUITS.map((c) => c.id),
   load: (id) => { el.circuitSel.value = id; loadCircuit(id); },
   setTime: (m) => { el.timeSel.value = m; timeMode = m; applyTime(0); },
