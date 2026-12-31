@@ -18,11 +18,13 @@ const lodOf = () => ({ low: 2, medium: 1, high: 0 })[quality().level] ?? 1;
 
 // ---- geometry: parts tagged with a rig (0 body, 1 left limb, 2 right limb, 3 head / neck, 4 tentacles and
 // legs that sway, 5 a sign in the right hand), a tone (vertex colour multiplier: 1 main, < 1 darker parts)
-// and a glow flag per face (magma cracks). Non-indexed, so flat-shaded and per-face values are free.
+// and a glow flag per face (magma cracks). Normals are smoothed on the indexed shape first (rounded bodies),
+// then it is made non-indexed so per-face values are free.
 function part(geo, rig, tone = 1, glowFaces = 0) {
+  if (geo.index) geo.computeVertexNormals();
   const g = geo.index ? geo.toNonIndexed() : geo;
   g.deleteAttribute('uv');
-  g.computeVertexNormals();
+  if (!geo.index) g.computeVertexNormals();
   const n = g.attributes.position.count;
   const r = new Float32Array(n).fill(rig), c = new Float32Array(n * 3), gl = new Float32Array(n);
   for (let i = 0; i < n; i += 3) {
@@ -96,7 +98,7 @@ const SPECIES = {
   // squat, plated and furry: a round body with overlapping back plates, stubby legs, short thick arms, ear
   // horns, big glowing blue eyes and blue spots
   'frost-hob': (L) => {
-    const s = [7, 5, 4][L], b = [[10, 7], [7, 5], [6, 4]][L];
+    const s = [7, 5, 5][L], b = [[10, 7], [7, 5], [7, 5]][L];
     const body = [
       part(ball(0.48, 0, 0.6, 0, 1, 0.88, 0.92, b[0], b[1]), 0, 1),
       ...[[0, 0.92, 0.2, 0.3], [0, 0.66, 0.38, 0.3], [-0.26, 0.78, 0.28, 0.22], [0.26, 0.78, 0.28, 0.22]].slice(0, [4, 3, 2][L])
@@ -117,11 +119,11 @@ const SPECIES = {
   'magma-kin': (L) => {
     const s = [7, 5, 4][L], ws = [9, 7, 6][L], hs = [7, 5, 4][L];
     const body = [
-      part(lumpy(0.44, 0, 1.0, 0.04, 1, 1.15, 0.82, ws, hs, 1.3), 0, 1, 0.14),
-      part(lumpy(0.2, 0, 1.62, -0.1, 1.05, 0.95, 1, ws - 1, hs - 1, 4.1), 3, 0.9, 0.12),
-      ...[-1, 1].map((sd) => part(limb([sd * 0.18, 0.62, 0.02], [sd * 0.2, 0, 0], 0.15, 0.11, s), 0, 0.75, 0.1)),
-      ...[-1, 1].map((sd) => part(limb([sd * 0.42, 1.3, 0], [sd * 0.52, 0.78, -0.04], 0.13, 0.08, s), sd < 0 ? 1 : 2, 0.85, 0.12)),
-      ...[-1, 1].map((sd) => part(lumpy(0.11, sd * 0.53, 0.72, -0.05, 1, 1, 1, ws - 2, hs - 1, sd * 3), sd < 0 ? 1 : 2, 0.8, 0.15)),
+      part(lumpy(0.44, 0, 1.0, 0.04, 1, 1.15, 0.82, ws, hs, 1.3), 0, 1, 1),
+      part(lumpy(0.2, 0, 1.62, -0.1, 1.05, 0.95, 1, ws - 1, hs - 1, 4.1), 3, 0.9, 1),
+      ...[-1, 1].map((sd) => part(limb([sd * 0.18, 0.62, 0.02], [sd * 0.2, 0, 0], 0.15, 0.11, s), 0, 0.75, 1)),
+      ...[-1, 1].map((sd) => part(limb([sd * 0.42, 1.3, 0], [sd * 0.52, 0.78, -0.04], 0.13, 0.08, s), sd < 0 ? 1 : 2, 0.85, 1)),
+      ...[-1, 1].map((sd) => part(lumpy(0.11, sd * 0.53, 0.72, -0.05, 1, 1, 1, ws - 2, hs - 1, sd * 3), sd < 0 ? 1 : 2, 0.8, 1)),
     ];
     const glow = eyes([[-0.075, 1.66, -0.28], [0.075, 1.66, -0.28]], 0.032, 5, 3);
     return { body, glow, sh: [0.45, 1.33], neck: 1.5, hover: 0, hand: [0.53, 0.7], colors: [0x5a4c46, 0x6a5a50, 0x4a4040, 0x7a6252, 0x56504c], glowCol: [3.4, 1.2, 0.2], crack: [1.7, 0.32, 0.03], scale: [0.8, 1.25] };
@@ -187,7 +189,7 @@ function signTex() {
 
 // Vertex animation shared by body, glow and sign meshes. Per instance: aInst = (phase, excite threshold, jumper).
 const DECL = `uniform float uTime, uExcite; uniform vec4 uSp; uniform vec2 uHand;
-  attribute float aRig, aCrack; attribute vec3 aInst; varying float vCrack, vPh;
+  attribute float aRig, aCrack; attribute vec3 aInst; varying float vCrack, vPh; varying vec3 vLoc;
   vec2 rot2(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
   float exOf(){ return smoothstep(aInst.y, aInst.y + 0.15, uExcite); }
   float armA(float side){
@@ -213,14 +215,14 @@ const ANIM = `
   float hover = uSp.w * (0.75 + 0.25 * sin(uTime * 1.1 + ph)) + uSp.w * 0.3 * ex * max(0.0, sin(uTime * 3.0 + ph));
   p.y += bob + jump + hover;
   transformed = p;
-  vCrack = aCrack; vPh = ph;`;
+  vCrack = aCrack; vPh = ph; vLoc = position;`;
 function animate(mat, U, key, { normals = true, frag = null } = {}) {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = DECL + '\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + ANIM);
     if (normals) sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
       if ((aRig > 0.5 && aRig < 2.5) || aRig > 4.5) objectNormal.xy = rot2(objectNormal.xy, armA(aRig < 1.5 ? -1.0 : 1.0));`);
-    sh.fragmentShader = 'varying float vCrack, vPh; uniform float uTime; uniform vec3 uCrack;\n' + sh.fragmentShader;
+    sh.fragmentShader = 'varying float vCrack, vPh; varying vec3 vLoc; uniform float uTime; uniform vec3 uCrack;\n' + sh.fragmentShader;
     if (frag) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + frag);
   };
   mat.customProgramCacheKey = () => 'apex-alien-' + key;
@@ -251,10 +253,14 @@ function buildSpecies(scene, name, spots, opts) {
   };
   const all = spots.map((_, k) => k);
   attach(bodyGeo, all); attach(glowGeo, all);
-  const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: sp.translucent ? 0.25 : 0.8, flatShading: true,
+  const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: sp.translucent ? 0.25 : 0.8,
     transparent: !!sp.translucent, opacity: sp.translucent ? 0.55 : 1, depthWrite: !sp.translucent, side: sp.translucent ? THREE.DoubleSide : THREE.FrontSide,
     emissive: sp.translucent ? 0x3a6a8a : 0x000000, emissiveIntensity: sp.translucent ? 0.6 : 0 });
-  animate(bodyMat, U, name + '-body', { frag: sp.crack ? 'totalEmissiveRadiance += uCrack * vCrack * (0.75 + 0.25 * sin(uTime * 2.3 + vPh + vCrack * 9.0));' : null });
+  animate(bodyMat, U, name + '-body', { frag: sp.crack ? `
+    // magma veins: thin lines where three wavy sheets of the rest-pose position cross zero together
+    float vn = abs(sin(vLoc.x * 23.0 + sin(vLoc.y * 17.0) * 1.7) + sin(vLoc.y * 19.0 + sin(vLoc.z * 21.0) * 1.5) + sin(vLoc.z * 25.0 + vLoc.x * 9.0));
+    float vein = 1.0 - smoothstep(0.0, 0.3, vn);
+    totalEmissiveRadiance += uCrack * vCrack * vein * 1.8 * (0.75 + 0.25 * sin(uTime * 2.3 + vPh + vLoc.y * 4.0));` : null });
   const glowMat = animate(new THREE.MeshBasicMaterial({ color: new THREE.Color(...sp.glowCol) }), U, name + '-glow', { normals: false });
   const mk = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, n)); m.count = n; m.castShadow = false; m.receiveShadow = !sp.translucent && mat === bodyMat; m.frustumCulled = false; return m; };
   const body = mk(bodyGeo, bodyMat, N), glow = mk(glowGeo, glowMat, N);
