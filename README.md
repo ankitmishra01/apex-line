@@ -144,7 +144,7 @@ wing (20 m/s on the nose: understeer and a pull), a wheel corner (24 m/s: the ca
 rear wing (20 m/s: less rear grip, a bit more top speed) and the sidepods (15 m/s: less downforce). A tap on
 the rear quarter at 3-8 m/s with a sideways push spins the car round, and one hit can never add more than a
 set amount of spin (car 7, bike 3, truck 1.5 rad/s). Superbikes crash as a lowside (front tucks under braking
-and lean: the rider slides beside the bike) or a highside (the rear slides then grips, or a big hit: the rider
+and lean: the rider slides beside the bike) or a highside (the rear slides then grips, or a big hit from another vehicle: the rider
 is thrown 1-2 m up and the fairing breaks); the rider slides on their own friction and only remounts once
 they have stopped. Heavy trucks push other vehicles instead of bouncing off them and roll over only when tripped.
 

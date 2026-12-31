@@ -252,9 +252,10 @@ function applyImpulse(c, jx, jz, rx, rz) {
 }
 
 // Damage from a hit with normal closing speed vn (m/s). front: the hit landed on the nose.
-function addDamage(c, vn, front) {
+// fromVehicle: the hit came from another vehicle (a hard one launches a bike rider: highside).
+function addDamage(c, vn, front, fromVehicle = false) {
   const S = specOf(c);
-  if (S.KIND === 'bike' && vn > S.CRASH_V) crashBike(c, vn);
+  if (S.KIND === 'bike' && vn > S.CRASH_V) crashBike(c, fromVehicle ? vn : 0);
   if (vn <= S.DMG_V0) return;
   const k = (vn - S.DMG_V0) / (S.DMG_V1 - S.DMG_V0);
   c.damage = Math.min(1, c.damage + Math.pow(k, 1.5));
@@ -542,24 +543,27 @@ export function wallContact(c, T, loc) {   // exported for tests/impact.mjs
   applyImpulse(c, tx * jt, tz * jt, brx, brz);
   // IMPACT: cap the spin one hit can add, never gain energy, then parts / kick / report
   capYaw(c, r0, cls);
-  energyGuard([c], ke0);
+  energyGuard(c, null, ke0);
   applyImpact(c, { vn, vt: Math.abs(vt), nx: Nx, nz: Nz, x: c.x + brx, z: c.z + brz, f: bf, l: bl, kind: 'wall', barrier }, cls);
   addDamage(c, vn, bf > 1);
 }
 
 // IMPACT: total kinetic energy (linear + yaw) of `cars` must not exceed ke0 after a contact.
 // Only the yaw capping can break that; if it did, take the excess out of the yaw.
-function energyGuard(cars, ke0) {
-  let ke = 0;
-  for (const q of cars) { const [vx, vz] = worldVel(q); ke += kinetic(specOf(q).M, IZ(q), vx, vz, q.yawRate); }
-  if (ke <= ke0) return;
-  for (const q of cars) {
+const keOf = (q) => {
+  const ch = Math.cos(q.h), sh = Math.sin(q.h), vx = ch * q.v - sh * q.vy, vz = sh * q.v + ch * q.vy;
+  return kinetic(specOf(q).M, IZ(q), vx, vz, q.yawRate);
+};
+function energyGuard(a, b, ke0) {   // b may be null (barrier contact)
+  let ke = keOf(a) + (b ? keOf(b) : 0);
+  for (let k = 0; k < 2 && ke > ke0; k++) {
+    const q = k === 0 ? a : b;
+    if (!q) break;
     const rot = 0.5 * IZ(q) * q.yawRate * q.yawRate;
     if (rot <= 0) continue;
     const cut = Math.min(rot, ke - ke0);
     q.yawRate *= Math.sqrt((rot - cut) / rot);
     ke -= cut;
-    if (ke <= ke0) break;
   }
 }
 
@@ -618,7 +622,7 @@ export function collideCars(cars, dt = 1 / 120) {
         applyImpulse(A, -tx * jt, -tz * jt, rax, raz);
         applyImpulse(B, tx * jt, tz * jt, rbx, rbz);
         capYaw(A, ra0, clsA); capYaw(B, rb0, clsB);
-        energyGuard([A, B], ke0);
+        energyGuard(A, B, ke0);
         const closing = -vn;
         // The nose took the hit if the contact is on its front circle and ahead of it.
         const aFront = ka > 0 && ux * cha + uz * sha > 0.35;
@@ -628,7 +632,7 @@ export function collideCars(cars, dt = 1 / 120) {
           l: -rax * sha + raz * cha, kind: 'car', other: B }, clsA);
         applyImpact(B, { vn: closing, vt: Math.abs(vt), nx: -ux, nz: -uz, x: px, z: pz, f: rbx * chb + rbz * shb,
           l: -rbx * shb + rbz * chb, kind: 'car', other: A }, clsB);
-        addDamage(A, closing, aFront); addDamage(B, closing, bFront);
+        addDamage(A, closing, aFront, true); addDamage(B, closing, bFront, true);
       }
     }
   }

@@ -6,6 +6,8 @@ import { buildTrack } from '../src/track.js';
 import { CIRCUITS } from '../src/circuits.js';
 import { makeCar, stepCar, collideCars, wallContact, crashBike, SPECS, P } from '../src/physics.js';
 import { locate } from '../src/track.js';
+import { aiInput } from '../src/ai.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 import {
   BARRIERS, BARRIER_IDS, IMPACT_CLASS, bandOf, sevOf, meanG, barrierMap, barrierAt, applyImpact,
   classifyBikeCrash, hashRand, launchRider, riderStep, truckRollover, partsMask, partsFromMask, RIDER,
@@ -319,5 +321,35 @@ for (const v of [20, 30, 40]) {
   check(Math.abs(d - want) <= 0.15 * want && pts, `lowside at ${v} m/s: rider slides ${d.toFixed(1)} m (v^2/2 mu g = ${want.toFixed(1)} m), limbs settle`);
 }
 
-console.log(fails ? `\n${fails} impact check(s) failed` : '\nAll impact checks passed');
+// ---------------------------------------------------------------------------------------------
+console.log('\n== 10. Packs do not spin each other (12 AI cars, rear-quarter tap spins per lap)');
+for (const id of ['marina-quay', 'dune-lights']) {
+  const circ = CIRCUITS.find((c) => c.id === id);
+  const T = buildTrack(circ.layout, circ);
+  const cars = Array.from({ length: GRID_SLOTS }, (_, k) => {
+    const g = gridSlot(T, k), c = makeCar(T, g.i, g.lat);
+    Object.assign(c, { drv: { skill: +(0.97 - 0.01 * k).toFixed(2), lane: 0 }, laps: -1, check: true, prevS: c.s });
+    return c;
+  });
+  const LAPS = 3;
+  let t = 0, contacts = 0;
+  while (t < 500 && cars.some((c) => c.laps < LAPS)) {
+    for (const c of cars) {
+      stepCar(c, aiInput(c, T, c.drv, cars), dt, T);
+      if (c.s > T.L * 0.4 && c.s < T.L * 0.6) c.check = true;
+      if (c.prevS > T.L * 0.8 && c.s < T.L * 0.2 && c.check) { c.laps++; c.check = false; }
+      c.prevS = c.s;
+    }
+    collideCars(cars, dt);
+    for (const c of cars) if (c.impact) { if (c.impact.kind === 'car' && c.impact.band >= 1) contacts++; c.impact = null; }
+    t += dt;
+  }
+  const spins = cars.reduce((a, c) => a + (c.tapSpins || 0), 0);
+  const laps = cars.reduce((a, c) => a + Math.max(0, Math.min(LAPS, c.laps)), 0);
+  const perLap = spins / Math.max(1, laps);
+  console.log(`  ${circ.name}: ${laps} car-laps, ${contacts} reported car contacts, ${spins} tap spins (${perLap.toFixed(3)} per car-lap)`);
+  check(laps >= GRID_SLOTS * LAPS - 2 && perLap <= 0.05, `${id}: tap spins stay rare in a 12-car race (${perLap.toFixed(3)} per car-lap, ceiling 0.05)`);
+}
+
+console.log(fails ? `\n${fails} impact check(s) failed`: '\nAll impact checks passed');
 process.exit(fails ? 1 : 0);
