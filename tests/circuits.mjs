@@ -1,9 +1,10 @@
-// Headless checks for every circuit in src/circuits.js: geometry rules, then a 6-car AI race.
+// Headless checks for every circuit in src/circuits.js: geometry rules, then a 12-car AI race from the grid.
 // Run: node tests/circuits.mjs
 import { buildTrack } from '../src/track.js';
 import { makeCar, stepCar, collideCars } from '../src/physics.js';
 import { aiInput } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
@@ -53,11 +54,17 @@ for (const c of CIRCUITS) {
   for (let k = -w; k <= w; k++) startCurv = Math.max(startCurv, Math.abs(T.curvS[(k + T.n) % T.n]));
   check(startCurv < 0.002, `start straight curvature ${startCurv.toFixed(4)} /m within ±120 m`);
 
-  // Six AI cars from a grid, collisions on (same loop as tests/sim.mjs).
-  const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+  // All grid slots on the straight behind the line, inside the track edges.
+  {
+    let gc = 0, gl = 0;
+    for (let k = 0; k < GRID_SLOTS; k++) { const g = gridSlot(T, k); gc = Math.max(gc, Math.abs(T.curvS[g.i])); gl = Math.max(gl, Math.abs(g.lat) + 1.2); }
+    check(gc < 0.002 && gl < T.hw, `${GRID_SLOTS} grid slots fit on the straight (curvature ${gc.toFixed(4)} /m, widest ${gl.toFixed(1)} m < ${T.hw} m)`);
+  }
+  // The full grid of AI cars, collisions on (same loop as tests/sim.mjs).
+  const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
   const cars = skills.map((skill, k) => {
-    const i = (T.n - 6 - k * 4) % T.n;
-    const car = makeCar(T, i, k % 2 ? 3.5 : -3.5);
+    const g = gridSlot(T, k);
+    const car = makeCar(T, g.i, g.lat);
     car.drv = { skill, lane: 0 }; car.laps = -1; car.check = true; car.prevS = car.s; car.lapTimes = []; car.lapStart = 0; car.grassT = 0; car.wallHits = 0;
     return car;
   });
@@ -86,6 +93,9 @@ for (const c of CIRCUITS) {
     check(car.laps >= LAPS, `car ${k} finished ${LAPS} laps`);
     check(car.grassT < 2 * LAPS, `car ${k} mostly on track (grass ${car.grassT.toFixed(1)} s)`);
   });
+  const worstDmg = Math.max(...cars.map((car) => car.damage || 0)), firstLap = Math.max(...cars.map((car) => car.lapTimes[0] || Infinity));
+  check(worstDmg < 0.5, `no heavy crashes from the ${GRID_SLOTS}-car start (worst damage ${worstDmg.toFixed(2)})`);
+  check(firstLap < Math.min(...bests) * 1.5, `whole field through lap 1 without a pile-up (slowest first lap ${firstLap.toFixed(1)} s)`);
   const best = Math.min(...bests), worst = Math.max(...bests);
   const kmh = (T.L / best) * 3.6;
   check(kmh > 100 && kmh < 320, `best lap average ${kmh.toFixed(0)} km/h is plausible`);

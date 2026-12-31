@@ -16,13 +16,19 @@ const PRINT = process.argv.includes('--print');
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
 
-// Same names and liveries as DRIVERS in main.js (the booth reads c.name / c.livery off the cars).
+// Same names and liveries as DRIVERS in main.js (the booth reads c.name / c.livery off the cars): the full 12-car field.
 const DRIVERS = [
   { name: 'R. Okafor', livery: { main: 0x0fb5a6 }, skill: 0.965 },
+  { name: 'E. Lindqvist', livery: { main: 0x4fb3e8 }, skill: 0.958 },
   { name: 'L. Moreau', livery: { main: 0x1d3f9a }, skill: 0.95 },
+  { name: 'K. Mensah', livery: { main: 0xa8642a }, skill: 0.943 },
   { name: 'S. Tanaka', livery: { main: 0xd6336c }, skill: 0.935 },
+  { name: 'Y. Haddad', livery: { main: 0xc1121f }, skill: 0.928 },
   { name: 'M. Ferreira', livery: { main: 0x8bc926 }, skill: 0.92 },
+  { name: 'P. Raghavan', livery: { main: 0xf2c800 }, skill: 0.913 },
   { name: 'A. Novak', livery: { main: 0x6b3fd1 }, skill: 0.905 },
+  { name: 'I. Valdivia', livery: { main: 0xf0f0f0 }, skill: 0.898 },
+  { name: 'H. Seo', livery: { main: 0x2a2d34 }, skill: 0.89 },
   { name: 'You', livery: { main: 0xff6a13 }, player: true },
 ];
 const noop = () => {};
@@ -53,7 +59,7 @@ function race({ circuitId, laps = 3, arcadeOn = true, rainSoon = true, seed = 7,
   // countdown: the booth may only say its intro
   for (let t = 0; t < 6; t += dt) com.update(dt, { state: 'countdown', progress });
   const countdownLines = com.log.length;
-  let raceT = 0;
+  let raceT = 0, leader = null, leadChanges = 0, heldT = 0;
   while (raceT < 900 && !cars.every((c) => c.finished)) {
     raceT += dt;
     weather.update(dt, true); T.wet = weather.wet; T.lineDry = weather.lineDry;
@@ -77,12 +83,18 @@ function race({ circuitId, laps = 3, arcadeOn = true, rainSoon = true, seed = 7,
       for (const c of cars) if (!c.finished && aiShootDecision(c, cars, A)) A.shoot(c);
     }
     com.update(dt, { state: 'race', raceT, progress, finishOrder });
+    if (raceT > 3) {   // real lead changes on track that last 2 s or more, to compare with what the booth calls
+      let top = cars[0]; for (const c of cars) if (progress(c) > progress(top)) top = c;
+      if (!leader) leader = top;
+      if (top === leader) heldT = 0;
+      else if ((heldT += dt) >= 2) { leadChanges++; leader = top; heldT = 0; }
+    }
     for (const c of cars) c.impact = null;      // main.js consumes impacts after the booth has seen them
   }
   // let the booth finish its sentence
   for (let k = 0; k < 120 * 15; k++) com.update(dt, { state: 'done', raceT, progress, finishOrder });
   A?.dispose();
-  return { com, log: com.log, countdownLines, cars, finishOrder, circ, T };
+  return { com, log: com.log, countdownLines, cars, finishOrder, circ, T, leadChanges };
 }
 
 function checks(label, r, want) {
@@ -140,13 +152,33 @@ const r2 = race({ circuitId: 'marina-quay', laps: 2, arcadeOn: false, rainSoon: 
 checks('gp marina', r2, { pass: true, rain: true, final: true, podium: true });
 
 console.log('\n== Arcade on bikes, Dune Lights, 2 laps, 12-bike grid');
-const BIG = [...DRIVERS.slice(0, 5), ...['K. Lindqvist', 'D. Aziz', 'P. Ruiz', 'J. Mbeki', 'T. Haldane', 'C. Oduya'].map((name, k) => ({ name, livery: { main: [0xff2020, 0xffffff, 0x222222, 0xffd400, 0x00a0ff, 0x8844ff][k] }, skill: 0.93 - k * 0.01 })), DRIVERS[5]];
+const BIG = DRIVERS;   // the game's own 12-car field
 const r3 = race({ circuitId: 'dune-lights', laps: 2, arcadeOn: true, rainSoon: false, seed: 3, kind: 'bike', grid: BIG });
 checks('bikes dune 12', r3, { pass: true, final: true, podium: true });
 
 // lead change across the races (Arcade shuffles the order; one of them must see it)
 const all = [...r1.log, ...r2.log, ...r3.log];
-check(all.some((l) => /lead_change|player_lead|player_lost_lead|start_steal/.test(l.bank)), `a lead change is called (${all.filter((l) => /lead_change|player_lead|player_lost_lead|start_steal/.test(l.bank)).length} times across 3 races)`);
+console.log(`  real lead changes on track: ${[r1, r2, r3].map((r) => r.leadChanges).join(', ')}`);
+// AI races are not bit-for-bit repeatable, and with 12 cars the quickest driver on pole often leads throughout:
+// require the call whenever the lead really changed (held 2 s) in at least one of the races.
+const realLead = r1.leadChanges + r2.leadChanges + r3.leadChanges;
+check(realLead === 0 || all.some((l) => /lead_change|player_lead|player_lost_lead|start_steal/.test(l.bank)), `a lead change is called (${all.filter((l) => /lead_change|player_lead|player_lost_lead|start_steal/.test(l.bank)).length} times across 3 races)`);
+
+// the intro counts the field: "Twelve cars" for the full grid
+{
+  const T = buildTrack();
+  const cars = DRIVERS.map((d, k) => Object.assign(makeCar(T, (T.n - 10 - k * 4) % T.n, 0), { name: d.name, livery: d.livery, player: !!d.player, laps: -1 }));
+  const counted = [];
+  for (let seed = 1; seed <= 40; seed++) {
+    const com = new Commentary({ seed });
+    com.reset({ cars, T, circuit: CIRCUITS[0], totalLaps: 3 });
+    for (let k = 0; k < 600 && !com.log.length; k++) com.update(1 / 120, { state: 'countdown', raceT: 0 });
+    const t = com.log[0]?.text || '';
+    if (/\b(cars|bikes)\b/.test(t)) counted.push(t);
+  }
+  check(counted.length > 0 && counted.every((t) => /\btwelve cars\b/i.test(t)) && counted.some((t) => /^Twelve cars/.test(t)),
+    `the intro counts the 12-car field (${counted.length} intros, e.g. "${counted.find((t) => /^Twelve/.test(t)) || counted[0]}")`);
+}
 
 // commentary off: silent
 {

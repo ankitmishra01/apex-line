@@ -81,6 +81,9 @@ for (const N of [6, 12]) {
   check(bad({ round: 1.5 }) === null && bad({ round: -1 }) === null && bad({ round: 5 }) === null, 'round must be an integer from 0 to the season length');
   check(bad({ order: [...s.order.slice(0, 3), 'gone-circuit'] }) === null, 'a season naming a circuit that no longer exists is dropped');
   check(bad({ vehicle: 'truck' }) === null, 'vehicle must be car or bike');
+  { const st3 = memStore(); st3.setItem(SEASON_KEY, JSON.stringify(s));
+    check(loadSeason(st3, ids, ['A', 'B', 'C']) !== null && loadSeason(st3, ids, ['A', 'B', 'C', 'D']) === null && loadSeason(st3, ids, ['A', 'B', 'X']) === null,
+      'a season saved with a different field (other driver count or names) is dropped'); }
 }
 
 // ---------------- ghost: record a real lap, encode, decode ----------------
