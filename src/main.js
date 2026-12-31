@@ -1089,6 +1089,7 @@ function frame(now) {
     fx.setWet?.(weather.wet);
     setRainLights?.(weather.rain > 0.1 || weather.wet > 0.5, night);
     setCrowdRain(weather.rain);
+    world.updateLights?.(cars, player, weather.rain);   // floodlight pools, headlights, wet reflections (lights.js)
     post.rain = camMode === 'cockpit' ? weather.rain : 0;
   }
   post.night = world.sky.state.night || 0;

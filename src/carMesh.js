@@ -18,9 +18,10 @@ import { quality } from './quality.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
-// Clear-coated paint (and carbon): a glossy lacquer over a semi-metallic base that picks up the sky environment.
+// Clear-coated paint (and carbon): a glossy lacquer over a mostly dielectric base (metalness 0.06: more made
+// the sky wash the livery out to pastel), picking up the sky environment.
 // Registered with useSkyEnv so it reflects the sky's environment map (main never sets scene.environment).
-const paint = (color, extra = {}, rough = 0.35, metal = 0.2, env = 1) =>
+const paint = (color, extra = {}, rough = 0.35, metal = 0.06, env = 0.75) =>
   useSkyEnv(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.08, ...extra }), env);
 const shiny = (m, scale = 1) => useSkyEnv(m, scale);
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
@@ -822,6 +823,7 @@ export function buildCarMesh(livery) {
   const finish = (a) => {
     const m = bake(a.spin, vmap);
     bake(a.pivot, vmap, true);
+    m.get(M.face)[0].castShadow = true;   // wheel faces fill the tyre ring in the shadow (the tyre already casts)
     return { face: m.get(M.face)[0], blur: m.get(blurMat)[0] };
   };
   for (const z of [0.85, -0.85]) {

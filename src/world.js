@@ -3,6 +3,8 @@
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
+import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
+import { createTrackLights, createTunnelLights } from './lights.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
@@ -291,6 +293,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
 
   // Sky, sun, clouds and time of day
   const sky = createSky(scene, theme);
+  tuneShadows(sky.sun);
 
   // Ground
   const groundTex = canvasTex(512, 512, (c, w, h) => {
@@ -322,7 +325,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
   groundTex.repeat.set((gx1 - gx0) / 20, (gz1 - gz0) / 20);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(gx1 - gx0, gz1 - gz0),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
+    grassDetail(antiTile(new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 })), 20, theme.street ? 0.25 : 0.55));
   ground.rotation.x = -Math.PI / 2; ground.position.set((gx0 + gx1) / 2, -0.08, (gz0 + gz1) / 2);
   ground.receiveShadow = true;
   addCloudShadows(ground.material, 0.5);   // moving cloud shade (Medium/High)
@@ -330,16 +333,9 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
 
   // Sea or lake beyond one edge of the circuit
   if (circuit.waterSide && theme.water) {
-    const waterTex = canvasTex(256, 256, (c, w, h) => {
-      c.fillStyle = hex(theme.water); c.fillRect(0, 0, w, h);
-      for (let i = 0; i < 900; i++) {
-        c.fillStyle = `rgba(255,255,255,${rnd(0.04, 0.16)})`;
-        c.fillRect(Math.random() * w, Math.random() * h, rnd(6, 22), 1.5);
-      }
-    });
-    waterTex.repeat.set(60, 60);
-    const waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.12, metalness: 0.35,
-      polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
+    // animated ripples + live sky reflection (materials.js)
+    const waterMat = waterMaterial(theme.water, { calm: !!theme.street });
+    Object.assign(waterMat, { polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
     const gap = WALL + 70, W = 9000;
     const side = circuit.waterSide;
     const water = new THREE.Mesh(new THREE.PlaneGeometry(W, W), waterMat);
@@ -359,7 +355,6 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     if (side === 'east') shore.position.set(maxX + gap - 13, -0.06, cz);
     if (side === 'west') shore.position.set(minX - gap + 13, -0.06, cz);
     scene.add(shore);
-    updaters.push((dt) => { waterTex.offset.x += dt * 0.004; waterTex.offset.y += dt * 0.0025; });
   }
 
   // ---------- Track surface, kerbs, run-off and barriers ----------
@@ -1214,11 +1209,13 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
 
   const crowd = buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
-  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) }) : null;
+  const lmCtx = { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) };
+  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, lmCtx) : null;
+  if (lmCtx.tunnel) createTunnelLights(scene, T, lmCtx.tunnel, { width: 2 * (WALL + 0.7) });   // lit road under the tunnel lamps
   if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
   // Floodlight towers (lit as the light fades)
-  const lampMats = [];
+  const lampMats = [], floodSpots = [];
   if (theme.floodlights || circuit.timeOfDay === 'night') {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x8a8f98, metalness: 0.5, roughness: 0.5 });
     const lampMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xfff4d8, emissiveIntensity: 0 });
@@ -1231,8 +1228,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       if (clearance(T, x, z) < WALL + 1.5) continue;
       const p = new THREE.Mesh(pole, poleMat); p.position.set(x, 8, z); scene.add(p);
       const h = new THREE.Mesh(head, lampMat); h.position.set(x, 16.2, z); h.rotation.y = -T.ang[i]; scene.add(h);
+      floodSpots.push({ x, z, i, side });
     }
   }
+  const trackLights = createTrackLights(scene, T, floodSpots);   // light pools, spot lights, vehicle lights (lights.js)
 
   // City skyline (harbour circuit): towers whose windows light up after dark
   const windowMats = [];
@@ -1289,7 +1288,8 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
   else { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafY = trunkH + 2.6; }
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
-  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }), N);
+  const leaves = new THREE.InstancedMesh(leafGeo, windSway(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }),
+    tr.kind === 'palm' ? { amp: 0.35, ref: 3, base: -0.5, freq: 1.3, flutter: 0.08 } : { amp: 0.22, ref: 4, base: -3, freq: 0.9 }), N);
   leaves.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color();
   const region = span * 0.5 + 450;
@@ -1325,7 +1325,8 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       mm.compose(pp, qq, ss); leaves2.setMatrixAt(k, mm);
       leaves.getColorAt(k, col); leaves2.setColorAt(k, col.offsetHSL(0, 0, -0.05));
     }
-    leaves2.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances) scene.add(leaves2);
+    leaves2.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
+    if (detail().post !== 'low') scene.add(leaves2);
   }
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
@@ -1409,5 +1410,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
 
   scene.userData.track = { setWet, setTower };    // debug / headless checks
-  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium };
+  // after-dark lights: call each frame with the race field (see lights.js)
+  const updateLights = (cars, focus, rain = 0) => trackLights.update(cars, focus, sky.state.night, Math.max(0, wetK), rain);
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium };
 }

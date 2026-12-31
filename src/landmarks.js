@@ -923,6 +923,7 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
       tun = { k0: (kMid - half + T.n) % T.n, k1: (kMid + half) % T.n, kMid, half };
     }
   }
+  ctx.tunnel = tun;   // world.js lights the road under the strip lamps (lights.js createTunnelLights)
   const inTunnel = (x, z, pad = 6) => {
     if (!tun) return false;
     const loc = locate(T, x, z); let d = Math.abs(loc.i - tun.kMid); d = Math.min(d, T.n - d);

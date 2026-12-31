@@ -2,7 +2,7 @@
 export const THEMES = {
   alpine: {
     grade: { lift: [0, 0.005, 0.015], gain: [0.98, 1.0, 1.03], sat: 1.05 },
-    ground: '#3f7a2c', groundSpread: 70, water: 0x2f6f8f,
+    ground: '#467030', groundSpread: 70, water: 0x2f6f8f,
     barrier: ['#1f4fa3', '#f2f4f7'], kerb: ['#d8202a', '#f4f4f4'],
     trees: { kind: 'pine', colors: [0x2f6b2a, 0x285e25, 0x3a7a30], count: 520 },
     backdrop: { kind: 'mountains', color: 0x6d7a88, snow: true },
@@ -28,7 +28,7 @@ export const THEMES = {
   },
   'tropical-coast': {
     grade: { gain: [1.0, 1.02, 1.0], sat: 1.14 },
-    ground: '#4f9a35', groundSpread: 60, water: 0x1d8fb0,
+    ground: '#558a38', groundSpread: 60, water: 0x1d8fb0,
     barrier: ['#ffcc00', '#1b8a3a'], kerb: ['#1b8a3a', '#f4f4f4'],
     trees: { kind: 'palm', colors: [0x3f8f2f, 0x4fa03a], count: 420 },
     backdrop: { kind: 'hills', color: 0x3c7a3a },
@@ -36,7 +36,7 @@ export const THEMES = {
   },
   'autumn-forest': {
     grade: { lift: [0.012, 0.004, 0], gain: [1.04, 1.0, 0.95], sat: 1.1 },
-    ground: '#557a2f', groundSpread: 70, water: null,
+    ground: '#5c7535', groundSpread: 70, water: null,
     barrier: ['#9b2226', '#f2f2f2'], kerb: ['#ca6702', '#f4f4f4'],
     trees: { kind: 'round', colors: [0xd9531e, 0xe8a317, 0xb5261e, 0xc4702a, 0x6b8f2f], count: 560 },
     backdrop: { kind: 'hills', color: 0x7b6a3a },
