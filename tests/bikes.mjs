@@ -1,11 +1,12 @@
 // Headless checks for the superbike class: performance figures, lean / wheelie / stoppie / tuck ranges,
-// crashes and remounts, 6-bike AI races on every circuit (compared with the cars), a mixed car + bike
+// crashes and remounts, 12-bike AI races on every circuit (compared with the cars), a mixed car + bike
 // race, an Arcade race on bikes, and a keyboard-style rider. Run: node tests/bikes.mjs
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from '../src/track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount, SPECS, P } from '../src/physics.js';
 import { aiInput, speedProfile } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 import { Arcade, aiItemDecision, aiHazardOffset } from '../src/items.js';
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from '../src/bikeMesh.js';
 
@@ -130,10 +131,10 @@ function wallRun(v0, ang) {
 
 // ---------------------------------------------------------------------------------------------
 function race(T, kinds, LAPS, opts = {}) {
-  const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+  const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
   const cars = kinds.map((kind, k) => {
-    const i = (T.n - 6 - k * 4) % T.n;
-    const c = makeCar(T, i, k % 2 ? 3.5 : -3.5, kind);
+    const g = gridSlot(T, k);
+    const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, { drv: { skill: skills[k], lane: 0 }, laps: -1, chk: true, prevS: c.s, lapTimes: [], lapStart: 0,
       grassT: 0, slowT: 0, maxSlowT: 0, maxLean: 0, maxWheelie: 0, maxStoppie: 0, name: `${kind}${k}`, finished: false });
     return c;
@@ -172,20 +173,20 @@ function race(T, kinds, LAPS, opts = {}) {
   return cars;
 }
 
-console.log(`\n== Six AI bikes, two laps, on each of the ${CIRCUITS.length} circuits (vs six AI cars)`);
+console.log(`\n== ${GRID_SLOTS} AI bikes, two laps, on each of the ${CIRCUITS.length} circuits (vs ${GRID_SLOTS} AI cars)`);
 const gaps = [];
 let leanMax = 0, leanMin = Infinity, whMax = 0, stMax = 0;
 for (const circ of CIRCUITS) {
   const T = buildTrack(circ.layout, circ);
-  const cars = race(T, Array(6).fill('car'), 2);
-  const bikes = race(T, Array(6).fill('bike'), 2);
+  const cars = race(T, Array(GRID_SLOTS).fill('car'), 2);
+  const bikes = race(T, Array(GRID_SLOTS).fill('bike'), 2);
   const cb = Math.min(...cars.map(cars.best)), bb = Math.min(...bikes.map(bikes.best));
   const gap = bb / cb - 1;
   gaps.push(gap);
   const grass = Math.max(...bikes.map((c) => c.grassT)), crashes = bikes.reduce((a, c) => a + c.crashes, 0);
   for (const b of bikes) { leanMax = Math.max(leanMax, b.maxLean); leanMin = Math.min(leanMin, b.maxLean); whMax = Math.max(whMax, b.maxWheelie); stMax = Math.max(stMax, b.maxStoppie); }
   console.log(`  ${circ.name.padEnd(15)} car best ${cb.toFixed(2)} s  bike best ${bb.toFixed(2)} s (${(gap * 100).toFixed(1)}% slower, avg ${(T.L / bb * 3.6).toFixed(0)} km/h)  worst grass ${grass.toFixed(1)} s  crashes ${crashes}  max lean ${deg(Math.max(...bikes.map((b) => b.maxLean)))} deg`);
-  check(bikes.every((b) => b.laps >= 2), `${circ.id}: all 6 bikes finished 2 laps`);
+  check(bikes.every((b) => b.laps >= 2), `${circ.id}: all ${GRID_SLOTS} bikes finished 2 laps`);
   check(grass < 2, `${circ.id}: bikes stay on the asphalt (worst grass ${grass.toFixed(1)} s)`);
   check(bikes.every((b) => b.maxSlowT < 4), `${circ.id}: no bike stuck`);
   check(crashes <= 1, `${circ.id}: ${crashes} crash(es) in a clean AI race`);
@@ -201,9 +202,9 @@ check(leanMax <= B.LEAN_MAX + 1e-9 && leanMin > 0.6, `racing lean between ${deg(
 check(whMax > 0.5 && whMax <= 1 && stMax > 0.3 && stMax <= 1, 'wheelies at the start, stoppies into hairpins, both within 0..1');
 
 // ---------------------------------------------------------------------------------------------
-console.log('\n== Mixed race: 3 cars and 3 bikes, default track, 3 laps');
+console.log('\n== Mixed race: 6 cars and 6 bikes, default track, 3 laps');
 {
-  const kinds = ['car', 'bike', 'car', 'bike', 'car', 'bike'];
+  const kinds = Array.from({ length: GRID_SLOTS }, (_, k) => (k % 2 ? 'bike' : 'car'));
   const all = race(T0, kinds, 3);
   for (const c of all) console.log(`  ${c.name.padEnd(6)} laps ${c.laps}, best ${all.best(c).toFixed(2)} s, crashes ${c.crashes ?? '-'}, damage ${c.damage.toFixed(2)}, grass ${c.grassT.toFixed(1)} s`);
   check(all.every((c) => c.laps >= 3), 'every car and bike finished');
@@ -221,7 +222,7 @@ console.log('\n== Arcade race on bikes (items, hazards, crashes)');
   const noop = () => {};
   const fx = { impact: noop, parts: noop, sparks: { emit: noop }, smoke: { emit: noop } };
   const A = new Arcade(new THREE.Scene(), T, { spinOut, hop, effects: fx });
-  const bikes = race(T, Array(6).fill('bike'), 3, { arcade: A, tMax: 900 });
+  const bikes = race(T, Array(GRID_SLOTS).fill('bike'), 3, { arcade: A, tMax: 900 });
   const crashes = bikes.reduce((a, c) => a + c.crashes, 0);
   const hits = Object.values(A.stats.hits).reduce((a, b) => a + b, 0);
   console.log(`  ${circ.name}: item hits ${hits}, crashes ${crashes}, laps ${bikes.map((b) => b.laps).join(' ')}`);

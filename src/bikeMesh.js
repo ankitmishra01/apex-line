@@ -3,7 +3,8 @@
 //
 //   root (position, yaw)
 //    └ roll (lean about the tyre contact line; lies on its side when fallen)
-//       └ wheelie pivot (rear contact) └ stoppie pivot (front contact) └ body (bike + riding rider)
+//       └ wheelie pivot (rear contact) └ stoppie pivot (front contact) └ susp (suspension pitch / heave)
+//          └ body (bike + riding rider) ├ swingarm (rear shock) └ fork lowers in the steering (front fork)
 //    └ thrown rider (separate, tumbling, world position from c.rider while c.fallen)
 //
 // userData for the camera: camHeight (eye height above the road, follows the tuck), camFwd (eye ahead
@@ -21,14 +22,16 @@ import * as THREE from '../vendor/three.module.js';
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { RAIN, rainPulse, addGrime, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
+import { BodyMotion, Spring, slideAlong, slideTime, RIDER_MU, G as GRAV } from './springs.js';
 // Rain lights are one switch for cars and bikes; re-exported here for convenience.
 export { setRainLights };
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
-// Clear-coated paint (and carbon): a glossy lacquer over a semi-metallic base that picks up the sky environment.
+// Clear-coated paint (and carbon): a glossy lacquer over a mostly dielectric base (metalness 0.06: more made
+// the sky wash the livery out to pastel), picking up the sky environment.
 // Registered with useSkyEnv so it reflects the sky's environment map (main never sets scene.environment).
-const paint = (color, extra = {}, rough = 0.35, metal = 0.2, env = 1) =>
+const paint = (color, extra = {}, rough = 0.35, metal = 0.06, env = 0.75) =>
   useSkyEnv(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.08, ...extra }), env);
 const shiny = (m, scale = 1) => useSkyEnv(m, scale);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -235,9 +238,10 @@ function spokeBlurTexture() {
   return SPOKE_BLUR;
 }
 
-// The race number: derived from the livery, not tied to anyone.
+// The race number: livery.number if given (unique per driver), else derived from the livery colours.
 const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
 function raceNumber(livery) {
+  if (livery.number) return livery.number;
   const h = ((livery.main * 2654435761) ^ (livery.accent * 40503) ^ (livery.helmet || 0)) >>> 0;
   return NUMBERS[h % NUMBERS.length];
 }
@@ -463,13 +467,17 @@ export function buildBikeMesh(livery) {
   const roll = new THREE.Group(); root.add(roll);
   const wheelieP = new THREE.Group(); wheelieP.position.x = XR; roll.add(wheelieP);
   const stoppieP = new THREE.Group(); stoppieP.position.x = WB; wheelieP.add(stoppieP);
-  const body = new THREE.Group(); body.position.x = -XF; stoppieP.add(body);
+  const susp = new THREE.Group(); stoppieP.add(susp);   // fork / shock compression: heave and pitch about the front contact
+  const body = new THREE.Group(); body.position.x = -XF; susp.add(body);
+  // swingarm: rotates about its pivot as the rear shock compresses (armIn holds parts in body coordinates)
+  const arm = new THREE.Group(); arm.position.copy(PIVOT); body.add(arm);
+  const armIn = new THREE.Group(); armIn.position.copy(PIVOT).negate(); arm.add(armIn);
 
   // ---- rear: wheel, swingarm, chain, shock, exhaust, tail ----
-  const rearSpin = wheel(m, false); rearSpin.position.set(XR, R, 0); body.add(rearSpin);
-  for (const s of [-1, 1]) add(body, G.swingarm, m.frame, 0, 0, s * 0.13);
-  box(0.05, 0.05, 0.3, m.frame, -0.32, 0.46, 0, body);                 // swingarm brace
-  add(body, G.caliper, m.gold, XR - 0.12, R + 0.07, 0.11).rotation.z = 0.9;
+  const rearSpin = wheel(m, false); rearSpin.position.set(XR, R, 0); armIn.add(rearSpin);
+  for (const s of [-1, 1]) add(armIn, G.swingarm, m.frame, 0, 0, s * 0.13);
+  box(0.05, 0.05, 0.3, m.frame, -0.32, 0.46, 0, armIn);                // swingarm brace
+  add(armIn, G.caliper, m.gold, XR - 0.12, R + 0.07, 0.11).rotation.z = 0.9;
   // chain runs between the sprockets on the left
   add(body, G.sprocketF, m.gold, -0.04, 0.42, -0.1, false).rotation.y = Math.PI;
   for (const [a, b] of [[V(-0.04, 0.465, -0.1), V(XR, R + 0.1, -0.1)], [V(-0.04, 0.375, -0.1), V(XR, R - 0.1, -0.1)]]) {
@@ -538,11 +546,12 @@ export function buildBikeMesh(livery) {
   // ---- steering: fork, front wheel, bars ----
   const forkP = new THREE.Group(); forkP.position.copy(HEAD); forkP.rotation.z = RAKE; body.add(forkP);
   const steer = new THREE.Group(); forkP.add(steer);
+  const forkLow = new THREE.Group(); steer.add(forkLow);   // slides up the fork axis as the fork compresses
   for (const s of [-1, 1]) {
     const up = add(steer, G.forkUp, m.gold, 0, -0.2, s * 0.09); up.scale.y = 0.5;
-    const lo = add(steer, G.forkLo, m.dark, 0, -FORK + 0.18, s * 0.09); lo.scale.y = 0.4;
-    box(0.06, 0.06, 0.05, m.dark, 0, -FORK, s * 0.09, steer);       // axle clamp
-    add(steer, G.caliper, m.gold, -0.12, -FORK + 0.1, s * 0.075).rotation.z = 0.7;
+    const lo = add(forkLow, G.forkLo, m.dark, 0, -FORK + 0.18, s * 0.09); lo.scale.y = 0.4;
+    box(0.06, 0.06, 0.05, m.dark, 0, -FORK, s * 0.09, forkLow);     // axle clamp
+    add(forkLow, G.caliper, m.gold, -0.12, -FORK + 0.1, s * 0.075).rotation.z = 0.7;
   }
   box(0.09, 0.04, 0.25, m.carbon, 0, 0.04, 0, steer);                 // top clamp
   box(0.09, 0.04, 0.23, m.carbon, 0, -0.1, 0, steer);                 // bottom clamp
@@ -551,10 +560,10 @@ export function buildBikeMesh(livery) {
   for (const s of [-1, 1]) { const lever = limb(0.007, m.metal, steer); setLimb(lever, V(0.0, -0.01, s * 0.18), V(0.04, -0.03, s * 0.29)); }
   const gripL = new THREE.Object3D(); gripL.position.set(-0.05, -0.02, -0.27); steer.add(gripL);
   const gripR = new THREE.Object3D(); gripR.position.set(-0.05, -0.02, 0.27); steer.add(gripR);
-  const frontSpin = wheel(m, true); frontSpin.position.set(0, -FORK, 0); frontSpin.rotation.z = -RAKE; steer.add(frontSpin);
+  const frontSpin = wheel(m, true); frontSpin.position.set(0, -FORK, 0); frontSpin.rotation.z = -RAKE; forkLow.add(frontSpin);
   const guard = new THREE.Mesh(new THREE.TorusGeometry(R + 0.025, 0.03, 3, 10, Math.PI * 0.55), m.main);
   guard.scale.set(1, 1, 2.3); guard.position.set(0, -FORK, 0); guard.rotation.z = Math.PI * 0.25 - RAKE;
-  steer.add(guard);
+  forkLow.add(guard);
 
   // ---- riding rider ----
   const rider = new THREE.Group(); body.add(rider);
@@ -619,18 +628,26 @@ export function buildBikeMesh(livery) {
   }
   // the tyres cast the wheel shadows; the spinner's baked tyre/rim mesh is the only one that needs to
   for (const sp of [rearSpin, frontSpin]) for (const o of sp.children) if (o.material === m.vmatte) o.castShadow = true;
+  bake(forkLow, vmap);
   bake(steer, vmap);
+  bake(armIn, vmap);
   bake(helmet, vmap, true);
   bake(torso, vmap, true);
   bake(body, vmap);
   bake(tb, vmap, true);
 
   root.userData = {
-    kind: 'bike', roll, wheelieP, stoppieP, body, rearSpin, frontSpin, forkP, steer, gripL, gripR,
+    kind: 'bike', roll, wheelieP, stoppieP, susp, body, arm, forkLow, rearSpin, frontSpin, forkP, steer, gripL, gripR,
     rider, pelvis, torso, helmet, shoulderL, shoulderR, eyeMark, arms, legs, thrown, tb, skin: skinMesh,
     rearLight: lightMat, headLight: headMat, number: num, rainLight: rainMat, discMat: m.disc, blurMat: m.blur, grime,
     phase: (num % 7) * 0.13, _t: null, _heat: 0, _look: 0,
     camHeight: 1.22, camFwd: 0.1, camLean: 0, eye: new THREE.Vector3(), eyeValid: false,
+    // springs (springs.js, sim clock): fork / shock, rider head, countersteer cue
+    spins: [rearSpin, frontSpin], grips: [gripL, gripR], shoulders: [shoulderL, shoulderR],   // per-frame loops
+    motion: new BodyMotion('bike', WB), cs: new Spring(5, 0.6), _v: 0, _ax: 0, _lean: 0, _sp: 0, _h: 0,
+    // crash sequence state (lowside / highside), set when the bike first shows fallen
+    crash: { on: false, type: 'lowside', side: 1, lean0: 0, v0: 0, h0: 0, x0: 0, z0: 0, T: 0 },
+    riderWorld: new THREE.Vector3(),     // where the thrown rider is drawn (world), for cameras / effects
   };
   root.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
   return root;
@@ -646,34 +663,154 @@ function gripInBody(d, grip, out) {
   return out.copy(grip.position).applyMatrix4(_m);
 }
 
+// Crash sequences (rider and bike), read from c.crashType ('lowside' | 'highside'; null -> lowside, the common
+// case) and the time since the crash (c.fallenT). Everything is a function of the crash start (captured on the
+// first fallen frame) and T, so it pauses, slows and replays with the sim clock.
+//  lowside (~2-3 s): the front tucks, the bike falls to the inside and slides on its side; the rider touches
+//    down with it, rolls once or twice and slides feet first beside the bike, then sits up.
+//  highside (~3-4 s): the rear steps out (0-0.2 s), grip returns and the bike snaps upright and past vertical
+//    (0.2-0.35 s), the rider is launched over the bars 1.2-2 m up, flips 1-2 times in the air, lands, tumbles
+//    3-6 times and slides; the bike cartwheels once and ends on its other side.
+// The rider slides on rider-on-asphalt friction (mu 0.64): distance v^2 / (2 mu g), springs.js slideDistance.
+const TWO_PI = Math.PI * 2;
+const wrapPi = (a) => a - TWO_PI * Math.floor((a + Math.PI) / TWO_PI);
+const sm = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
+// Highside rider launch: apex height and time of flight from the speed at the crash.
+export function highsideFlight(v0) {
+  const H = 1.1 + 0.3 * clamp((v0 - 10) / 40, 0, 1);       // apex above the road (m), airborne 0.6-0.8 s
+  const vy = Math.sqrt(2 * GRAV * (H - 0.9));               // from the seat, 0.9 m
+  const tAir = (vy + Math.sqrt(vy * vy + 2 * GRAV * (0.9 - 0.25))) / GRAV;
+  return { H, vy, tAir };
+}
+export const HS_LAUNCH = 0.25;                              // s after the crash the rider leaves the seat
+const HS_KEEP = 0.85;                                       // share of the speed the launched rider keeps
+// Rider pose for a crash type at time T (s), v0 the speed at the crash. Fills out:
+//  lat (m outward from the corner), y (m), along (m slid, used when physics has no rider), rollX (tumble about
+//  the travel axis), flipZ (flip about the shoulders), yaw (0 head first -> PI feet first), sit (0..1), vr (m/s).
+export function crashPose(type, T, v0, out) {
+  if (type === 'highside') {
+    const f = highsideFlight(v0), tl = T - HS_LAUNCH, vl = v0 * HS_KEEP;
+    const k = clamp((v0 - 15) / 35, 0, 1);
+    const turns = 1 + Math.round(k);                        // flips in the air
+    const rolls = 3 + Math.round(3 * k);                    // tumbles after landing
+    out.lat = (1.2 + 0.04 * v0) * sm(tl / f.tAir);
+    if (tl < 0) { out.y = 0.9; out.flipZ = 0; out.rollX = 0; }
+    else if (tl < f.tAir) {
+      out.y = 0.9 + f.vy * tl - 0.5 * GRAV * tl * tl;
+      out.flipZ = -TWO_PI * turns * (tl / f.tAir); out.rollX = 0;
+    } else {
+      const u = tl - f.tAir;
+      out.y = 0.25 + 0.35 * Math.abs(Math.sin(u * 7)) * Math.exp(-u * 3);
+      out.flipZ = -TWO_PI * turns;
+      out.rollX = (rolls * TWO_PI + Math.PI) * (1 - Math.exp(-u * 2.2));
+    }
+    out.along = tl < 0 ? v0 * T : v0 * HS_LAUNCH + (tl < f.tAir ? vl * tl : vl * f.tAir + slideAlong(vl, tl - f.tAir));
+    out.vr = tl < f.tAir ? vl : Math.max(0, vl - RIDER_MU * GRAV * (tl - f.tAir));
+    out.yaw = Math.PI * sm((tl - f.tAir - 0.6) / 1.2);
+    out.sit = sm((tl - f.tAir - slideTime(vl) - 0.3) / 0.8);
+  } else {
+    const rolls = Math.min(1, Math.floor(v0 / 18));
+    out.lat = 0.9 * sm(T / 0.6);
+    out.y = 0.9 + (0.25 - 0.9) * sm(T / 0.4);
+    out.flipZ = 0;
+    out.rollX = (Math.PI + TWO_PI * rolls) * (1 - Math.exp(-T * 2.5));
+    out.yaw = Math.PI * sm((T - 0.3) / 0.9);
+    out.along = slideAlong(v0, T);
+    out.vr = Math.max(0, v0 - RIDER_MU * GRAV * T);
+    out.sit = sm((T - slideTime(v0) - 0.3) / 0.8);
+  }
+  return out;
+}
+// Bike attitude in a crash: roll (rad, + toward +Z), extra yaw (rad), lift (m), steer (rad).
+export function crashBikePose(type, T, side, lean0, out) {
+  if (type === 'highside') {
+    out.yaw = side * 0.35 * sm(T / 0.2) * (1 - sm((T - 0.2) / 0.25));     // the rear steps out, then snaps back
+    if (T < 0.2) out.roll = lean0 + side * 0.08 * sm(T / 0.2);
+    else if (T < 0.35) out.roll = lean0 + side * 0.08 + (-side * 0.4 - lean0 - side * 0.08) * sm((T - 0.2) / 0.15);
+    else out.roll = -side * (0.4 + (TWO_PI + 1.05) * (1 - Math.exp(-(T - 0.35) * 3.2)));   // cartwheels once
+    const u = (T - 0.35) / 0.9;
+    out.lift = u > 0 && u < 1 ? 0.8 * Math.sin(Math.PI * u) : 0;
+    out.steer = 0.45 * Math.sin(T * 26) * Math.exp(-T * 2);                 // bars flap
+  } else {
+    out.yaw = 0;
+    out.roll = lean0 + (side * 1.45 - lean0) * sm(T / 0.4);                 // falls to the inside
+    out.lift = 0;
+    out.steer = -side * 0.5 * sm(T / 0.12);                                  // the front tucks into the corner
+  }
+  return out;
+}
+const _cp = { lat: 0, y: 0, along: 0, rollX: 0, flipZ: 0, yaw: 0, sit: 0, vr: 0 };
+const _cb = { roll: 0, yaw: 0, lift: 0, steer: 0 };
+
 export function updateBikeMesh(mesh, c) {
   const d = mesh.userData;
   mesh.position.set(c.x, c.airY || 0, c.z);
   mesh.rotation.y = -c.h;
   const fallen = c.fallen > 0;
   const lean = c.lean || 0;
-  // Roll about the contact line; a fallen bike lies on its fairing and bar end, lifted a little.
-  d.roll.rotation.x = lean;
-  d.roll.position.y = fallen ? 0.3 * clamp((Math.abs(lean) - 0.8) / 0.65, 0, 1) : 0;
+  const t = c.t || 0;
+  let dt = d._t === null ? 0 : t - d._t;
+  // time went backward or jumped (reset, replay seek): settle the springs instead of carrying stale motion
+  if (d._t !== null && (dt < 0 || dt > 0.25)) { d.motion.reset(); d.cs.reset(0); d._ax = 0; d._v = c.v || 0; d._lean = lean; }
+  d._t = t;
+  if (!(dt > 0) || dt > 0.25) dt = 0;
+  const sp = Math.abs(c.v || 0);
+  // crash start: capture what the sequence is built from (speed / lean / heading from the last riding frame)
+  const cr = d.crash;
+  // the crash clock ran backward (replay scrub): start the sequence again from the state at hand
+  if (fallen && cr.on && c.fallenT !== undefined && c.fallenT < cr.T - 1e-6) { cr.on = false; d._sp = 0; }
+  if (fallen && !cr.on) {
+    cr.on = true; cr.type = c.crashType === 'highside' ? 'highside' : 'lowside';
+    // side = the inside of the corner (the lean at the crash); physics flips fallSide outward for a highside
+    cr.side = Math.sign(d._sp > 0 ? d._lean : 0) || (cr.type === 'highside' ? -(c.fallSide || 1) : (c.fallSide || 1));
+    cr.lean0 = d._sp > 0 ? d._lean : lean; cr.v0 = Math.max(d._sp, Math.hypot(c.v || 0, c.vy || 0));
+    cr.h0 = d._sp > 0 ? d._h : c.h; cr.x0 = c.x; cr.z0 = c.z; cr.T = 0;
+  } else if (!fallen) cr.on = false;
+  if (fallen) cr.T = c.fallenT !== undefined ? c.fallenT : cr.T + dt;
+  if (fallen) {
+    // roll about the contact line; a fallen bike lies on its fairing and bar end, lifted a little
+    crashBikePose(cr.type, cr.T, cr.side, cr.lean0, _cb);
+    d.roll.rotation.x = _cb.roll;
+    d.roll.position.y = 0.3 * clamp((Math.abs(wrapPi(_cb.roll)) - 0.8) / 0.65, 0, 1) + _cb.lift;
+    mesh.rotation.y = -(c.h + _cb.yaw);
+    d.steer.rotation.y = _cb.steer;
+    d.motion.reset(); d.cs.reset(0);
+    d.susp.position.y = 0; d.susp.rotation.z = 0; d.forkLow.position.y = 0; d.arm.rotation.z = 0;
+  } else {
+    d.roll.rotation.x = lean;
+    d.roll.position.y = 0;
+    // ---- suspension: the fork dives on the brakes, the shock squats on the throttle, both sink with lean ----
+    const mo = d.motion;
+    if (dt > 0) {
+      const ax = clamp(((c.v || 0) - d._v) / dt, -40, 20);
+      d._ax += (ax - d._ax) * (1 - Math.exp(-dt * 20));
+      mo.step(d._ax, c.ay || 0, dt);
+      // countersteer cue: the bars turn briefly the opposite way as the bike rolls into a corner
+      d.cs.step(clamp(((lean - d._lean) / dt) * 0.12, -0.12, 0.12), dt);
+    }
+    const load = 0.035 * clamp(1 / Math.cos(Math.min(1.2, Math.abs(lean))) - 1, 0, 1.2);
+    const cf = clamp(-mo.front.x + load, -0.03, 0.11), crr = clamp(-mo.rear.x + load * 0.7, -0.03, 0.07);
+    d.susp.position.y = -cf;
+    d.susp.rotation.z = (crr - cf) / WB;
+    d.forkLow.position.y = cf / Math.cos(RAKE);
+    d.arm.rotation.z = -crr / (PIVOT.x - XR);
+    d.steer.rotation.y = -(c.steer || 0) * 1.6 + d.cs.x;
+    d._lean = lean; d._sp = Math.hypot(c.v || 0, c.vy || 0); d._h = c.h;
+  }
+  d._v = c.v || 0;
   d.wheelieP.rotation.z = fallen ? 0 : (c.wheelie || 0) * 0.42;
   d.stoppieP.rotation.z = fallen ? 0 : -(c.stoppie || 0) * 0.16;
-  d.steer.rotation.y = fallen ? 0.5 * (c.fallSide || 1) : -(c.steer || 0) * 1.6;   // bars snap to lock in a crash
   d.rearSpin.rotation.z = -(c.wheelRot || 0);
   d.frontSpin.rotation.z = -RAKE - (c.wheelRot || 0);
   d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 || (c.stoppie || 0) > 0.2 ? 3.5 : 0.6;
   d.headLight.emissiveIntensity = fallen ? 0.4 : 1.4;
   // brake discs heat with hard braking at speed and cool over ~1.5 s; spokes blur at speed; rain light; grime
-  const t = c.t || 0;
-  let dt = d._t === null ? 0 : t - d._t;
-  d._t = t;
-  if (!(dt > 0) || dt > 0.25) dt = 0;
-  const sp = Math.abs(c.v || 0);
   const heatIn = fallen ? 0 : (c.input?.brake || 0) * clamp((sp - 12) / 40, 0, 1);
   if (dt > 0) d._heat = heatIn > 0.05 ? Math.min(1, d._heat + heatIn * 1.3 * dt) : Math.max(0, d._heat - dt / 1.5);
   d.discMat.emissiveIntensity = Math.pow(d._heat, 1.5) * 2.2;
   const bk = quality().level === 'low' ? 0 : clamp((sp - BLUR_V0) / (BLUR_V1 - BLUR_V0), 0, 1);
   d.blurMat.opacity = bk * bk * (3 - 2 * bk);
-  for (const w of [d.rearSpin, d.frontSpin]) {
+  for (const w of d.spins) {
     for (const b of w.userData.blurs) b.visible = bk > 0.01;
     for (const s of w.userData.spokes) s.visible = bk < 0.85;
   }
@@ -681,16 +818,30 @@ export function updateBikeMesh(mesh, c) {
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
 
-  d.rider.visible = !fallen;
-  d.thrown.visible = fallen && !!c.rider;
-  if (fallen && c.rider) {
-    const r = c.rider, ch = Math.cos(c.h), sh = Math.sin(c.h);
-    const dx = r.x - c.x, dz = r.z - c.z;
-    d.thrown.position.set(dx * ch + dz * sh, r.y - (c.airY || 0), -dx * sh + dz * ch);
-    // tumble about the direction of travel, ending face down, flat on the road
-    const vh = Math.atan2(r.vz, r.vx) - c.h;
-    d.thrown.rotation.set(0, -vh, 0);
-    d.tb.rotation.set(r.rot, 0, r.y > 0.4 ? r.rot * 0.5 : 0);
+  // highside: the rider stays on for the first instant while the rear steps out
+  // (a physics ragdoll rider, c.rider.mu set, is launched at once: follow it)
+  const full = !!(c.rider && c.rider.mu !== undefined);
+  const onBike = fallen && cr.type === 'highside' && cr.T < HS_LAUNCH && !full;
+  d.rider.visible = !fallen || onBike;
+  d.thrown.visible = fallen && !onBike;
+  if (fallen && !onBike) {
+    crashPose(cr.type, cr.T, cr.v0, _cp);
+    // horizontal: the physics rider when there is one (it stops at barriers), else slid from the crash point;
+    // plus the sequence's sideways offset, outward from the corner
+    const fx0 = Math.cos(cr.h0), fz0 = Math.sin(cr.h0), ox = fz0 * cr.side, oz = -fx0 * cr.side;
+    let wx, wz;
+    // a physics ragdoll rider (impact.js launchRider: slide on mu 0.64, launched outward) is followed as is
+    if (c.rider) { wx = c.rider.x; wz = c.rider.z; } else { wx = cr.x0 + fx0 * _cp.along; wz = cr.z0 + fz0 * _cp.along; }
+    if (!full) { wx += ox * _cp.lat; wz += oz * _cp.lat; }
+    const hh = c.h + _cb.yaw, ch = Math.cos(hh), sh = Math.sin(hh);
+    const dx = wx - c.x, dz = wz - c.z;
+    const y = (full ? Math.max(0.25, c.rider.y) : _cp.y) + _cp.sit * 0.22;
+    d.thrown.position.set(dx * ch + dz * sh, y - (c.airY || 0), -dx * sh + dz * ch);
+    d.riderWorld.set(wx, y, wz);
+    // along the direction of travel at the crash (head first), turning feet first as it slides; tumbles about
+    // the travel axis, flips about the shoulders, sits up at rest
+    d.thrown.rotation.set(0, -(cr.h0 - hh) - _cp.yaw, 0);
+    d.tb.rotation.set(_cp.rollX, 0, _cp.flipZ + _cp.sit * 1.0);
     d.eyeValid = false;
     d.camLean = 0;
     return;
@@ -705,19 +856,20 @@ export function updateBikeMesh(mesh, c) {
   d.pelvis.position.copy(hip);
   d.pelvis.rotation.x = side * 0.25 * hang;
   d.torso.position.copy(hip);
+  d.torso.position.x += d.motion.headX * 0.6;          // weight forward on the brakes, back on the throttle
   // pitch forward (0.75 rad sitting up on the brakes ... 1.25 rad flat on the tank), lean in further than the bike
   const pitch = 0.8 + 0.32 * tuck - 0.2 * (c.stoppie || 0) + 0.1 * (c.wheelie || 0);
   d.torso.rotation.set(side * 0.28 * hang, -side * 0.15 * hang, -pitch);
   // head up, eyes on the road: tucked low behind the screen on the straights, turned to look through the
   // corner (toward the apex) and tilted back toward level as the bike leans
   if (dt > 0) d._look += (-side * 0.5 * hang - d._look) * (1 - Math.exp(-dt * 4));
-  d.helmet.position.set(0.08 + 0.03 * tuck, 0.64 - 0.045 * tuck, 0);
+  d.helmet.position.set(0.08 + 0.03 * tuck + d.motion.headX * 0.5, 0.64 - 0.045 * tuck, d.motion.headZ * 0.5);
   d.helmet.rotation.set(-lean * 0.3, d._look, pitch - 0.35 - 0.3 * tuck);
   d.torso.updateMatrix();
   // arms: shoulder -> elbow (out and down) -> grip
-  [d.gripL, d.gripR].forEach((grip, k) => {
-    const s = k ? 1 : -1;
-    const sh = _b.copy((k ? d.shoulderR : d.shoulderL).position).applyMatrix4(d.torso.matrix);
+  for (let k = 0; k < 2; k++) {
+    const grip = d.grips[k], s = k ? 1 : -1;
+    const sh = _b.copy(d.shoulders[k].position).applyMatrix4(d.torso.matrix);
     const gp = gripInBody(d, grip, _k);
     const el = _e.addVectors(sh, gp).multiplyScalar(0.5);
     el.y -= 0.06 + 0.04 * tuck; el.z += s * 0.08;
@@ -725,7 +877,7 @@ export function updateBikeMesh(mesh, c) {
     setLimb(a.up, sh, el); setLimb(a.lo, el, gp);
     a.elbow.position.copy(el);
     a.hand.position.copy(gp);
-  });
+  }
   // legs: hip -> knee -> peg; the inside knee goes out toward the road
   for (let k = 0; k < 2; k++) {
     const s = k ? 1 : -1;
