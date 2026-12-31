@@ -106,6 +106,8 @@ the pedals, and on a phone held sideways the minimap takes the running order's p
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
 
+Every contact is graded Touch, Hit, Heavy or Big by how fast you closed on the barrier or car, and the feedback scales with it. Heavy and Big hits shake the camera, widen the view for a moment and briefly slow time (at most 0.15 s). A Big crash cuts to a trackside camera in slow motion for about a second; press any key to skip it. Shards and loose wings and wheels scatter and come to rest. Tyre walls squash and stay pushed back, guardrails throw a trail of sparks, and gravel traps kick up dust. The small diagram next to your speed shows which parts are damaged, and lost parts are outlined. A gamepad rumbles on contact. The **Camera shake** menu option has three settings: Full, Reduced (light shake only, with no slow motion, freeze or zoom) and Off. Reduced is the default when your system asks for reduced motion.
+
 ## Controls
 
 | Key | Action |
@@ -145,7 +147,8 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/circuits.js` | The eight circuits: layout points, width, run-off, region, time of day |
 | `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
-| `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
+| `src/effects.js` | Sparks, tyre smoke, dust, gravel plumes, instanced debris and loose parts, barrier responses (tyre-wall squash, energy blocks, guardrail spark trails), all in fixed pools sized by graphics quality |
+| `src/feel.js` | Impact feedback: severity bands, camera trauma shake (smooth seeded noise), hit-stop, FOV punch, slow-motion crash cam, gamepad rumble, the HUD damage diagram |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
 | `src/physics.js` | Arcade car model: engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
@@ -173,7 +176,7 @@ Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
 - `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather), `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`. `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 
@@ -186,6 +189,7 @@ node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers,
 node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
 node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
+node tests/feel.mjs         # impact feedback: trauma decay, hit-stop caps, reduced motion, deterministic shake, 200-impact pool stress
 node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```

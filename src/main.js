@@ -17,7 +17,8 @@ import { CIRCUITS } from './circuits.js';
 import { THEMES } from './themes.js';
 import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
-import { readInput, takePressed } from './input.js';
+import { readInput, takePressed, gamepadActive } from './input.js';
+import { Feel, feelMode, readImpact, crashCamSpot, diagramSvg, partKey, partStyle, DIAGRAM_PARTS } from './feel.js';   // FEEL
 import { Engine, gearAndRpm } from './audio.js';
 // ---- replay + podium (see the "REPLAY + PODIUM" block further down) ----
 import { ReplayRecorder, ReplayPlayer, makeProxies } from './replay.js';
@@ -139,6 +140,7 @@ function loadCircuit(id) {
   T = buildTrack(circuit.layout, circuit);
   world = buildWorld(scene, T, circuit, theme);
   fx = new Effects(scene, theme);
+  fx.attachBarriers(world.feel);   // FEEL: tyre-wall squash, barrier types, gravel
   people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   skids = createSkids(scene, { low: 1500, medium: 3000, high: 5000 }[quality().level] || 3000);
   rainFx = createRain(scene, { low: 900, medium: 2200, high: 4000 }[quality().level] || 2200);
@@ -222,6 +224,7 @@ function resetRace() {
     c.updMesh(m, c);
   });
   player = cars.find((c) => c.player);
+  feelReset();   // FEEL
   skids?.clear();
   replayReset(); hudReset();   // REPLAY + PODIUM: fresh recording, podium and replay cleared; HUD interval timing
   // weather for this race: changeable (rain may come part-way through, ~1 race in 3), dry or wet
@@ -349,12 +352,8 @@ function update(dt) {
   }
   cmtTick(dt);   // commentary hook: before impacts are consumed below
   for (const c of cars) {
-    if (c.impact) {
-      const im = c.impact; c.impact = null;
-      fx.impact(im.x ?? c.x, im.z ?? c.z, im.strength || 0.3, c.livery.main);
-      if (c.player) fx.shake = Math.min(1.2, fx.shake + (im.strength || 0.3) * 1.4);
-    }
-    if (c.wingDamage >= 0.9 && !c.wingGone) { c.wingGone = true; fx.parts(c.x + Math.cos(c.h) * 2.8, c.z + Math.sin(c.h) * 2.8, 7, c.livery.main); if (c.player) flash('Front wing gone: expect understeer', 2.5); }
+    if (c.impact) { const im = c.impact; c.impact = null; feelImpact(c, im); }   // FEEL: effects, shake, hit-stop, crash cam
+    feelParts(c);                                                                // FEEL: parts off -> debris
     if (c.kind === 'bike') {
       emitBikeFx(fx, c);
       if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
@@ -387,6 +386,7 @@ let camInit = false;
 function updateCamera(dt) {
   if (camMode === 'free' && freeCam) { camera.position.set(...freeCam.pos); camera.lookAt(...freeCam.at); camera.fov = freeCam.fov || 50; camera.updateProjectionMatrix(); return; }
   const c = player; if (!c) return;
+  if (feelCameraOverride()) { feelCamera(c, 'chase', dt); camera.updateProjectionMatrix(); return; }   // FEEL: slow-mo crash cam
   const hx = Math.cos(c.h), fz = Math.sin(c.h);
   const sp = Math.max(0, c.v);
   const bikeUd = c.kind === 'bike' ? meshes[cars.indexOf(c)]?.userData : null;
@@ -411,12 +411,7 @@ function updateCamera(dt) {
     camera.lookAt(camLook);
     camera.fov = 62 + sp * 0.17;
   }
-  if (fx && fx.shake > 0) {
-    const a = fx.shake * 0.12;
-    camera.position.x += (Math.random() - 0.5) * a; camera.position.y += (Math.random() - 0.5) * a; camera.position.z += (Math.random() - 0.5) * a;
-  }
-  // kerb rumble
-  if (c.kerb && sp > 10) camera.position.y += (Math.random() - 0.5) * 0.03;
+  feelCamera(c, camMode === 'cockpit' ? (bikeUd ? 'bikeCockpit' : 'cockpit') : 'chase', dt);   // FEEL: FOV punch + trauma shake (kerb/gravel floors)
   camera.updateProjectionMatrix();
 }
 
@@ -454,6 +449,7 @@ function updateHud() {
   const dmg = Math.round((c.damage || 0) * 100);
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
+  feelHud(c);   // FEEL: damage diagram
   engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown');
 
   mapCtx.clearRect(0, 0, MAPW, MAPH);
@@ -466,6 +462,171 @@ function updateHud() {
     if (o.player) { mapCtx.strokeStyle = '#fff'; mapCtx.lineWidth = 2; mapCtx.stroke(); }
   }
 }
+
+// ======================= FEEL: impact feedback (src/feel.js) =======================
+// Camera trauma shake, hit-stop, FOV punch, slow-mo crash cam, gamepad rumble, barrier responses and the HUD
+// damage diagram. Hit-stop and slow-mo only change how much sim time runs per real frame (feel.simScale in
+// frame()); the sim still steps at a fixed 120 Hz, so lap times, replays and ghosts are unchanged.
+// Camera shake: menu "Camera shake" (Full / Reduced / Off), ?shake=0|calm|1; prefers-reduced-motion -> Reduced.
+// ?slowmo=0 turns hit-stop and slow-mo off (time never changes); ?rumble=0 turns gamepad rumble off.
+const feelStore = (() => { try { return localStorage; } catch { return null; } })();
+const feel = new Feel({
+  mode: feelMode(params, feelStore?.getItem('apex-line-shake')),
+  slowmo: params.get('slowmo') !== '0', rumble: params.get('rumble') !== '0', padActive: gamepadActive,
+});
+const shakeSel = $('shake');
+if (shakeSel) {
+  shakeSel.value = feel.mode;
+  shakeSel.addEventListener('change', () => { feel.setMode(shakeSel.value); try { feelStore?.setItem('apex-line-shake', shakeSel.value); } catch {} });
+}
+const _imp = {}, _fxo = { y: 0.3, band: 0, barrier: null, nx: 0, nz: 0, vt: 0 }, _spot = { x: 0, y: 0, z: 0 };
+const crashLog = [];   // Big crashes this race { t, k (car index), x, z, sx, sy, sz } for the replay's crash cut
+function feelReset() {
+  feel.reset(); crashLog.length = 0; dmgDiag.key = ''; dmgDiag.lost = null;
+  for (const c of cars) { c._feelParts = null; c._feelLost = 0; c._feelDmg = 0; }
+}
+// Another car within 1 s ahead or behind the player (close racing: no hit-stop, no slow-mo while in control)
+function closeRacing(c) {
+  const v = Math.max(10, Math.abs(c.v || 0));
+  for (const o of cars) if (o !== c && !o.finished && Math.abs(progress(o) - progress(c)) < v) return true;
+  return false;
+}
+function feelImpact(c, im) {
+  const info = readImpact(im, _imp);
+  if (im.band == null) im.band = info.band;            // commentary reads the band off the same object
+  const side = (c.lat || 0) >= 0 ? 1 : -1, k = c.idx | 0;
+  if (info.x == null) { info.x = c.x; info.z = c.z; }
+  if (info.kind === 'wall') {
+    if (!info.barrier) info.barrier = world.feel?.barrierAt?.(k, side) || 'concrete';
+    if (!info.nx && !info.nz) { info.nx = T.nx[k] * side; info.nz = T.nz[k] * side; }   // into the barrier
+    if (!info.vt) info.vt = (c.v || 0) * (Math.cos(c.h) * -info.nz + Math.sin(c.h) * info.nx);
+  } else if (!info.nx && !info.nz) {
+    const dx = info.x - c.x, dz = info.z - c.z, d = Math.hypot(dx, dz) || 1;
+    info.nx = dx / d; info.nz = dz / d;
+  }
+  _fxo.y = info.y; _fxo.band = info.band; _fxo.barrier = info.barrier; _fxo.nx = info.nx; _fxo.nz = info.nz; _fxo.vt = info.vt;
+  fx.impact(info.x, info.z, info.sev, c.livery.main, _fxo);
+  // HUD diagram: which part took it
+  if (c === player && info.band >= 2) {
+    const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = info.x - c.x, dz = info.z - c.z;
+    const key = partKey(c.kind, info.part, dx * ch + dz * sh, -dx * sh + dz * ch);
+    const P = c._feelParts || (c._feelParts = {});
+    P[key] = Math.min(1, (P[key] || 0) + 0.15 + info.sev * 1.1);
+  }
+  if (state === 'replay') return;
+  const isP = c === player;
+  const dist = Math.hypot(camera.position.x - info.x, camera.position.z - info.z);
+  const before = feel.crashCam.count;
+  feel.onImpact(info, {
+    player: isP, dist, close: isP && closeRacing(c), inControl: !(c.fallen > 0) && !c.crashType, replay: false,
+    spectating: AUTO || !!player?.finished, target: c,
+    camSpot: info.band >= 4 ? crashCamSpot(T, k, info.kind === 'wall' ? side : -side, feel.crashCam.count % 2, _spot) : null,
+  });
+  if (info.band >= 4 && crashLog.length < 64) {
+    crashCamSpot(T, k, info.kind === 'wall' ? side : -side, crashLog.length % 2, _spot);
+    crashLog.push({ t: raceT, k: cars.indexOf(c), sx: _spot.x, sy: _spot.y, sz: _spot.z, vn: info.vn });
+  }
+  if (feel.crashCam.count !== before && isP) flash(c.kind === 'bike' ? 'Crash!' : 'Big hit!', 1);
+}
+// Parts off: the physics contract's c.partsLost (array or count), else the legacy front-wing flag. The animation
+// agent can call onPartLost(car, part, worldMatrix) itself (window.__apexPartLost); then this skips that part.
+function feelParts(c) {
+  const lost = c.partsLost;
+  if (lost != null) {
+    const n = Array.isArray(lost) ? lost.length : +lost || 0;
+    while ((c._feelLost || 0) < n) {
+      const part = Array.isArray(lost) ? lost[c._feelLost || 0] : 'wing';
+      c._feelLost = (c._feelLost || 0) + 1;
+      const name = typeof part === 'string' ? part : part?.name || part?.part || 'wing';
+      if (!c._partSeen?.has(name)) fx.partLost(c, name, null);
+      if (c === player) { const P = c._feelParts || (c._feelParts = {}); P['lost:' + partKey(c.kind, name, 0, 0)] = 1; }
+    }
+    if (n < (c._feelLost || 0)) c._feelLost = n;   // repaired
+  }
+  if (c.wingDamage >= 0.9 && !c.wingGone) {
+    c.wingGone = true;
+    if (lost == null && !c._partSeen?.has('frontWing')) fx.partLost(c, 'front wing', null);
+    if (c.player) flash('Front wing gone: expect understeer', 2.5);
+  }
+}
+function onPartLost(car, part, worldMatrix) {
+  if (!car || !fx) return;
+  (car._partSeen || (car._partSeen = new Set())).add(String(part));
+  fx.partLost(car, part, worldMatrix);
+}
+window.__apexPartLost = onPartLost;
+import('./springs.js').then((m) => { if (typeof m.subscribePartLost === 'function') m.subscribePartLost(onPartLost); }).catch(() => {});
+// Camera: crash cam override, FOV punch, trauma shake (after the gameplay camera is placed)
+function feelCameraOverride() {
+  const cc = feel.crashCam;
+  if (!cc.active || !cc.target) return false;
+  const t = cc.target;
+  cc.look.x += (t.x - cc.look.x) * 0.25; cc.look.z += (t.z - cc.look.z) * 0.25;
+  camera.position.set(cc.pos.x, cc.pos.y, cc.pos.z);
+  camera.lookAt(cc.look.x, 0.8, cc.look.z);
+  const d = Math.hypot(cc.pos.x - t.x, cc.pos.z - t.z);
+  camera.fov = THREE.MathUtils.clamp(2 * Math.atan(7 / Math.max(1, d)) * 180 / Math.PI, 18, 50);
+  return true;
+}
+function feelCamera(c, view, dt) {
+  camera.fov = feel.fov(camera.fov);
+  feel.surface(!!c.kerb, !!c.inGravel, Math.abs(c.v || 0), dt);
+  feel.applyCamera(camera, view);
+}
+// Replay: cut to the crash spot for ~1 s when the replay passes a Big crash (no time change; controls untouched)
+function feelReplayCam() {
+  if (!replay || !replay.playing || reducedMotion || feel.mode !== 'full' || !crashLog.length || !proxies) return;
+  for (const e of crashLog) {
+    const dt = replay.t - e.t;
+    if (dt < -0.15 || dt > 1.1) continue;
+    const p = proxies[e.k]; if (!p) continue;
+    camera.position.set(e.sx, e.sy, e.sz);
+    camera.lookAt(p.x, 0.8, p.z);
+    camera.fov = THREE.MathUtils.clamp(2 * Math.atan(7 / Math.max(1, Math.hypot(e.sx - p.x, e.sz - p.z))) * 180 / Math.PI, 18, 50);
+    camera.updateProjectionMatrix();
+    if (rp.cam) rp.cam.textContent = 'Crash cam';
+    return;
+  }
+}
+// HUD damage diagram: the player's vehicle from above, parts tinted by damage, lost parts outlined
+const dmgDiag = { box: $('dmgmap'), kind: '', key: '', lost: null, t: 0, els: null };
+function feelHud(c) {
+  if (!dmgDiag.box) return;
+  if (performance.now() < dmgDiag.t) return;
+  dmgDiag.t = performance.now() + 120;
+  const kind = DIAGRAM_PARTS[c.kind] ? c.kind : 'car';
+  if (kind !== dmgDiag.kind) {
+    dmgDiag.kind = kind; dmgDiag.key = '';
+    dmgDiag.box.innerHTML = diagramSvg(kind);
+    dmgDiag.els = [...dmgDiag.box.querySelectorAll('[data-p]')];
+  }
+  // repairs (Arcade lap fix) scale the diagram down with the overall damage
+  const P = c._feelParts || (c._feelParts = {});
+  const d = c.damage || 0;
+  if (d < (c._feelDmg || 0) - 1e-6) { const f = (c._feelDmg || 0) > 0 ? d / c._feelDmg : 0; for (const k in P) if (!k.startsWith('lost:')) P[k] *= f; if (!(c.wingDamage >= 0.9)) delete P['lost:nose']; }
+  c._feelDmg = d;
+  let key = '', worst = 0;
+  for (const el of dmgDiag.els) {
+    const p = el.dataset.p;
+    let lvl = Math.max(P[p] || 0, partLevel(c, p));
+    if (p === 'nose') lvl = Math.max(lvl, c.wingDamage || 0);
+    if (p === 'floor' || p === 'body' || p === 'cab') lvl = Math.max(lvl, d * 0.8);
+    const lost = !!P['lost:' + p] || (p === 'nose' && (c.wingDamage || 0) >= 0.9) || partIsLost(c, p);
+    const st = partStyle(lvl, lost);
+    key += st[0];
+    worst = Math.max(worst, lost ? 1 : lvl);
+    if (el.getAttribute('class') !== st) el.setAttribute('class', st);
+  }
+  if (key !== dmgDiag.key) { dmgDiag.key = key; dmgDiag.box.classList.toggle('hurt', worst >= 0.12); }
+}
+// physics-side part health if WP-A provides it: c.partDamage[name] (0..1) or c.parts[name].health (1 = fine)
+function partLevel(c, p) {
+  const pd = c.partDamage; if (pd && pd[p] != null) return +pd[p] || 0;
+  const pp = c.parts?.[p]; if (pp && pp.health != null) return 1 - pp.health;
+  return 0;
+}
+function partIsLost(c, p) { const pp = c.parts?.[p]; return !!(pp && (pp.lost || pp.detached)); }
+// ======================= end FEEL =======================
 
 // ======================= HUD: position tower, revs (any grid size) =======================
 // Interval timing: the track is cut into SPLITS pieces a lap; a car's gap is how long after the first car
@@ -736,6 +897,7 @@ function replayFrame(real) {
   cars.forEach((c, k) => c.updMesh(meshes[k], proxies[k]));
   const info = replay.camera(camera, proxies, meshes, real);
   replayFocus = info.target;
+  feelReplayCam();   // FEEL: cut to the crash spot as the replay passes a Big crash
   rpUiT -= real;
   if (rpUiT <= 0) {
     rpUiT = 0.1;
@@ -914,6 +1076,7 @@ el.modeSel.addEventListener('change', champMenu);
 // ---------- keys, buttons ----------
 function handleKeys() {
   const p = takePressed();
+  if (p.size && feel.crashCam.active) feel.crashCam.skip();   // FEEL: any input skips the crash cam
   if (state === 'replay') { replayKeys(p); return; }
   // Enter starts a race, unless a button, slider or select has focus (Enter is then that control's own action)
   const ae = document.activeElement, onCtl = !!ae?.matches?.('button, select, summary, [role="slider"], input');
@@ -978,7 +1141,8 @@ function frame(now) {
   last = now;
   handleKeys();
   if (!paused) {
-    acc += real * TIME_SCALE;
+    feel.update(real);                               // FEEL
+    acc += real * TIME_SCALE * feel.simScale;          // FEEL: hit-stop / slow-mo (fixed sim step either way)
     let steps = 0;
     while (acc >= STEP && steps < 240 * TIME_SCALE) { update(STEP); acc -= STEP; steps++; }
   }
@@ -999,7 +1163,7 @@ function frame(now) {
   }
   if (state === 'menu') menuPreviewTick(real);
   ghostFrame();
-  if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE); }
+  if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE * feel.fxScale); }
   {
     // the crowd jumps for the start lights, the first laps and the finish
     let e = 0.25;
@@ -1101,4 +1265,12 @@ window.__apex = {
   get commentary() { return commentary.log; },
   setCommentary: (m) => cmtUI.setMode(m),
   get commentaryMode() { return cmtUI.mode; },
+  // FEEL: impact feedback state, effects counts, and a forced impact on the player for screenshots/tests
+  get feel() { const f = feel; return { mode: f.mode, trauma: f.trauma.t, shake: f.trauma.shake, simScale: f.simScale, fxScale: f.fxScale, fov: f.fovPunch.value, hitStop: f.hitStop.active, hitStops: f.hitStop.count, hitStopMs: f.hitStop.totalMs, crashCam: f.crashCam.active, stats: { ...f.stats }, crashes: crashLog.length }; },
+  get fx() { return fx.stats(); },
+  setFeel: (m) => { feel.setMode(m); if (shakeSel) shakeSel.value = feel.mode; },
+  impact: (o = {}) => { const c = o.car != null ? cars[o.car] : player; if (!c) return null; c.impact = { strength: (o.vn ?? 20) / 30, x: c.x + Math.cos(c.h) * 2.2, z: c.z + Math.sin(c.h) * 2.2, kind: o.kind || 'wall', ...o }; return c.impact; },
+  partLost: (part) => player && onPartLost(player, part || 'front wing', null),
+  tyreSpots: () => (world.feel?.tyres?.spots || []).map((s) => s.slice()),
+  surfaceAt: (k, side) => world.feel?.surfaceAt?.(k, side),
 };

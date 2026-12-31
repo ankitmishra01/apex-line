@@ -76,8 +76,16 @@
   #speedbox { text-align: right; }
   #speed { font-family: var(--num); font-size: 56px; font-weight: 700; line-height: .86; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
   #speedbox .label { display: block; margin-top: 2px; }
-  #damage { position: fixed; bottom: 126px; right: 16px; color: var(--amber); font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  #damage { position: fixed; bottom: 134px; right: 66px; color: var(--amber); font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
   #damage.bad { color: var(--bad); }
+  /* FEEL: damage diagram (src/feel.js), the player's vehicle from above; parts tinted by damage, lost parts dashed */
+  #dmgmap { right: 14px; bottom: 128px; width: 30px; height: 54px; padding: 7px 9px; opacity: .72; }
+  #dmgmap.hurt { opacity: 1; }
+  #dmgmap svg { display: block; width: 100%; height: 100%; }
+  #dmgmap [data-p] { fill: rgba(238, 241, 244, .42); }
+  #dmgmap [data-p].hurt { fill: var(--amber); }
+  #dmgmap [data-p].bad { fill: var(--bad); }
+  #dmgmap [data-p].lost { fill: none; stroke: var(--bad); stroke-width: 1.2; stroke-dasharray: 2 1.6; }
   #bl { left: 14px; bottom: 14px; padding: 6px; }
   #map { display: block; }
   #keys { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); font-size: 12px; color: var(--graphite); white-space: nowrap;
@@ -225,6 +233,7 @@
     #bl { left: auto; right: 8px; bottom: 100px; padding: 3px; }
     #map { width: 140px; height: auto; }
     #damage { bottom: auto; top: 104px; right: 10px; font-size: 12px; }
+    #dmgmap { display: none; }
     #keys { display: none; }
     #ammo { bottom: 8px; font-size: 14px; padding: 3px 8px; } #ammo .bars i { width: 3px; height: 11px; } #ammo small { display: none; }
     #item { top: 8px; font-size: 14px; padding: 3px 10px; } #item .ic { font-size: 20px; } #item small { display: none; }
@@ -307,7 +316,7 @@
 
   /* HUD with touch controls: speed to the bottom centre (between the stick and the pedals), map top right under
      Cam/Reset/Pause on tall screens; on short (phone landscape) screens the map takes the running order's place */
-  body.touch #keys, body.touch #place, body.touch #dbg { display: none; }
+  body.touch #keys, body.touch #place, body.touch #dbg, body.touch #dmgmap { display: none; }
   body.touch #br { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; width: 176px; padding: 7px 10px; }
   body.touch #ammo { bottom: 92px; } body.touch #ammo small { display: none; }
   body.touch #damage { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; white-space: nowrap; }
@@ -362,6 +371,7 @@
   <div id="ammo" class="hidden"></div>
   <div id="feed"></div>
   <div id="damage"></div>
+  <div class="box" id="dmgmap" aria-hidden="true"></div>
   <div id="wx"></div>
   <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, R resets, P pauses, M toggles sound, V toggles captions</div>
   <div id="touch" aria-hidden="true">
@@ -424,6 +434,7 @@
         <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
         <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option><option value="tt">None (time trial)</option></select></label>
         <label>Commentary <select id="commentary"><option value="voice">Captions + voice</option><option value="captions" selected>Captions only</option><option value="off">Off</option></select></label>
+        <label>Camera shake <select id="shake"><option value="full" selected>Full</option><option value="calm">Reduced</option><option value="off">Off</option></select></label>
         <label>Ghost <select id="ghost"><option value="best" selected>Best lap</option><option value="off">Off</option></select></label>
       </div>
       <div class="go">
