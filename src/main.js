@@ -19,6 +19,8 @@ import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
 import { readInput, takePressed } from './input.js';
 import { Engine, gearAndRpm } from './audio.js';
+import { Recorder, ghostKey, loadGhost, saveGhostIfBest, sampleGhost, ghostTimeAt, ghostify, ghostBytes } from './ghost.js';
+import { newSeason, applyResult, standings, saveSeason, loadSeason, seasonDone, nextCircuit, pointsTable } from './championship.js';
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
@@ -190,7 +192,9 @@ let camMode = 'chase', paused = false, difficulty = 0.96;
 function resetRace() {
   for (const m of meshes) scene.remove(m);
   cars = []; meshes = []; finishOrder = [];
+  const timeTrial = el.diffSel?.value === 'tt' && el.modeSel?.value !== 'championship';   // Rivals: None
   DRIVERS.forEach((d, k) => {
+    if (timeTrial && !d.player) return;
     const i = (T.n - Math.round((10 + k * 8) / T.ds)) % T.n;
     const kind = el.vehicleSel?.value === 'bike' ? 'bike' : 'car';
     const c = makeCar(T, i, k % 2 ? 3.5 : -3.5, kind);
@@ -220,10 +224,12 @@ function resetRace() {
   raceT = 0;
   world.lights.forEach(setLight(false));
   el.lights.forEach((l) => l.classList.remove('on'));
+  ghostReset();
 }
 const setLight = (on) => (m) => { m.color.set(on ? 0xff1a1a : 0x330000); m.emissive.set(on ? 0xff0000 : 0x000000); };
 
 function startCountdown() {
+  champPrepare();   // championship: picks the round's circuit, vehicle and laps (no-op in other modes)
   totalLaps = +el.lapsSel.value || 3;
   difficulty = +el.diffSel.value || 0.96;
   timeMode = el.timeSel.value;
@@ -258,6 +264,7 @@ function updateLaps(c) {
         if (!r || c.lastLap < r) localStorage.setItem(recordKey, c.lastLap);
       }
     }
+    if (c.player) ghostLap(c);   // ghost: save the lap if it is the best, start recording the next
     c.lapStart = raceT;
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
@@ -311,6 +318,7 @@ function update(dt) {
     updateLaps(c);
   }
   collideCars(cars, dt);
+  ghostRecord();
   if (arcade && state === 'race') {
     arcade.update(dt, cars, raceT);
     for (const c of cars) if ((!c.player || AUTO) && !c.finished && aiItemDecision(c, cars, T, arcade)) arcade.use(c);
@@ -347,6 +355,7 @@ function showResults() {
     else gap = `on lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}`;
     return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}</td>${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
   }).join('');
+  champResults(order);
   el.results.classList.remove('hidden');
   showRecord();
 }
@@ -434,6 +443,143 @@ function updateHud() {
   }
 }
 
+// ================= GHOST: best-lap ghost car (src/ghost.js) =================
+// Records the player's pose at 20 Hz each lap, saves the lap when it beats the stored ghost for this
+// circuit + vehicle + rules, and plays the best lap back as a see-through copy from each crossing of the line.
+// The ghost is only a mesh: it is never in `cars`, so physics, AI, items and guns ignore it.
+const gEl = { sel: $('ghost'), row: $('gd-row'), delta: $('gdelta') };
+const ghost = { rec: null, best: null, mesh: null, shown: true, dText: null, dClass: null, pose: {}, key: '', kind: 'car', recording: false, saved: 0, lastBytes: 0 };
+const ghostStore = (() => { try { return localStorage; } catch { return null; } })();
+try { const g = ghostStore?.getItem('apex-line-ghost-setting'); if (g && gEl.sel) gEl.sel.value = g; } catch {}
+gEl.sel?.addEventListener('change', () => { try { ghostStore?.setItem('apex-line-ghost-setting', gEl.sel.value); } catch {} });
+const ghostWanted = () => gEl.sel?.value !== 'off';
+function ghostDropMesh() {
+  if (!ghost.mesh) return;
+  ghost.mesh.parent?.remove(ghost.mesh);
+  for (const m of ghost.mesh.userData.ghostMats || []) m.dispose();   // the geometry is shared: leave it
+  ghost.mesh = null;
+}
+function ghostBuildMesh() {   // built before the race (not at the line) so the first crossing doesn't hitch
+  if (ghost.mesh || !player) return;
+  ghost.mesh = ghostify(THREE, ghost.kind === 'bike' ? buildBikeMesh(player.livery) : buildCarMesh(player.livery));
+  ghost.mesh.visible = false;
+  scene.add(ghost.mesh);
+}
+function ghostReset() {
+  ghostDropMesh();
+  ghost.kind = player?.kind === 'bike' ? 'bike' : 'car';
+  ghost.key = ghostKey(circuit.id, ghost.kind, arcadeOn ? 'arcade' : 'gp');
+  ghost.rec = new Recorder(ghost.kind, T.L);
+  ghost.best = ghostStore ? loadGhost(ghostStore, ghost.key) : null;
+  ghost.recording = false;
+  ghost.shown = true; ghost.dText = null; ghost.dClass = null;
+  if (ghost.best && ghostWanted()) ghostBuildMesh();
+}
+function ghostLap(c) {
+  if (c.finished) { ghost.recording = false; return; }        // cool-down laps after the flag don't count
+  if (c.laps >= 1 && isFinite(c.lastLap) && ghost.rec.frames.length > 20 && ghostStore && (!AUTO || params.has('ghostauto'))) {   // computer-driven laps aren't yours (?ghostauto: test override)
+    const r = saveGhostIfBest(ghostStore, ghost.key, ghost.rec.finish(c.lastLap));
+    ghost.lastBytes = r.bytes;
+    if (r.saved) { ghost.best = loadGhost(ghostStore, ghost.key); ghost.saved++; if (ghostWanted()) ghostBuildMesh(); }   // chase the new best from now on
+  }
+  ghost.rec.reset(); ghost.recording = true;
+}
+function ghostRecord() {
+  if (ghost.recording && player && state === 'race' && !player.finished) ghost.rec.push(raceT - player.lapStart, player);
+}
+function ghostFrame() {
+  const p = player;
+  const live = ghostWanted() && ghost.best && p && state === 'race' && p.laps >= 0 && !p.finished;
+  if (!live) {
+    if (ghost.shown) { ghost.shown = false; if (ghost.mesh) ghost.mesh.visible = false; gEl.row?.classList.add('hidden'); }
+    return;
+  }
+  if (!ghost.shown) { ghost.shown = true; gEl.row?.classList.remove('hidden'); }
+  if (!ghost.mesh) ghostBuildMesh();      // only if Ghost was switched on after the race was set up
+  const elapsed = raceT - p.lapStart;
+  const pose = sampleGhost(ghost.best, elapsed, ghost.pose);
+  ghost.mesh.visible = !!pose;
+  if (pose) { pose.t = raceT; (ghost.kind === 'bike' ? updateBikeMesh : updateCarMesh)(ghost.mesh, pose); }
+  // live delta: your lap time now minus the ghost's time at the same distance round the lap
+  let s = p.s;
+  if (s > T.L * 0.75 && elapsed < ghost.best.time * 0.3) s -= T.L;
+  const tg = ghostTimeAt(ghost.best, s), d = elapsed - tg;
+  const text = isFinite(d) ? `${d >= 0 ? '+' : '\u2212'}${Math.abs(d).toFixed(2)}` : '--';
+  const cls = !isFinite(d) ? '' : d <= 0 ? 'ahead' : 'behind';
+  if (gEl.delta && text !== ghost.dText) { ghost.dText = text; gEl.delta.textContent = text; }
+  if (gEl.delta && cls !== ghost.dClass) { ghost.dClass = cls; gEl.delta.className = cls; }
+}
+
+// ================= CHAMPIONSHIP: a season of Grand Prix races (src/championship.js) =================
+// Mode "Championship": every circuit in CIRCUITS order (or 4 of them for a short season), Grand Prix rules, points
+// for every finishing position (the table scales with the grid size), saved in localStorage.
+const cEl = { box: $('champ'), status: $('champ-status'), len: $('champ-len'), cont: $('champ-continue'), fresh: $('champ-new'), results: $('champ-results'), next: $('champ-next'), again: $('again') };
+let season = (() => { try { return loadSeason(localStorage, CIRCUITS.map((c) => c.id)); } catch { return null; } })();
+let champRace = false, champApplied = false;
+if (cEl.len?.options[0]) cEl.len.options[0].textContent = `Full season: ${CIRCUITS.length} races`;
+const champOn = () => el.modeSel.value === 'championship';
+const champStore = (s) => { try { saveSeason(localStorage, s); } catch {} };
+const cName = (id) => CIRCUITS.find((c) => c.id === id)?.name || id;
+const hex = (n) => '#' + (n >>> 0).toString(16).padStart(6, '0');
+const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+function champMenu() {
+  if (!cEl.box) return;
+  cEl.box.classList.toggle('hidden', !champOn());
+  if (!champOn()) return;
+  const going = season && !seasonDone(season);
+  cEl.cont.classList.toggle('hidden', !going);
+  if (going) {
+    const tab = standings(season), me = tab.findIndex((d) => d.player);
+    cEl.status.textContent = `Round ${season.round + 1} of ${season.order.length} · next: ${cName(nextCircuit(season))} · ` +
+      `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${season.vehicle === 'bike' ? 'Superbikes' : 'Single-seaters'}, ${season.laps} laps`;
+  } else if (season) {
+    cEl.status.textContent = `Last season's champion: ${standings(season)[0].name}. Start a new season.`;
+  } else cEl.status.textContent = 'Race every circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
+}
+function champNew() {
+  const diff = +el.diffSel.value;
+  season = newSeason({
+    circuits: CIRCUITS.map((c) => c.id), drivers: DRIVERS.map((d) => ({ name: d.name, color: d.livery.main, player: !!d.player })),
+    short: cEl.len?.value === 'short', vehicle: el.vehicleSel.value === 'bike' ? 'bike' : 'car',
+    laps: +el.lapsSel.value || 3, difficulty: diff > 0 ? diff : 0.96,
+  });
+  champStore(season);
+  champMenu();
+}
+function champPrepare() {
+  champRace = false;
+  if (!champOn()) return;
+  if (!season || seasonDone(season)) champNew();
+  el.circuitSel.value = nextCircuit(season);
+  el.vehicleSel.value = season.vehicle;
+  el.lapsSel.value = String(season.laps);
+  if (!el.lapsSel.value) el.lapsSel.value = '3';
+  el.diffSel.value = String(season.difficulty);
+  if (!el.diffSel.value) el.diffSel.value = '0.96';
+  champRace = true; champApplied = false;
+}
+function champResults(order) {
+  if (!cEl.results) return;
+  cEl.results.innerHTML = '';
+  cEl.next.classList.toggle('hidden', !champRace);
+  cEl.again.classList.toggle('hidden', champRace);
+  if (!champRace || !season) return;
+  let scored = {};
+  if (!champApplied) { scored = applyResult(season, order.map((c) => c.name)); champApplied = true; champStore(season); }
+  const tab = standings(season), done = seasonDone(season);
+  cEl.results.innerHTML = `<h2>${done ? 'Final standings' : `Standings after round ${season.round} of ${season.order.length}`}</h2>` +
+    (done ? `<div class="champion">Champion: ${esc(tab[0].name)}${tab[0].player ? ' (you!)' : ''}</div>` : '') +
+    `<table><tbody><tr class="head"><td></td><td>Driver</td><td>Points</td><td>Wins</td><td>This race</td></tr>` +
+    tab.map((d, k) => `<tr class="${d.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:${hex(d.color)}"></span>${esc(d.name)}</td>` +
+      `<td>${d.points}</td><td>${d.wins}</td><td>${scored[d.name] ? '+' + scored[d.name] : ''}</td></tr>`).join('') +
+    `</tbody></table><div class="foot">Points: ${pointsTable(order.length).join('-')}</div>`;
+  cEl.next.textContent = done ? 'New season' : `Next race: ${cName(nextCircuit(season))}`;
+}
+cEl.next?.addEventListener('click', startCountdown);   // champPrepare starts a new season if this one is over
+cEl.cont?.addEventListener('click', startCountdown);
+cEl.fresh?.addEventListener('click', () => { champNew(); startCountdown(); });
+el.modeSel.addEventListener('change', champMenu);
+
 // ---------- keys, buttons ----------
 function handleKeys() {
   const p = takePressed();
@@ -452,6 +598,7 @@ function handleKeys() {
 $('start').addEventListener('click', startCountdown);
 $('again').addEventListener('click', startCountdown);
 $('to-menu').addEventListener('click', () => {
+  champMenu();
   state = 'menu'; el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
 });
 $('resume').addEventListener('click', () => { paused = false; el.pause.classList.add('hidden'); });
@@ -462,6 +609,7 @@ const savedCircuit = params.get('circuit') || (() => { try { return localStorage
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
 if (params.get('time')) el.timeSel.value = params.get('time');
 if (params.get('mode')) el.modeSel.value = params.get('mode');
+champMenu();
 if (params.get('vehicle')) el.vehicleSel.value = params.get('vehicle');
 if (params.get('weather') && el.weatherSel) el.weatherSel.value = params.get('weather');
 el.vehicleSel.addEventListener('change', () => { if (state === 'menu') resetRace(); });
@@ -502,6 +650,7 @@ function frame(now) {
     updateCamera(real);
     updateHud();
   }
+  ghostFrame();
   if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE); }
   {
     // the crowd jumps for the start lights, the first laps and the finish
@@ -585,4 +734,10 @@ window.__apex = {
   get weather() { return weather; },
   get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
+  // ghost + championship
+  get ghost() { return { has: !!ghost.best, time: ghost.best?.time, frames: ghost.best?.frames.length, key: ghost.key, visible: !!ghost.mesh?.visible, delta: gEl.delta?.textContent, deltaClass: gEl.delta?.className, saved: ghost.saved, lastBytes: ghost.lastBytes, storeBytes: ghostStore ? ghostBytes(ghostStore) : 0, recording: ghost.recording, recFrames: ghost.rec?.frames.length }; },
+  get ghostMesh() { return ghost.mesh; },
+  setGhost: (v) => { if (gEl.sel) gEl.sel.value = v; },
+  get season() { return season; },
+  newSeason: () => champNew(),
 };

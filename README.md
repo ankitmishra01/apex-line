@@ -6,6 +6,25 @@ A 3D open-wheel racing game in your browser. Race five computer drivers on eight
 
 Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com/claude-code). There's no install, no build step and no tracking, and the game is silent unless you press M.
 
+## Championship
+
+Pick **Championship** in the Mode menu to race a season: every circuit in a fixed order (or a short
+season of four spread through the calendar), under Grand Prix rules. Every finishing position scores: 10-8-6-5-4-3 with six starters,
+and 25-18-15-12-10-8-6-4-2-1 for the top ten on a grid of ten or more (the table scales with the grid).
+After each race the results screen shows the season standings (points and wins) and a **Next race** button;
+after the last race it crowns the champion. The season is saved in your browser, so **Continue season**
+picks it up after a reload; **New season** starts again. The vehicle and lap count are fixed for the season.
+
+## Ghost car
+
+Every lap you drive is recorded. When a lap beats your best for that circuit, vehicle and rules (Arcade or
+Grand Prix/Championship), it's saved in the browser, and from then on a see-through copy of your car (or bike)
+drives that lap alongside you, starting each time you cross the line. It doesn't collide with anything and the
+computer drivers, items and guns ignore it. Next to the lap times the HUD shows how far ahead (green, −0.31)
+or behind (red, +0.42) you are against the ghost at the same point of the lap. Set **Ghost: Off** in the menu
+to hide it. For a quiet run, set **Rivals: None (time trial)** to race alone. Ghosts are compact (about
+12-17 KB a lap); all of them together are kept under about 200 KB, dropping the oldest first.
+
 ## Vehicles
 
 Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
@@ -71,7 +90,7 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | M | Engine sound on/off (silent by default) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 
-Your best lap on each circuit is saved in the browser.
+Your best lap on each circuit is saved in the browser, along with a ghost of it.
 
 ## Run it yourself
 
@@ -106,13 +125,15 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
+| `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
+| `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 
@@ -122,6 +143,7 @@ node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
+node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 
