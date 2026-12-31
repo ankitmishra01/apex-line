@@ -237,9 +237,10 @@ function spokeBlurTexture() {
   return SPOKE_BLUR;
 }
 
-// The race number: derived from the livery, not tied to anyone.
+// The race number: livery.number if given (unique per driver), else derived from the livery colours.
 const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
 function raceNumber(livery) {
+  if (livery.number) return livery.number;
   const h = ((livery.main * 2654435761) ^ (livery.accent * 40503) ^ (livery.helmet || 0)) >>> 0;
   return NUMBERS[h % NUMBERS.length];
 }
