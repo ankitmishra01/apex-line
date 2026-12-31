@@ -210,7 +210,7 @@
   <div id="feed"></div>
   <div id="damage"></div>
   <div id="wx"></div>
-  <div id="keys">Arrows / WASD drive · Space brake · F fire · X item · C camera · R reset · P pause · M sound on/off</div>
+  <div id="keys">Arrows / WASD drive · Space brake · F fire · X item · C camera · R reset · P pause · M sound on/off · V captions</div>
   <div id="touch" aria-hidden="true">
     <div id="stick"><div class="ring"></div><div id="knob"></div><small>Drag to steer</small></div>
     <div class="tb" id="t-gas" data-hold="throttle">GAS</div>
@@ -239,6 +239,7 @@
       <label>Circuit <select id="circuit"></select></label>
       <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
       <label>Weather <select id="weather"><option value="changeable" selected>Changeable: rain may come</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
+      <label>Commentary <select id="commentary"><option value="voice">Captions + voice</option><option value="captions" selected>Captions only</option><option value="off">Off</option></select></label>
       <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     </div>
     <div id="champ" class="hidden">
@@ -255,6 +256,7 @@
       <b>X / Shift</b><span>Arcade: use your item (drive through the glowing drones to get one)</span>
       <b>C</b><span>Chase or cockpit camera</span>
       <b>R · P · M</b><span>Reset to track · Pause · Engine sound on/off (off by default)</span>
+      <b>V</b><span>Commentary captions on/off. The voice (Commentary menu) only speaks when sound is on</span>
       <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
       <b>Touch</b><span>Drag on the left half to steer; Gas and Brake on the right. Arcade adds Fire and Item. Cam, Reset and Pause sit top right</span>
     </div>

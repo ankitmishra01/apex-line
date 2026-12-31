@@ -1,0 +1,1274 @@
+// Live race commentary: a two-person booth of made-up commentators who react to what is
+// actually happening in the race. Pure logic first (no DOM, runs in Node tests), then a small
+// browser-only UI: a lower-third caption and optional speech through the browser's own
+// speechSynthesis (no downloads, nothing sent anywhere). The game stays silent by default:
+// the voice only speaks when sound is on (M) AND the menu says "Captions + voice".
+//
+// How it is wired: main.js calls commentary.reset() when a race is set up, commentary.update()
+// every physics step, and forwards Arcade events to commentary.event(). Everything else
+// (positions, passes, battles, laps, spins, damage, weather) is read straight off the car and
+// weather state, so the rest of the game does not need to know the booth exists.
+
+// ---------------------------------------------------------------------------------------------
+// The booth (original characters)
+export const CREW = {
+  lead: { id: 'lead', name: 'Callum Reade', role: 'Commentary' },
+  colour: { id: 'colour', name: 'Marisol Vey', role: 'Analysis' },
+};
+
+// Tiny event bus, so other modules can talk to the booth (or listen to it) without imports.
+export function createBus() {
+  const subs = new Map();
+  return {
+    on(type, fn) { if (!subs.has(type)) subs.set(type, new Set()); subs.get(type).add(fn); return () => subs.get(type)?.delete(fn); },
+    emit(type, data) { for (const fn of subs.get(type) || []) { try { fn(data); } catch { /* never break the race */ } } for (const fn of subs.get('*') || []) { try { fn(type, data); } catch {} } },
+  };
+}
+export const bus = createBus();
+
+// ---------------------------------------------------------------------------------------------
+// Line banks. {A} subject, {B} other car, {C} third car, {where} a place on the circuit,
+// {pos} "P3", {posw} "third", {gap} seconds, {lap}/{laps}/{left}, {circuit}, {region}, {time},
+// {n}, {nth}, {rankw}, {item}, {field} cars/bikes, {colA}/{colB} livery colour.
+// Banks starting "c_" belong to the colour analyst; everything else is the lead voice.
+// Player banks speak to the player as "you".
+const B = {
+  intro: [
+    'Welcome to {circuit}. {n} {field} on the grid, {laps} to run, and the lights are about to come on.',
+    'We are set at {circuit}, {region}. {pole} starts from pole. Here we go.',
+    '{n} {field}, {laps}, one {circuit}. Grid is formed up.',
+    'Good to have you with us at {circuit}. {pole} has the best seat in the house.',
+    'Everyone settled on the grid at {circuit}. {laps} of racing ahead of us.',
+  ],
+  intro_wet: [
+    '{circuit} is soaking wet. {n} {field}, {laps}, and not much grip anywhere.',
+    'Spray everywhere on the grid at {circuit}. This could be chaos.',
+    'A wet one at {circuit}. {pole} on pole, but pole means less in the rain.',
+  ],
+  intro_night: [
+    'Under the lights at {circuit}. {n} {field}, {laps} to go.',
+    'Night racing at {circuit}, and the floodlights are blazing. {pole} on pole.',
+  ],
+  lights: [
+    'Lights out and away we go!',
+    'And it is lights out at {circuit}!',
+    'Five reds... and they are gone!',
+    'Lights out! Here comes the charge to {t1}!',
+    'They are away! Racing at {circuit}!',
+    'Go, go, go! Lights out!',
+  ],
+  start_hold: [
+    '{A} keeps it clean off the line and leads into {t1}.',
+    'Good launch from {A}, still out front.',
+    '{A} converts pole into the lead. Textbook.',
+    'No drama for {A} at the front.',
+    '{A} away cleanly and already pulling a gap.',
+  ],
+  start_steal: [
+    '{A} has beaten {B} off the line! {A} leads!',
+    'Brilliant getaway from {A}, round the outside of {B} and into the lead!',
+    '{B} bogged down and {A} pounces. New leader already!',
+    'What a launch from {A}! Pole-sitter {B} is beaten to {t1}.',
+  ],
+  start_player_up: [
+    'You have launched well there, up to {pos} already!',
+    'Great getaway! {n} gained on the run to {t1}.',
+    'Look at that start! From {gridw} on the grid to {posw}.',
+    'Fantastic reactions! You are up to {pos} before the first corner.',
+  ],
+  start_player_down: [
+    'Slow away for you, down to {pos}.',
+    'Bit of wheelspin there, and you have dropped to {pos}.',
+    'Not the start you wanted. {pos} now.',
+  ],
+  start_player_same: [
+    'A tidy start, and you hold {pos}.',
+    'Holding station in {pos} through the opening corners.',
+    'Steady away, {pos} for now. Patience.',
+  ],
+  c_start: [
+    'The first corner is where races get lost, not won. Nobody wanted to be a hero there.',
+    'You could hear the clutches biting. Proper getaway.',
+    'Grip off the line is all about the first ten metres, and {A} nailed it.',
+    'Clean, sensible stuff. Everyone came through {t1} in one piece.',
+    'Cold tyres, full tanks of adrenaline. Always a nervy first lap.',
+  ],
+  lap1_player_up: [
+    'End of lap one, and you have gained {n} already.',
+    'First lap done: you are {posw}, up from {gridw} on the grid.',
+    'Lap one in the books and you are on the march. {pos}.',
+  ],
+  lap1_player_down: [
+    'A tough opening lap: {n} lost, {pos} now.',
+    'Lap one done and you have slipped back to {pos}. Plenty of time.',
+  ],
+  lap1_player_same: [
+    'One lap gone, and you are still {posw}. Time to get to work.',
+    'End of lap one, holding {pos}.',
+  ],
+  c_lap1_mover: [
+    'Biggest winner on lap one? {A}. Up {n} already.',
+    'Keep an eye on {A}: {n} gained since the lights went out.',
+    '{A} has made up {n} on that opening lap. Superb.',
+  ],
+  pass: [
+    '{A} goes past {B} {where}!',
+    'And {A} is through on {B} {where}.',
+    '{A} dives down the inside of {B} {where}. That is {posw}.',
+    '{B} cannot hold off {A}. {A} takes {pos} {where}.',
+    'Lovely move from {A}, around {B} {where}.',
+    'There it is! {A} past {B} {where} for {pos}.',
+    '{A} gets the run on {B} and makes it stick {where}.',
+    '{B} leaves the door open and {A} is straight through {where}.',
+    '{A} up to {pos}! {B} had no answer {where}.',
+    'Late on the brakes, {A}, and past {B} {where}.',
+    '{A} slices past {B} {where}. Up into {pos}.',
+    'Down goes {B}, up comes {A}. {pos} changes hands {where}.',
+    '{A} through on {B} {where}. Neat and tidy.',
+    'Side by side... and {A} has it! Past {B} {where}.',
+  ],
+  pass_again: [
+    '{A} again! That is {A}\'s {nth} overtake this lap, now past {B}.',
+    '{A} is on a charge: past {B}, the {nth} pass this lap.',
+    'Another one for {A}! {B} goes, that is {nth} this lap.',
+    '{A} picks off {B} as well, the {nth} move this lap, and up to {pos}.',
+  ],
+  pass_trouble: [
+    '{B} is still gathering it up and {A} takes full advantage {where}.',
+    '{A} picks up the pieces and nips past a wounded {B}.',
+    'One driver\'s misfortune: {A} sails past the stricken {B} {where}.',
+  ],
+  lead_change: [
+    'New leader! {A} takes the lead from {B} {where}!',
+    '{A} into the lead! {B} is demoted to second!',
+    'Change at the front! {A} past {B} {where} for the lead!',
+    'And {A} leads the race! What a move on {B}!',
+    'It is {A} in front now! {B} could not hold on {where}.',
+    '{A} has done it, through on {B} for P1 {where}!',
+    'We have a new race leader: {A}, past {B} {where}!',
+    'The lead changes hands! {A} gets {B} {where}!',
+  ],
+  lead_back: [
+    'And {A} takes it straight back! {B} only led for a moment.',
+    'They swap again! {A} is back in front {where}!',
+    'Back and forth at the front: {A} retakes the lead from {B} {where}!',
+    '{A} hits straight back! The lead is {A}\'s again.',
+  ],
+  c_lead_back: [
+    'This is a proper duel. Neither of them will settle for second.',
+    'Pass, re-pass. This is what we came for.',
+    '{B} got the move done and then left the door open on the very next straight.',
+  ],
+  c_lead_change: [
+    'That had been coming. {A} was quicker everywhere.',
+    '{B} will be kicking themselves, that door was wide open.',
+    'Proper racecraft. {A} set that up a full corner earlier.',
+    'Now {A} has to defend, and that is a different job altogether.',
+    '{B} is not done yet. Watch the gap on the next straight.',
+    'Bold, but fair. You leave a car\'s width, you get a clean pass.',
+    'That is lead change number {n} today. What a race.',
+  ],
+  player_pass: [
+    'You are through on {B} {where}! Up to {pos}!',
+    'And you have done {B} {where}. That is {pos}!',
+    'Brilliant move on {B} {where}, you are now {posw}!',
+    'Past {B}! Up to {pos} {where}.',
+    'You have found a way past {B} {where}. Lovely!',
+    'Down the inside of {B} {where}, and it sticks! {pos}.',
+    'Great exit, great move: {B} dispatched {where}. {pos}.',
+    '{B} is in your mirrors now! {pos} {where}.',
+  ],
+  player_pass_multi: [
+    'Two in one go! You are up to {pos}!',
+    'You have picked off {n} cars there. Into {pos}!',
+    'A double move! {pos} now, and still climbing.',
+  ],
+  player_lead: [
+    'You are leading the race! Past {B} {where}!',
+    'Into the lead! {B} is powerless {where}!',
+    'P1! You have taken the lead from {B} {where}!',
+    'You are in front! What a move on {B}!',
+  ],
+  player_passed: [
+    '{A} gets you {where}. Down to {pos}.',
+    'You lose a place to {A} {where}.',
+    '{A} is through on you {where}, that is {pos} now.',
+    'Ah, {A} slips past you {where}.',
+    '{A} had the run on you there. You drop to {pos}.',
+    '{A} sneaks up the inside {where}. {pos} for you.',
+  ],
+  player_lost_lead: [
+    '{A} takes the lead from you {where}!',
+    'You have lost the lead! {A} gets by {where}.',
+    '{A} snatches P1 from you {where}! Fight back!',
+  ],
+  c_player_pass: [
+    'That is how you do it. Patient on the exit, decisive on the brakes.',
+    'You set that one up beautifully.',
+    'Nice. Kept it tight, no way back for {B}.',
+    '{B} will not enjoy watching that replay.',
+    'That is {n} made up since the start now.',
+    'Commitment. That is what passes look like.',
+  ],
+  c_player_passed: [
+    'Do not panic. Get a good exit and the tow will bring you back.',
+    '{A} was simply faster there. Regroup and go again.',
+    'You covered the inside and {A} went round the outside. It happens.',
+    'Stay with {A}. The next straight is your chance.',
+  ],
+  battle: [
+    '{A} and {B} nose to tail, only {gap} seconds apart.',
+    'Look at this scrap for {pos}: {B} all over the back of {A}.',
+    '{B} is right in {A}\'s mirrors. {gap} seconds between them.',
+    'Great battle brewing for {pos}. {A} leads {B} by {gap}.',
+    '{A} is under real pressure from {B} now.',
+    '{B} hunting down {A}: just {gap} seconds in it.',
+    'Tight one for {pos}: {A} ahead, {B} sniffing for a gap.',
+  ],
+  battle_lead: [
+    'Fight for the lead! {B} is {gap} seconds behind {A}.',
+    '{A} leads, but {B} is right there, {gap} seconds back.',
+    'The lead is under threat: {B} glued to the gearbox of {A}.',
+    'Nothing in it at the front. {A} from {B}, {gap} seconds.',
+  ],
+  battle_you_ahead: [
+    '{B} is right on your tail, {gap} seconds back.',
+    'Watch your mirrors, {B} is all over you.',
+    'You are defending {pos} from {B}. {gap} seconds in it.',
+    '{B} wants your {pos}. Keep it tight into the corners.',
+  ],
+  battle_you_behind: [
+    'You are right with {A} now, {gap} seconds back.',
+    '{A} is in range! Look for the tow.',
+    'Closing on {A} for {pos}. {gap} seconds.',
+    'You have caught {A}! Now find a way by.',
+  ],
+  c_battle: [
+    '{B} needs a better exit out of the last corner to get alongside.',
+    'Two drivers who never give an inch. Watch this.',
+    'Dirty air costs grip in the corners. {B} has to be patient.',
+    'This could go on for laps.',
+    'The one behind always looks quicker. Doing something about it is the hard part.',
+  ],
+  spin: [
+    '{A} has spun {where}!',
+    'Oh, {A} is round! Spin {where}.',
+    'Big moment for {A}, facing the wrong way {where}.',
+    '{A} loses it {where} and spins!',
+    'Trouble for {A}! Round {where}.',
+  ],
+  spin_wet: [
+    '{A} spins {where}. The grip just is not there in these conditions.',
+    'Aquaplaning! {A} is round {where}.',
+    '{A} caught out by the wet {where}. Spun!',
+  ],
+  spin_you: [
+    'You have spun {where}!',
+    'Round you go {where}. Get it pointed the right way!',
+    'Oh no, a spin for you {where}.',
+  ],
+  c_spin: [
+    'Too much throttle on the exit. Easy to do.',
+    'Once the rear goes at that speed, you are a passenger.',
+    'That has cost a handful of seconds, maybe more.',
+    'Cold, wet or tired tyres: one of those caught {A} out.',
+  ],
+  contact: [
+    'Contact! {A} and {B} touch {where}.',
+    'Wheel to wheel and they have banged together, {A} and {B}!',
+    '{A} and {B} make contact {where}!',
+    'A bump between {A} and {B} {where}. Both carry on.',
+  ],
+  contact_you: [
+    'Contact! You and {B} touch {where}.',
+    'You have banged wheels with {B}!',
+    'Bump! You and {B} {where}.',
+  ],
+  wall: [
+    '{A} clips the barrier {where}!',
+    '{A} finds the wall {where}. That will hurt.',
+    'Into the barrier for {A} {where}!',
+  ],
+  wall_you: [
+    'You have hit the wall {where}!',
+    'Ouch. Into the barrier {where}.',
+  ],
+  wing: [
+    '{A} has lost the front wing!',
+    'Front wing gone for {A}, there is carbon all over the track.',
+    '{A} damaged, front wing off. That car will understeer everywhere now.',
+  ],
+  wing_you: [
+    'Your front wing is gone! Expect understeer.',
+    'That is your front wing off. Careful into the slow corners.',
+  ],
+  c_wing: [
+    'Without the front wing the car just will not turn in. Every hairpin is a struggle now.',
+    'Losing that much downforce at the front costs seconds a lap.',
+  ],
+  c_wing_arcade: [
+    'In Arcade the crew patches it at the line. Survive until then.',
+    'They will bolt a new wing on as they cross the line. Just get there.',
+  ],
+  crash_bike: [
+    '{A} is down! Rider thrown off {where}!',
+    'Big crash for {A}! The bike is sliding away {where}.',
+    '{A} high-sides {where} and is off the bike!',
+    'Oh, {A} falls {where}! The rider looks okay.',
+  ],
+  crash_bike_you: [
+    'You are down! Thrown off {where}!',
+    'Off the bike! Hang on, you will be back on in a moment.',
+  ],
+  c_crash_bike: [
+    'The rider is up and running. That is the main thing.',
+    'Lose the front at that lean angle and there is nothing you can do.',
+    'A couple of seconds to remount, and a lot of places gone.',
+  ],
+  hit_cannon: [
+    '{A} lights up {B} with the Pulse Cannon!',
+    'Pulse Cannon hit from {A}, and {B} is shaken!',
+    'Zap! {A} tags {B} with a cannon bolt.',
+    '{B} takes a Pulse Cannon round from {A}!',
+  ],
+  hit_seeker: [
+    'Seeker away from {A}... and it finds {B}!',
+    '{A}\'s missile homes in on {B}. Direct hit!',
+    'Boom! {B} takes a Seeker from {A}.',
+    'Locked on and launched: {A}\'s Seeker nails {B}.',
+  ],
+  hit_oil: [
+    '{B} hits the oil! That is {A}\'s slick.',
+    '{B} is sliding all over {A}\'s oil.',
+    'Oil from {A} catches out {B}!',
+    '{B} through the slick that {A} left behind. Lucky to keep it on the road.',
+  ],
+  hit_mine: [
+    '{B} drives straight over {A}\'s mine! Up in the air!',
+    'Spike Mine! {B} is launched, courtesy of {A}.',
+    'Boom! {A}\'s mine claims {B}.',
+    '{B} never saw {A}\'s mine. Airborne!',
+  ],
+  hit_emp: [
+    'EMP from {A}! {B} is powerless.',
+    '{A} sets off the EMP. {B} is caught in the blast.',
+    'Lights out for {B}\'s electrics! {A} with the EMP.',
+  ],
+  hit_emp_multi: [
+    '{A}\'s EMP knocks out {n} cars at once!',
+    'Massive EMP from {A}, and {n} cars lose power!',
+  ],
+  hit_gun: [
+    '{A} rakes {B} with the twin guns, and {B} spins!',
+    '{A} empties the guns into {B}, and {B} is round!',
+    'Gunfire from {A}, and {B} is spun around!',
+    '{A} peppers {B} until the rear lets go. Spin!',
+  ],
+  hit_by_you: [
+    'Got {B}! Your {item} hits home.',
+    'Direct hit on {B}!',
+    'You have nailed {B} with the {item}!',
+    '{item} from you, and {B} is in trouble!',
+    'Bullseye! {B} feels your {item}.',
+  ],
+  hit_on_you: [
+    'You have been hit! {A}\'s {item}.',
+    '{A} gets you with the {item}!',
+    'Ouch, {item} from {A} catches you.',
+    'You are the target! {A} with the {item}.',
+  ],
+  hit_on_you_hazard: [
+    'You are caught out by the {item}!',
+    'That {item} has got you. Hang on!',
+  ],
+  shield: [
+    '{B}\'s shield soaks up {A}\'s {item}!',
+    'Shield up! {B} shrugs off the {item} from {A}.',
+    'Blocked! {B} was ready for that one.',
+  ],
+  shield_you: [
+    'Your shield took that! Perfect timing.',
+    'Blocked! {A}\'s {item} bounces off your shield.',
+  ],
+  c_hit: [
+    'Arcade rules: nobody is safe in front.',
+    '{B} has taken {nhits} hits this race already.',
+    'That is {A}\'s {nth} hit of the race.',
+    'Timing those items is an art. {A} waited for the perfect moment.',
+    'Hold a shield in reserve and that would never have happened.',
+  ],
+  clouds: [
+    'The clouds are getting darker over {circuit}.',
+    'The sky is turning grey. Rain could be on the way.',
+    'Look at those clouds rolling in. The teams will be watching the radar.',
+  ],
+  rain: [
+    'And here comes the rain! Grip is dropping all round {circuit}.',
+    'Rain is falling! This changes everything.',
+    'Spots on the visors... and now it is properly coming down.',
+    'It is raining at {circuit}! Who adapts quickest?',
+  ],
+  c_rain: [
+    'Brake earlier, be smoother on the throttle. The painted lines will be like ice.',
+    'The kerbs are treacherous when they are wet. Stay off them.',
+    'Patience wins in the wet. Whoever gets greedy goes off.',
+  ],
+  wet_deep: [
+    'Standing water now. Lap times are going up and up.',
+    'The track is properly wet. Grip is way down everywhere.',
+    'Spray everywhere, visibility poor. This is proper wet racing.',
+  ],
+  clearing: [
+    'The rain is easing. A dry line should start to form.',
+    'The shower is passing. Now it is all about the drying track.',
+    'Rain has stopped at {circuit}!',
+  ],
+  dry_line: [
+    'There is a dry line forming! Stay on it.',
+    'You can see a dry line appearing through the corners.',
+    'A dry line is coming through. Off it, it is still slippery.',
+  ],
+  c_dry_line: [
+    'Step off the dry line to pass and you are on ice. Tricky.',
+    'Lap times will tumble now, every lap a little quicker.',
+  ],
+  dry: [
+    'The track is dry again at {circuit}.',
+    'Back to full grip: the track has dried out.',
+  ],
+  lap_lead: [
+    'Lap {lap} of {laps}. {A} leads by {gap} seconds.',
+    'Into lap {lap}, and {A} still in front.',
+    '{left} to go. {A} leads {B} by {gap}.',
+    'Lap {lap} begins with {A} out front, {gap} seconds clear of {B}.',
+  ],
+  final_lap: [
+    'Final lap! {A} leads {B} by {gap} seconds!',
+    'Last lap at {circuit}! Can anyone stop {A}?',
+    'One lap to go! {A} in front, {B} {gap} seconds back.',
+    'Here comes the last lap! {A} leads the way.',
+  ],
+  final_lap_close: [
+    'Final lap and it is tight! {B} just {gap} seconds behind {A}!',
+    'Last lap, and {B} is right on {A}\'s tail! {gap} seconds!',
+  ],
+  final_lap_you_lead: [
+    'Final lap, and you are leading! {B} is {gap} seconds behind.',
+    'Last lap! You are in front. Bring it home!',
+    'One lap to go and you lead the race. {B} is {gap} seconds back.',
+  ],
+  lap_lead_you: [
+    'Lap {lap} of {laps}, and you are leading by {gap} seconds.',
+    'You lead {B} by {gap} as we start lap {lap}.',
+  ],
+  podium_you1: [
+    'You win from {B} and {C}. What a podium!',
+    'The podium: you on the top step, {B} second, {C} third.',
+  ],
+  podium_you2: [
+    '{A} wins, and you take second ahead of {C}.',
+    'The podium: {A}, then you in second, and {C} third.',
+  ],
+  podium_you3: [
+    '{A} wins from {B}, and you complete the podium!',
+    'The podium: {A}, {B}, and you in third. Brilliant.',
+  ],
+  final_lap_you: [
+    'Last lap for you, running {pos}. Give it everything!',
+    'Final lap, you are {posw}. One more push!',
+  ],
+  fastest_lap: [
+    'Fastest lap of the race for {A}! A {time}.',
+    '{A} goes quickest of all: {time}.',
+    'Quickest lap yet from {A}, {time}.',
+    'Purple sectors for {A}, and a {time}. Fastest of the race.',
+  ],
+  fastest_lap_you: [
+    'Fastest lap of the race! You have done a {time}.',
+    'You have just set the fastest lap: {time}!',
+    'Nobody has gone quicker today: a {time} from you!',
+  ],
+  you_pb: [
+    'Personal best for you: {time}. That is the {rankw} fastest lap of the race.',
+    'A {time}, your best yet, and the {rankw} quickest of anyone so far.',
+    'Faster again! {time} for you, {rankw} best lap of the race.',
+  ],
+  you_pb_plain: [
+    'A {time} for you. Your best lap so far.',
+    'Personal best! {time}, and you are finding the rhythm.',
+    'Quicker again from you: {time}.',
+  ],
+  c_fastest: [
+    'The car has come alive. That pace wins races.',
+    'Clean lap, every apex clipped. Lovely to watch.',
+    'That is a marker for everyone else.',
+  ],
+  winner: [
+    '{A} wins at {circuit}!',
+    'Chequered flag! {A} takes victory!',
+    'And {A} crosses the line to win!',
+    'Victory for {A} at {circuit}! What a drive!',
+  ],
+  winner_you: [
+    'You have won at {circuit}! What a drive!',
+    'Chequered flag, and you win it!',
+    'Victory! You take the win at {circuit}!',
+  ],
+  photo: [
+    'Photo finish! {A} by a whisker from {B}!',
+    'Side by side to the line, and {A} gets it by {gap} seconds!',
+    'Too close to call... it is {A}, by {gap} from {B}!',
+  ],
+  podium: [
+    '{A} wins, {B} second, {C} completes the podium.',
+    'The podium: {A}, {B} and {C}.',
+    'Top three: {A} from {B}, with {C} in third.',
+  ],
+  you_result_up: [
+    'You take the flag in {pos}, {n} up on your grid slot. Great drive.',
+    '{posw} at the flag for you, up {n} from {gridw} on the grid.',
+    'From {gridw} to {posw}. That is {n} gained. Well driven.',
+  ],
+  you_result_same: [
+    '{posw} at the flag, exactly where you started.',
+    'You finish {posw}. Same as the grid, but plenty learned.',
+  ],
+  you_result_down: [
+    '{posw} for you, {n} down from the grid. One to learn from.',
+    'You cross the line {posw}. A tough day: {n} lost from {gridw}.',
+  ],
+  c_result: [
+    'That was a proper race from start to finish.',
+    '{A} drove a mature race. Barely put a wheel wrong.',
+    'They will be celebrating in the {colA} garage tonight.',
+    'A deserved win. {A} was the class of the field.',
+  ],
+  idle_gap: [
+    '{A} leads by {gap} seconds with {left} to go.',
+    'At the front it is {A}, {gap} seconds ahead of {B}.',
+    '{A} controlling things from the front. {gap} seconds the margin.',
+  ],
+  idle_you: [
+    'You are running {posw}, {gap} seconds behind {B}.',
+    '{pos} for you right now. {B} is {gap} seconds up the road.',
+    'Your target is {B}, {gap} seconds ahead in {posB}.',
+  ],
+  c_idle: [
+    '{circuit} rewards a good exit far more than a late brake.',
+    'The quick drivers here are the ones who are patient on the throttle.',
+    'You can lose a race in one corner here and never get it back.',
+    'Track temperature is climbing. The tyres will start to feel it.',
+    'Look at the crowd. They have come a long way for this.',
+  ],
+  c_idle_fastest: [
+    '{A} still holds the fastest lap of the race, a {time}.',
+  ],
+  c_idle_hits: [
+    '{A} has landed {n} hits today, more than anyone.',
+    'Top gun so far: {A}, with {n} hits.',
+  ],
+};
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+const ORD = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth',
+  'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth', 'twentieth'];
+const ordw = (k) => ORD[k] || `${k}th`;
+const NUMW = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const numw = (k) => NUMW[k] ?? String(k);
+const places = (k) => `${numw(k)} place${k === 1 ? '' : 's'}`;
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const fmtLap = (t) => {
+  if (!isFinite(t)) return '';
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return m ? `${m}:${s.toFixed(3).padStart(6, '0')}` : s.toFixed(3);
+};
+const ITEM_NAME = { cannon: 'Pulse Cannon', seeker: 'Seeker', oil: 'oil', mine: 'Spike Mine', emp: 'EMP', gun: 'twin guns', nitro: 'Nitro', shield: 'Shield' };
+
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+// Livery colour to a word, so the booth can say "the teal car".
+export function colourWord(hex) {
+  const r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (d < 0.12) return mx > 0.7 ? 'white' : mx < 0.25 ? 'black' : 'silver';
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return 'red';
+  if (h < 40) return 'orange';
+  if (h < 65) return 'yellow';
+  if (h < 100) return 'lime';
+  if (h < 150) return 'green';
+  if (h < 190) return 'teal';
+  if (h < 250) return 'blue';
+  if (h < 290) return 'purple';
+  return 'pink';
+}
+
+// Corners from track curvature, numbered from the start line: Turn 1, Turn 2... plus the main
+// and back straights, so any circuit (including ones added later) gets named places.
+export function mapCorners(T) {
+  let m = null;
+  for (const th of [0.0065, 0.0045, 0.003, 0.002]) { m = mapCornersAt(T, th); if (m.corners.length >= 4) break; }   // fast, open circuits need a lower bar
+  return m;
+}
+function mapCornersAt(T, TH) {
+  const n = T.n, ds = T.ds;
+  let i0 = 0, lo = Infinity;                       // start scanning from a straight bit
+  for (let i = 0; i < n; i++) if (Math.abs(T.curvS[i]) < lo) { lo = Math.abs(T.curvS[i]); i0 = i; if (lo < 1e-4) break; }
+  const segs = [];
+  let cur = null;
+  for (let k = 0; k < n; k++) {
+    const i = (i0 + k) % n, c = T.curvS[i];
+    if (Math.abs(c) > TH) {
+      if (cur && Math.sign(c) === cur.sign && k - cur.endK <= Math.round(30 / ds)) { cur.endK = k; cur.ang += c * ds; }
+      else { cur = { startK: k, endK: k, sign: Math.sign(c), ang: c * ds }; segs.push(cur); }
+    }
+  }
+  const corners = segs.filter((g) => Math.abs(g.ang) > 0.3).map((g) => {
+    const s0 = T.s[(i0 + g.startK) % n], s1 = T.s[(i0 + g.endK) % n];
+    const a = Math.abs(g.ang);
+    const kind = a > 2.3 ? 'hairpin' : a > 1.2 ? (g.sign > 0 ? 'right-hander' : 'left-hander') : 'kink';
+    return { s0, s1: s1 < s0 ? s1 + T.L : s1, ang: g.ang, kind };
+  }).sort((a, b) => a.s0 - b.s0);
+  corners.forEach((c, k) => { c.num = k + 1; c.name = `Turn ${k + 1}`; });
+  // straights between corners; the one through s = 0 is the main straight, the longest other is the back straight
+  const straights = corners.map((c, k) => {
+    const nx = corners[(k + 1) % corners.length];
+    let a = c.s1 % T.L, b = nx.s0; if (b < a) b += T.L;
+    return { a, b, len: b - a, to: nx };
+  });
+  const inS = (s, st) => { let x = s; if (x < st.a) x += T.L; return x >= st.a && x <= st.b; };
+  const main = straights.find((st) => inS(0, st) || inS(T.L - 1e-6, st));
+  let back = null;
+  for (const st of straights) if (st !== main && st.len > 350 && (!back || st.len > back.len)) back = st;
+  return { corners, main, back, inS };
+}
+
+export function placeName(map, s, L) {
+  const { corners, main, back, inS } = map;
+  if (!corners.length) return 'out on the circuit';
+  const at = (c) => { let x = s; if (x < c.s0 - 250) x += L; return x; };
+  for (const c of corners) {
+    const x = at(c);
+    if (x >= c.s0 - 8 && x <= c.s1) return c.kind === 'hairpin' ? `at the ${c.name} hairpin` : `in ${c.name}`;
+  }
+  for (const c of corners) {
+    const x = at(c);
+    if (x >= c.s0 - 220 && x < c.s0 - 8) return c.kind === 'hairpin' ? `into the ${c.name} hairpin` : `into ${c.name}`;
+  }
+  for (const c of corners) {
+    let x = s; if (x < c.s1 - L / 2) x += L;
+    if (x > c.s1 && x <= c.s1 + 90) return `out of ${c.name}`;
+  }
+  if (main && inS(s, main)) return 'down the main straight';
+  if (back && inS(s, back)) return 'down the back straight';
+  const nx = corners.find((c) => c.s0 > s) || corners[0];
+  return `on the run to ${nx.name}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The engine: watches the race and decides what gets said, by whom, and when.
+// Times: detection runs on race time; speaking pace runs on "talk time" = race time / pace,
+// so at ?ts=4 the booth does not gabble four times faster than anyone can read.
+export class Commentary {
+  constructor({ seed = (Math.random() * 2 ** 32) >>> 0, pace = 1, enabled = true } = {}) {
+    this.seed = seed; this.pace = pace; this.enabled = enabled;
+    this.log = []; this.onLine = null;
+    this.rng = mulberry(seed);
+    this.ready = false;
+  }
+
+  // Call when the grid is set and the countdown starts.
+  reset({ cars, T, circuit = {}, totalLaps = 3, weather = null, arcade = false, night = false } = {}) {
+    this.rng = mulberry(this.seed + (this.log.length * 7919));
+    this.cars = cars; this.T = T; this.circuit = circuit; this.totalLaps = totalLaps; this.weather = weather; this.arcade = arcade;
+    this.map = mapCorners(T);
+    this.log = []; this.queue = []; this.dropped = []; this.used = new Set(); this.usedText = new Set();
+    this.raceT = 0; this.talkT = 0; this.lastSaidT = -99; this.nextFree = 0; this.lastPri = 0;
+    this.state = 'countdown'; this.started = false;
+    this.info = new Map();
+    const grid = [...cars].sort((a, b) => this._prog(b) - this._prog(a));
+    grid.forEach((c, k) => this.info.set(c, {
+      grid: k + 1, passes: 0, passLap: -1, passesThisLap: 0, spinCool: 0, contactCool: 0, wingSaid: false,
+      fallen: false, trouble: -99, hits: 0, hitsTaken: 0, laps: c.laps ?? -1, best: Infinity,
+    }));
+    this.order = grid; this.cand = grid; this.candT = 0; this.candS = new Map();
+    this.pole = grid[0];
+    this.battles = new Map(); this.leadChanges = 0;
+    this.lapTimes = []; this.fastest = Infinity; this.fastestBy = null;
+    this.leaderLap = 0; this.finalSaid = false; this.finished = []; this.podiumSaid = false;
+    this.wx = { rain: false, deep: false, clearing: false, dryLine: false, dry: true, clouds: false, everWet: (weather?.wet || 0) > 0.08 };
+    this.arcBuf = []; this.startChecked = false; this.lap1Checked = false;
+    this.night = night;
+    this.player = cars.find((c) => c.player) || null;
+    this.ready = true;
+    if (!this.enabled) return;
+    const wet = (weather?.wet || 0) > 0.4;
+    const bank = wet ? 'intro_wet' : night && this.rng() < 0.6 ? 'intro_night' : 'intro';
+    this._say(bank, { pri: 6, ttl: 4, vars: {} });
+  }
+
+  _prog(c) { return (c.laps ?? -1) * this.T.L + c.s; }
+  _name(c) { if (!c) return 'a hazard'; return c.player ? 'you' : String(c.name || '?').split(' ').pop(); }
+  _pos(c) { return this.order.indexOf(c) + 1; }
+
+  // Arcade events from items.js ({ type, by, target, item }).
+  event(e) {
+    if (!this.ready || !this.enabled || !e) return;
+    if (e.type !== 'hit' && e.type !== 'blocked') return;
+    this.arcBuf.push({ ...e, t: this.raceT });
+    const I = this.info.get(e.target);
+    if (I && e.type === 'hit') I.hitT = this.raceT;      // so the spin it causes is not called twice
+  }
+
+  // ctx: { state, raceT, progress(c), finishOrder }
+  update(dt, ctx = {}) {
+    if (!this.ready) return;
+    const state = ctx.state || 'race';
+    if (ctx.progress) this._prog = ctx.progress;
+    this.talkT += dt / this.pace;
+    if (state === 'countdown') { this._flush(true); return; }
+    if (state !== 'race' && state !== 'done') return;
+    this.raceT = ctx.raceT ?? this.raceT + dt;
+    if (!this.enabled) return;
+    if (!this.started) { this.started = true; this.queue = []; this._say('lights', { pri: 10, ttl: 3 }); }
+    this._watchOrder(dt);
+    this._watchStart();
+    this._watchLaps(ctx);
+    this._watchIncidents(dt);
+    this._watchArcade();
+    this._watchBattles(dt);
+    this._watchWeather();
+    this._idle();
+    this._flush(false);
+  }
+
+  // ---- detectors ----
+  _watchOrder(dt) {
+    const raw = [...this.cars].sort((a, b) => this._prog(b) - this._prog(a));
+    const same = (x, y) => x.length === y.length && x.every((c, k) => c === y[k]);
+    if (!same(raw, this.cand)) {
+      this.cand = raw; this.candT = 0;
+      this.candS = new Map(raw.map((c) => [c, c.s]));
+      return;
+    }
+    this.candT += dt;
+    if (this.candT < 0.6 || same(raw, this.order)) return;
+    const old = this.order; this.order = raw;
+    const moves = [];
+    for (const a of raw) {
+      const was = old.indexOf(a), now = raw.indexOf(a);
+      if (now >= was) continue;
+      const beaten = old.slice(0, was).filter((b) => raw.indexOf(b) > now && !b.finished);
+      if (beaten.length && !a.finished) moves.push({ a, beaten, now: now + 1, oldLead: old[0] });
+    }
+    if (!moves.length) return;
+    // count passes
+    for (const m of moves) {
+      const I = this.info.get(m.a);
+      const lap = Math.max(0, m.a.laps ?? 0);
+      if (I.passLap !== lap || this.raceT < 6) { I.passLap = lap; I.passesThisLap = 0; }
+      I.passesThisLap += m.beaten.length; I.passes += m.beaten.length;
+    }
+    if (this.raceT < 6) {          // opening scramble: summarised by the start check, except the lead
+      const lead = moves.find((m) => m.now === 1);
+      if (lead && this.raceT > 3) this._pass(lead);
+      return;
+    }
+    // the most important move: lead change, then anything with the player, then highest position
+    moves.sort((x, y) => (x.now === 1 ? -10 : 0) - (y.now === 1 ? -10 : 0)
+      || ((y.a.player || y.beaten.some((b) => b.player)) - (x.a.player || x.beaten.some((b) => b.player)))
+      || x.now - y.now);
+    this._pass(moves[0]);
+    const ply = moves.find((m) => m !== moves[0] && (m.a.player || m.beaten.some((b) => b.player)));
+    if (ply) this._pass(ply);
+  }
+
+  _pass(m) {
+    const { a, now } = m;
+    const P = this.player;
+    // name the car that mattered: the old leader for a lead change, else the player, else the first one passed
+    const b = (now === 1 && m.beaten.includes(m.oldLead) && m.oldLead) || m.beaten.find((x) => x.player) || m.beaten[0];
+    const I = this.info.get(a), Ib = this.info.get(b);
+    const where = placeName(this.map, this.candS.get(a) ?? a.s, this.T.L);
+    const vars = { A: a, B: b, where, pos: `P${now}`, posw: ordw(now) };
+    if (now === 1) {
+      this.leadChanges++;
+      const back = this.lastLead && this.lastLead.a === a && this.lastLead.b === b ? null : this.lastLead;
+      const swapBack = back && back.a === b && back.b === a && this.raceT - back.t < 25;
+      this.lastLead = { a, b, t: this.raceT };
+      if (swapBack && !a.player && !b.player) { this._say('lead_back', { pri: 9, vars, follow: 'c_lead_back', fp: 0.7 }); return; }
+    }
+    if (a.player) {
+      const gained = this.info.get(a).grid - now;
+      if (now === 1) this._say('player_lead', { pri: 9, ttl: 5, vars, follow: 'c_player_pass', fp: 0.7, fvars: { n: places(Math.max(0, gained)) } });
+      else if (m.beaten.length > 1) this._say('player_pass_multi', { pri: 7, vars: { ...vars, n: numw(m.beaten.length) } });
+      else this._say('player_pass', { pri: 7, ttl: 4, vars, follow: gained >= 2 ? 'c_player_pass' : null, fp: 0.45, fvars: { n: places(gained) } });
+      return;
+    }
+    if (P && m.beaten.includes(P) && !(now === 1 && m.oldLead !== P)) {
+      vars.pos = `P${this._pos(P)}`; vars.posw = ordw(this._pos(P));
+      if (now === 1 && m.oldLead === P) this._say('player_lost_lead', { pri: 9, ttl: 5, vars, follow: 'c_player_passed', fp: 0.6 });
+      else this._say('player_passed', { pri: 6, ttl: 4, vars, follow: 'c_player_passed', fp: 0.35 });
+      return;
+    }
+    if (now === 1) {
+      this._say('lead_change', { pri: 9, vars, follow: 'c_lead_change', fp: 0.75, fvars: { n: numw(this.leadChanges) } });
+      return;
+    }
+    // the sharp end matters most; midfield swaps fill the silences (big grids swap a lot)
+    const front = now <= Math.max(3, Math.ceil(this.cars.length / 3));
+    if (this.raceT - Ib.trouble < 4) { this._say('pass_trouble', { pri: front ? 5 : 3, vars }); return; }
+    if (I.passesThisLap >= 2 && I.passesThisLap <= 4) { this._say('pass_again', { pri: front ? 5 : 3, vars: { ...vars, nth: ordw(I.passesThisLap) } }); return; }
+    this._say('pass', { pri: front ? 5 : 3, ttl: 3.5, vars });
+  }
+
+  _watchStart() {
+    if (this.startChecked || this.raceT < 5.5) return;
+    this.startChecked = true;
+    const lead = this.order[0];
+    const t1 = this.map.corners[0]?.name || 'the first corner';
+    if (this.leadChanges) { /* already called as it happened */ }
+    else if (lead === this.pole) this._say('start_hold', { pri: 8, ttl: 6, vars: { A: lead, t1 } });
+    else this._say(lead.player ? 'player_lead' : 'start_steal', { pri: 8, ttl: 6, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
+    const P = this.player;
+    if (P && P !== lead) {
+      const g = this.info.get(P).grid, now = this._pos(P);
+      const vars = { pos: `P${now}`, posw: ordw(now), gridw: ordw(g), n: places(Math.abs(g - now)), t1 };
+      this._say(now < g ? 'start_player_up' : now > g ? 'start_player_down' : 'start_player_same', { pri: 6, ttl: 8, vars, follow: 'c_start', fp: 0.5, fvars: { A: lead, t1 } });
+    }
+  }
+
+  _watchLaps(ctx) {
+    const P = this.player;
+    for (const c of this.cars) {
+      const I = this.info.get(c);
+      const laps = c.laps ?? -1;
+      if (laps === I.laps) continue;
+      I.laps = laps;
+      if (laps >= 1 && isFinite(c.lastLap)) this._lapDone(c, c.lastLap);
+      if (c.finished && !this.finished.includes(c)) this._finish(c, ctx);
+      else if (c === P && laps === 1 && !this.lap1Checked && this.totalLaps > 1) {
+        this.lap1Checked = true;
+        const g = I.grid, now = this._pos(P);
+        const vars = { pos: `P${now}`, posw: ordw(now), gridw: ordw(g), n: places(Math.abs(g - now)) };
+        const mover = [...this.cars].filter((x) => x !== P).sort((x, y) => (this.info.get(y).grid - this._pos(y)) - (this.info.get(x).grid - this._pos(x)))[0];
+        const mg = mover ? this.info.get(mover).grid - this._pos(mover) : 0;
+        this._say(now < g ? 'lap1_player_up' : now > g ? 'lap1_player_down' : 'lap1_player_same', { pri: 4, ttl: 5, vars,
+          follow: mg >= 2 ? 'c_lap1_mover' : null, fp: 0.8, fvars: { A: mover, n: places(mg) } });
+      }
+    }
+    // leader starting a new lap
+    const lead = this.order[0];
+    const ll = (lead?.laps ?? 0) + 1;
+    if (lead && !lead.finished && ll > this.leaderLap) {
+      this.leaderLap = ll;
+      const second = this.order[1];
+      const gap = second ? this._gap(lead, second) : 0;
+      const vars = { A: lead, B: second, gap: gap.toFixed(1), lap: ll, laps: this.totalLaps, left: this._lapsLeft(ll) };
+      if (ll === this.totalLaps && this.totalLaps > 1 && !this.finalSaid) {
+        this.finalSaid = true;
+        if (lead.player) this._say('final_lap_you_lead', { pri: 8, ttl: 5, vars });
+        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 8, ttl: 5, vars });
+        if (P && P !== lead && !P.finished) this._say('final_lap_you', { pri: 6, ttl: 8, delay: 2, vars: { pos: `P${this._pos(P)}`, posw: ordw(this._pos(P)) } });
+      } else if (ll >= 2 && ll < this.totalLaps) { this._say(lead.player ? 'lap_lead_you' : 'lap_lead', { pri: 3, ttl: 6, vars }); this.lastGapT = this.talkT; }
+    }
+  }
+
+  _lapsLeft(lap) { const k = this.totalLaps - lap + 1; return k === 1 ? 'one lap' : `${numw(k)} laps`; }
+
+  _gap(a, b) { return Math.max(0, (this._prog(a) - this._prog(b)) / Math.max(15, Math.abs(b.v || 0))); }
+
+  _lapDone(c, t) {
+    const I = this.info.get(c);
+    this.lapTimes.push(t);
+    const prevFast = this.fastest;
+    const prevBest = I.best;
+    I.best = Math.min(I.best, t);
+    if (t < this.fastest) { this.fastest = t; this.fastestBy = c; }
+    if (!isFinite(prevFast) || c.finished && c.player) return;   // the very first lap is a reference, not news; the result says the rest
+    const vars = { A: c, time: fmtLap(t) };
+    if (t < prevFast) {
+      this._say(c.player ? 'fastest_lap_you' : 'fastest_lap', { pri: c.player ? 6 : 5, ttl: 5, vars, follow: 'c_fastest', fp: 0.3 });
+    } else if (c.player && isFinite(prevBest) && t < prevBest) {
+      const rank = this.lapTimes.filter((x) => x < t).length + 1;
+      this._say(rank <= 3 ? 'you_pb' : 'you_pb_plain', { pri: 5, ttl: 5, vars: { ...vars, rankw: ordw(rank) } });
+    }
+  }
+
+  _finish(c, ctx) {
+    const fo = ctx.finishOrder?.length ? ctx.finishOrder : null;
+    this.finished.push(c);
+    const k = fo ? fo.indexOf(c) + 1 || this.finished.length : this.finished.length;
+    if (k === 1) {
+      const second = this.order.find((x) => x !== c);
+      const gap = second ? this._gap(c, second) : 9;
+      if (second && gap < 0.3) this._say('photo', { pri: 10, ttl: 4, vars: { A: c, B: second, gap: gap.toFixed(2) } });
+      this._say(c.player ? 'winner_you' : 'winner', { pri: 10, ttl: 6, vars: { A: c }, follow: c.player ? null : 'c_result', fp: 0.6, fvars: { A: c, colA: colourWord(c.livery?.main ?? 0xffffff) } });
+    }
+    if (c.player) {
+      const g = this.info.get(c).grid;
+      const vars = { pos: `P${k}`, posw: ordw(k), gridw: ordw(g), n: places(Math.abs(g - k)) };
+      if (k > 1) this._say(k < g ? 'you_result_up' : k > g ? 'you_result_down' : 'you_result_same', { pri: 9, ttl: 20, vars });
+    }
+    if (this.finished.length === 3 && !this.podiumSaid) {
+      this.podiumSaid = true;
+      const top3 = (fo && fo.length >= 3 ? fo : this.finished).slice(0, 3);
+      const [a, b, d] = top3;
+      const k = top3.findIndex((x) => x.player);
+      this._say(k >= 0 ? `podium_you${k + 1}` : 'podium', { pri: 8, ttl: 25, vars: { A: a, B: b, C: d } });
+    }
+  }
+
+  _watchIncidents(dt) {
+    const wet = (this.weather?.wet || 0) > 0.3;
+    for (const c of this.cars) {
+      const I = this.info.get(c);
+      I.spinCool -= dt; I.contactCool -= dt;
+      if (c.finished) continue;
+      const where = () => placeName(this.map, c.s, this.T.L);
+      // bikes: rider thrown off
+      if (c.kind === 'bike') {
+        const down = (c.fallen || 0) > 0;
+        if (down && !I.fallen) {
+          I.trouble = this.raceT;
+          if (this.raceT - (I.hitT ?? -99) > 1.5)
+            this._say(c.player ? 'crash_bike_you' : 'crash_bike', { pri: c.player ? 8 : 7, vars: { A: c, where: where() }, follow: 'c_crash_bike', fp: 0.45 });
+          I.spinCool = 8;
+        }
+        I.fallen = down;
+      }
+      // spins: pointing well away from the direction of the track, at speed
+      const off = Math.abs(wrap(c.h - this.T.ang[c.idx ?? 0]));
+      if (off > 1.4 && Math.abs(c.v) > 3 && I.spinCool <= 0 && c.kind !== 'bike') {
+        I.spinCool = 12; I.trouble = this.raceT;
+        if (this.raceT > 4 && this.raceT - (I.hitT ?? -99) > 2)
+          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? 'spin_wet' : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: where() }, follow: 'c_spin', fp: 0.3 });
+      }
+      // front wing
+      if ((c.wingDamage || 0) >= 0.9 && !I.wingSaid) {
+        I.wingSaid = true; I.trouble = this.raceT;
+        this._say(c.player ? 'wing_you' : 'wing', { pri: 7, ttl: 5, vars: { A: c }, follow: this.arcade ? 'c_wing_arcade' : 'c_wing', fp: 0.6 });
+      }
+      if ((c.wingDamage || 0) < 0.5) I.wingSaid = false;
+      // contact and barrier hits
+      const im = c.impact;
+      if (im && I.contactCool <= 0 && this.raceT > 7 && (im.kind === 'car' || im.kind === 'wall') && (im.strength || 0) > (im.kind === 'car' ? 0.4 : 0.5)) {
+        I.contactCool = 10;
+        if (im.kind === 'car') {
+          let o = null, od = Infinity;
+          for (const x of this.cars) if (x !== c) { const d = (x.x - c.x) ** 2 + (x.z - c.z) ** 2; if (d < od) { od = d; o = x; } }
+          if (o) this.info.get(o).contactCool = 10;
+          const you = o?.player ? o : c.player ? c : null;
+          const other = you === c ? o : c;
+          this._say(you ? 'contact_you' : 'contact', { pri: you ? 6 : 5, ttl: 2.5, vars: { A: c, B: you ? other : o, where: where() } });
+        } else this._say(c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: where() } });
+      }
+    }
+  }
+
+  _watchArcade() {
+    if (!this.arcBuf.length) return;
+    if (this.raceT - this.arcBuf[0].t < 0.25) return;    // gather simultaneous hits (an EMP hits several)
+    const buf = this.arcBuf; this.arcBuf = [];
+    const groups = new Map();
+    for (const e of buf) {
+      const key = `${e.type}|${e.item}|${e.by?.name || ''}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    for (const list of groups.values()) {
+      const e = list[0], by = e.by, tg = e.target;
+      if (!tg) continue;
+      if (by && this.info.has(by)) this.info.get(by).hits += list.length;
+      for (const x of list) if (this.info.has(x.target)) { const Ix = this.info.get(x.target); Ix.hitsTaken++; Ix.hitT = this.raceT; Ix.trouble = this.raceT; }
+      const vars = { A: by, B: tg, item: ITEM_NAME[e.item] || 'item', n: numw(list.length) };
+      const top = this._pos(tg) === 1 || (by && this._pos(by) === 1);
+      if (e.type === 'blocked') {
+        this._say(tg.player ? 'shield_you' : 'shield', { pri: tg.player ? 6 : 4, ttl: 2.5, vars });
+        continue;
+      }
+      const Iby = by ? this.info.get(by) : null;
+      const fvars = { A: by, B: tg, nhits: numw(this.info.get(tg)?.hitsTaken || 1), nth: ordw(Iby?.hits || 1) };
+      const follow = (Iby?.hits || 0) >= 2 || (this.info.get(tg)?.hitsTaken || 0) >= 3 ? 'c_hit' : null;
+      if (by?.player) this._say('hit_by_you', { pri: 7, ttl: 2.5, vars: { ...vars, item: vars.item }, follow, fp: 0.35, fvars });
+      else if (tg.player) this._say(by ? 'hit_on_you' : 'hit_on_you_hazard', { pri: 7, ttl: 2.5, vars, follow: null });
+      else if (!by) continue;
+      else if (e.item === 'emp' && list.length > 1) this._say('hit_emp_multi', { pri: 6, ttl: 2.5, vars });
+      else if (this.raceT < 7 && !top) continue;      // the opening scramble is busy enough
+      else if (B[`hit_${e.item}`]) this._say(`hit_${e.item}`, { pri: top ? 7 : 4, ttl: 2.5, vars, follow, fp: 0.3, fvars });
+    }
+  }
+
+  _watchBattles(dt) {
+    if (this.raceT < 15) return;
+    for (let k = 0; k + 1 < this.order.length; k++) {
+      const a = this.order[k], b = this.order[k + 1];
+      if (a.finished || b.finished) continue;
+      const key = `${a.name}>${b.name}`;
+      const st = this.battles.get(key) || { t: 0, said: -99 };
+      this.battles.set(key, st);
+      const gap = this._gap(a, b);
+      st.t = gap < 0.6 ? st.t + dt : Math.max(0, st.t - dt * 2);
+      if (st.t < 6 || this.raceT - st.said < 40) continue;
+      st.said = this.raceT;
+      const vars = { A: a, B: b, gap: gap.toFixed(1), pos: `P${k + 1}` };
+      if (b.player) this._say('battle_you_behind', { pri: 5, ttl: 4, vars: { ...vars, pos: `P${k + 1}` } });
+      else if (a.player) this._say('battle_you_ahead', { pri: 5, ttl: 4, vars });
+      else if (k === 0) this._say('battle_lead', { pri: 5, ttl: 4, vars, follow: 'c_battle', fp: 0.5 });
+      else this._say('battle', { pri: 3, ttl: 4, vars, follow: 'c_battle', fp: 0.25 });
+    }
+  }
+
+  _watchWeather() {
+    const w = this.weather; if (!w) return;
+    const s = this.wx;
+    if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 8 }); }
+    if (!s.rain && w.rain > 0.12) {
+      s.rain = true; s.clearing = false; s.dryLine = false; s.everWet = true;
+      this._say('rain', { pri: 8, ttl: 10, follow: 'c_rain', fp: 0.8 });
+    }
+    if (s.rain && !s.deep && w.wet > 0.55 && w.rain > 0.2) { s.deep = true; this._say('wet_deep', { pri: 5, ttl: 12 }); }
+    if (s.rain && w.rain < 0.05) { s.rain = false; s.clearing = true; this._say('clearing', { pri: 6, ttl: 12 }); }
+    if (!s.dryLine && s.everWet && w.wet > 0.08 && w.lineDry > 0.5 && w.rain < 0.2) { s.dryLine = true; this._say('dry_line', { pri: 5, ttl: 12, follow: 'c_dry_line', fp: 0.4 }); }
+    if (s.everWet && !s.rain && w.wet < 0.06 && !s.dryAgain) { s.dryAgain = true; this._say('dry', { pri: 4, ttl: 8 }); }
+  }
+
+  _idle() {
+    if (this.raceT < 20 || this.queue.length || this.talkT - this.lastSaidT < 14) return;
+    const r = this.rng();
+    const lead = this.order[0], second = this.order[1], P = this.player;
+    if (lead?.finished) return;
+    const sinceIdle = this.talkT - (this.lastIdle ?? -99);
+    if (sinceIdle < 10) return;
+    this.lastIdle = this.talkT;
+    if (r < 0.3 && second && this.talkT - (this.lastGapT ?? -99) > 30) {
+      this.lastGapT = this.talkT;
+      this._say('idle_gap', { pri: 2, ttl: 3, vars: { A: lead, B: second, gap: this._gap(lead, second).toFixed(1), left: this._lapsLeft(this.leaderLap) } });
+    } else if (r < 0.6 && P && P !== lead && !P.finished) {
+      const k = this._pos(P), ahead = this.order[k - 2];
+      this._say('idle_you', { pri: 2, ttl: 3, vars: { B: ahead, gap: this._gap(ahead, P).toFixed(1), pos: `P${k}`, posw: ordw(k), posB: `P${k - 1}` } });
+    } else if (r < 0.72 && this.fastestBy && !this.fastestBy.player) {
+      this._say('c_idle_fastest', { pri: 2, ttl: 3, vars: { A: this.fastestBy, time: fmtLap(this.fastest) } });
+    } else if (r < 0.85 && this.arcade) {
+      let top = null, n = 0;
+      for (const [c, I] of this.info) if (I.hits > n) { n = I.hits; top = c; }
+      if (top && n >= 2 && !top.player) this._say('c_idle_hits', { pri: 2, ttl: 3, vars: { A: top, n: numw(n) } });
+    } else this._say('c_idle', { pri: 2, ttl: 3 });
+  }
+
+  // ---- speaking ----
+  _render(tpl, vars) {
+    return tpl.replace(/\{(\w+)\}/g, (m, k) => {
+      const v = vars[k];
+      if (v && typeof v === 'object' && 'livery' in v) return this._name(v);
+      if (v && typeof v === 'object' && 's' in v) return this._name(v);
+      return v === undefined || v === null ? m : String(v);
+    });
+  }
+
+  // Queue a line from a bank. pri 0..10. ttl: seconds of talk time before it is stale.
+  _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false } = {}) {
+    if (!this.enabled) return;
+    const list = B[bank]; if (!list) return;
+    const speaker = bank.startsWith('c_') ? 'colour' : 'lead';
+    const c = this.circuit || {};
+    const all = {
+      circuit: c.name || 'the circuit', region: (c.region || 'here').split(',')[0], laps: `${numw(this.totalLaps)} lap${this.totalLaps === 1 ? '' : 's'}`,
+      n: numw(this.cars?.length || 0), field: this.cars?.[0]?.kind === 'bike' ? 'bikes' : 'cars', pole: this.pole,
+      t1: this.map?.corners[0]?.name || 'the first corner',
+      ...vars,
+    };
+    if (vars.laps !== undefined) all.laps = vars.laps;
+    if (all.A && typeof all.A === 'object' && all.A.livery) all.colA = all.colA || colourWord(all.A.livery.main);
+    // fresh template first; a used template only for important lines; never the same text twice
+    const fresh = list.map((t, k) => k).filter((k) => !this.used.has(`${bank}:${k}`));
+    let pick = null, text = null;
+    // third-person lines never get the player dropped in ("you has..."): player banks handle that
+    const youOK = /you|player/.test(bank);
+    const hasYou = (tpl) => !youOK && /\{(\w+)\}/g.test(tpl) && [...tpl.matchAll(/\{(\w+)\}/g)].some(([, k]) => all[k] && typeof all[k] === 'object' && all[k].player);
+    const tryIdx = (idxs) => {
+      const pool = [...idxs];
+      while (pool.length) {
+        const j = pool.splice(Math.floor(this.rng() * pool.length), 1)[0];
+        if (hasYou(list[j])) continue;
+        const t = this._render(list[j], all);
+        if (/\{\w+\}/.test(t) || this.usedText.has(t)) continue;
+        if (/\byou's\b/.test(t)) continue;
+        return [j, t];
+      }
+      return null;
+    };
+    let got = tryIdx(fresh);
+    if (!got && pri >= 5) got = tryIdx(list.map((t, k) => k));
+    if (!got) { this.dropped.push({ bank, why: 'no fresh line', t: this.raceT }); return; }
+    [pick, text] = got;
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+    // high-priority news pushes out stale chatter still waiting
+    if (pri >= 8) this.queue = this.queue.filter((q) => q.pri >= 5);
+    const at = this.talkT + delay;
+    this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow });
+  }
+
+  _flush(countdown) {
+    if (!this.queue.length) return;
+    const now = this.talkT;
+    for (const q of this.queue) if (q.until < now) this.dropped.push({ bank: q.bank, why: 'stale', t: this.raceT });
+    this.queue = this.queue.filter((q) => q.until >= now);
+    if (!this.queue.length) return;
+    // during the countdown only the intro, and nothing once the lights start coming on
+    const ready = this.queue.filter((q) => q.at <= now);
+    if (!ready.length) return;
+    // the analyst's reply goes straight after the line it answers, ahead of equal news
+    const rank = (x) => x.pri + (x.isFollow ? 0.5 : 0);
+    ready.sort((a, b) => rank(b) - rank(a) || a.at - b.at);
+    const q = ready[0];
+    if (countdown && q.bank !== 'intro' && q.bank !== 'intro_wet' && q.bank !== 'intro_night') return;
+    // rate limit: a gap after every line (longer after long lines); big news can cut in sooner;
+    // chatter waits for a proper silence
+    const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession: take a breath
+    const gapNeeded = q.pri >= 8 ? 0 : (q.pri >= 5 ? 0.4 : 3) + (busy ? 2.5 : 0);
+    if (now < this.nextFree + gapNeeded) {
+      if (!(q.pri >= 8 && q.pri > this.lastPri && now - this.lastSaidT >= 1.3)) return;
+    }
+    this.queue.splice(this.queue.indexOf(q), 1);
+    // a reply that did not get in straight away is out of context now
+    this.queue = this.queue.filter((x) => !x.isFollow);
+    this.used.add(`${q.bank}:${q.k}`); this.usedText.add(q.text);
+    const words = q.text.split(/\s+/).length;
+    const dur = 0.9 + words * 0.32;                 // roughly how long it takes to say
+    this.lastSaidT = now; this.lastPri = q.pri;
+    this.nextFree = now + dur + 0.6;
+    const line = {
+      t: +this.raceT.toFixed(2), talkT: +now.toFixed(2), speaker: q.speaker, name: CREW[q.speaker].name,
+      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2),
+      lap: Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1)),
+    };
+    this.log.push(line);
+    bus.emit('line', line);
+    if (this.onLine) { try { this.onLine(line); } catch {} }
+    if (q.follow && this.rng() < q.fp) {
+      // the analyst picks it up once the play-by-play has finished the sentence
+      this._say(q.follow, { pri: Math.max(5, q.pri), ttl: 2.5, vars: q.fvars, delay: dur + 0.3, isFollow: true });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Browser UI: lower-third caption + optional speech. Self-contained (injects its own styles).
+export const COMMENTARY_MODES = ['captions', 'voice', 'off'];
+const MODE_KEY = 'apex-line-commentary';
+
+export class CommentaryUI {
+  // engine: the audio Engine (muted flag; duck for engine volume). select: the menu <select>.
+  constructor({ engine = null, select = null, commentary = null } = {}) {
+    this.engine = engine; this.select = select; this.commentary = commentary;
+    this.captions = true; this.hideT = null; this.speaking = 0;
+    let saved = null;
+    try { saved = localStorage.getItem(MODE_KEY); } catch {}
+    this.mode = COMMENTARY_MODES.includes(saved) ? saved : 'captions';
+    if (typeof document === 'undefined') return;
+    if (!document.getElementById('cmt-style')) {
+      const st = document.createElement('style');
+      st.id = 'cmt-style';
+      st.textContent = `
+#cmt { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); width: min(640px, 88vw); pointer-events: none;
+  display: flex; align-items: stretch; opacity: 0; transition: opacity .35s ease, transform .35s ease; z-index: 6;
+  font-family: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+#cmt.on { opacity: 1; transform: translateX(-50%) translateY(-4px); }
+#cmt .who { background: #ff6a13; color: #111; font-weight: 800; font-size: 13px; letter-spacing: .05em; text-transform: uppercase;
+  padding: 6px 10px; border-radius: 8px 0 0 8px; display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+#cmt .who small { font-weight: 600; font-size: 10px; opacity: .75; letter-spacing: .08em; }
+#cmt.colour .who { background: #2fd3c0; }
+#cmt .txt { background: rgba(10,12,16,.82); color: #f6f7f9; font-size: 18px; line-height: 1.3; padding: 8px 14px; border-radius: 0 8px 8px 0;
+  flex: 1; backdrop-filter: blur(4px); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+#cmt.big .txt { font-weight: 700; }
+@media (max-width: 600px) { #cmt { bottom: 120px; } #cmt .txt { font-size: 15px; } }`;
+      document.head.appendChild(st);
+    }
+    this.el = document.getElementById('cmt');
+    if (!this.el) {
+      this.el = document.createElement('div');
+      this.el.id = 'cmt';
+      this.el.setAttribute('aria-live', 'polite');
+      this.el.innerHTML = '<div class="who"><span></span><small></small></div><div class="txt"></div>';
+      document.body.appendChild(this.el);
+    }
+    if (this.select) {
+      this.select.value = this.mode;
+      this.select.addEventListener('change', () => this.setMode(this.select.value));
+    }
+    this.synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
+    if (this.synth) {
+      this._pickVoices();
+      this.synth.addEventListener?.('voiceschanged', () => this._pickVoices());
+    }
+    if (this.commentary) this.commentary.enabled = this.mode !== 'off';
+  }
+
+  setMode(m) {
+    if (!COMMENTARY_MODES.includes(m)) return;
+    this.mode = m;
+    try { localStorage.setItem(MODE_KEY, m); } catch {}
+    if (this.select && this.select.value !== m) this.select.value = m;
+    if (this.commentary) this.commentary.enabled = m !== 'off';
+    if (m !== 'voice') this.silence();
+    if (m === 'off') this.clear();
+  }
+
+  // V: captions on/off (the booth keeps talking in the log, and in the voice if that is on)
+  toggleCaptions() { this.captions = !this.captions; if (!this.captions) this.clear(); return this.captions; }
+
+  _pickVoices() {
+    const all = (this.synth?.getVoices() || []).filter((v) => /^en/i.test(v.lang));
+    if (!all.length) { this.voices = null; return; }
+    const lead = all.find((v) => /en-GB/i.test(v.lang)) || all.find((v) => v.default) || all[0];
+    const other = all.find((v) => v !== lead && v.lang !== lead.lang) || all.find((v) => v !== lead) || null;
+    this.voices = { lead, colour: other || lead, same: !other };
+  }
+
+  voiceOn() { return this.mode === 'voice' && !!this.synth && !!this.engine && !this.engine.muted; }
+
+  show(line) {
+    if (this.mode === 'off') return;
+    if (this.el && this.captions) {
+      const who = this.el.querySelector('.who span'), role = this.el.querySelector('.who small'), txt = this.el.querySelector('.txt');
+      who.textContent = line.name; role.textContent = CREW[line.speaker].role; txt.textContent = line.text;
+      this.el.className = `on ${line.speaker}${line.pri >= 8 ? ' big' : ''}`;
+      clearTimeout(this.hideT);
+      this.hideT = setTimeout(() => this.el.classList.remove('on'), Math.max(3000, line.dur * 1000 + 1200));
+    }
+    if (this.voiceOn()) this._speak(line);
+  }
+
+  _speak(line) {
+    const s = this.synth;
+    // keep the queue short: big news cuts off chatter; chatter is skipped if the booth is busy
+    if ((s.speaking || s.pending) && line.pri >= 8 && (this.curPri ?? 0) < 8) s.cancel();
+    else if ((s.speaking || s.pending) && line.pri < 6) return;
+    if (!this.voices) this._pickVoices();
+    const u = new SpeechSynthesisUtterance(line.text);
+    const v = this.voices?.[line.speaker];
+    if (v) u.voice = v;
+    u.lang = v?.lang || 'en-GB';
+    const lead = line.speaker === 'lead';
+    u.rate = lead ? (line.pri >= 8 ? 1.15 : 1.08) : 0.98;
+    u.pitch = this.voices?.same || !v ? (lead ? 1.1 : 0.8) : (lead ? 1.0 : 0.95);
+    u.volume = 1;
+    u.onstart = () => { this.speaking++; this.curPri = line.pri; this._duck(); };
+    u.onend = u.onerror = () => { this.speaking = Math.max(0, this.speaking - 1); this._duck(); };
+    s.speak(u);
+  }
+
+  _duck() { if (this.engine) this.engine.duck = this.speaking > 0 ? 0.3 : 1; }
+
+  silence() { if (this.synth) this.synth.cancel(); this.speaking = 0; this._duck(); }
+  clear() { if (this.el) this.el.classList.remove('on'); clearTimeout(this.hideT); }
+  stop() { this.silence(); this.clear(); }
+  pause(on) { if (on) this.stop(); }
+  onMute(muted) { if (muted) this.silence(); }
+}
