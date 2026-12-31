@@ -410,6 +410,7 @@ function updateHud() {
   el.item.innerHTML = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : '<span class="ic">·</span>No item<small>drive through a drone</small>') : '';
   el.item.style.borderColor = it ? it.color : '';
   el.item.classList.toggle('hidden', !arcade);
+  el.hud.classList.toggle('arcade', !!arcade);   // touch Fire and Item buttons show only in Arcade
   el.ammo.classList.toggle('hidden', !arcade);
   if (arcade) {
     const n = c.ammo ?? Arcade.GUN.ammo, max = Arcade.GUN.ammo;
@@ -455,6 +456,14 @@ $('to-menu').addEventListener('click', () => {
   state = 'menu'; el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
 });
 $('resume').addEventListener('click', () => { paused = false; el.pause.classList.add('hidden'); });
+$('sound')?.addEventListener('click', () => engine.toggleMute());
+$('quit')?.addEventListener('click', () => {
+  paused = false; state = 'menu';
+  el.pause.classList.add('hidden'); el.hud.classList.add('hidden'); el.lightsBox.classList.add('hidden');
+  el.menu.classList.remove('hidden'); el.msg.textContent = '';
+  engine.update(0, 0, false);
+  resetRace();
+});
 
 // ---------- main loop ----------
 el.circuitSel.innerHTML = CIRCUITS.map((c) => `<option value="${c.id}">${c.name} (${c.region})</option>`).join('');
@@ -482,7 +491,7 @@ el.hud.classList.add('hidden');
 let last = performance.now(), acc = 0, menuOrbit = 0, frameMs = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const real = Math.min(0.1, (now - last) / 1000);
+  const real = Math.max(0, Math.min(0.1, (now - last) / 1000));   // the first rAF time can be earlier than last
   last = now;
   handleKeys();
   if (!paused) {

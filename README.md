@@ -6,6 +6,8 @@ A 3D open-wheel racing game in your browser. Race five computer drivers on eight
 
 Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com/claude-code). There's no install, no build step and no tracking, and the game is silent unless you press M.
 
+It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
+
 ## Vehicles
 
 Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
@@ -70,6 +72,9 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | P / Esc | Pause |
 | M | Engine sound on/off (silent by default) |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
+| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
+
+The touch controls appear on touch screens and hide again when you use a keyboard or gamepad.
 
 Your best lap on each circuit is saved in the browser.
 
@@ -105,7 +110,8 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
-| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
+| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
+| `src/input.js` | Keyboard, gamepad and multi-touch controls |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 
