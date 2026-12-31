@@ -5,7 +5,7 @@ import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
 import { createTrackLights, createTunnelLights } from './lights.js';
-import { buildCrowd } from './crowd.js';
+import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
@@ -1373,6 +1373,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     crowd.update(dt, excite);
     for (const u of updaters) u(dt);
     const night = sky.state.night;
+    setCrowdNight(night);
     for (const m of lampMats) m.emissiveIntensity = night * 2.2;
     for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
     for (const [m, base, k] of lampMatsExtra) m.emissiveIntensity = base + night * k;
@@ -1430,5 +1431,6 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const standZones = placedStands.map(({ i, side, len }) => ({ type: 'stand', s0: T.s[i] - len / 2 - 10, s1: T.s[i] + len / 2 + 10, side, d: WALL + 9,
     x: T.px[i] + T.nx[i] * side * (WALL + 9), z: T.pz[i] + T.nz[i] * side * (WALL + 9) }));
   const surfaceZone = (k, lat) => ['grass', 'runoff', 'gravel'][zone[sideIx(lat)][((k % n) + n) % n]] || 'grass';
-  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone } };
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone },
+    pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT } };
 }

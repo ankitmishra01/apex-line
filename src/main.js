@@ -160,7 +160,7 @@ function loadCircuit(id) {
   world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   fx = new Effects(scene, theme);
   fx.attachBarriers(world.feel);   // FEEL: tyre-wall squash, barrier types, gravel
-  people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
+  people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main), teamAccents: DRIVERS.map((d) => d.livery.accent), pit: world.pit });
   skids = createSkids(scene, { low: 1500, medium: 3000, high: 5000 }[quality().level] || 3000);
   rainFx = createRain(scene, { low: 900, medium: 2200, high: 4000 }[quality().level] || 2200);
   post.setGrade(theme.grade);
