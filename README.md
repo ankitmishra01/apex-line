@@ -1,6 +1,6 @@
 # Apex Line
 
-A 3D open-wheel racing game in your browser. Race eleven computer drivers on eight original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
+A 3D open-wheel racing game in your browser. Race eleven computer drivers on twelve original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
 
 **Play it:** https://ankitmishra01.github.io/apex-line/
 
@@ -49,7 +49,9 @@ It also plays on phones and tablets: open the link, turn the phone sideways and 
 
 ## Vehicles
 
-Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
+Pick **Single-seater**, **Superbike** or **Race truck** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
+
+**Race trucks** are original cab-over tractor units (no trailer) in the team colours: 5,300 kg, a 160 km/h speed limiter, 0-100 km/h in about 5 s and water-cooled brakes that stop from 160 km/h in about 100 m, but fade a little when they get hot (above about 60 km/h you see the cooling water spray off the wheels). They are heavy to turn, their tall bodies roll 3-5° in the corners and pitch under braking and power, with the cab swaying a moment behind the chassis on its own springs, and their big frontal area gives a strong slipstream. In contact they lean on each other and push rather than bounce. Black diesel smoke puffs from the stacks on full throttle. Trucks race only trucks, in Grand Prix and Arcade, and lap about 30-50% slower than the cars (75% on Red Gum Downs, where the limiter holds them back on the long straights). The chase camera sits higher and further back; the cockpit view is from the driver's seat. With sound on (M) you hear a diesel note and the air brakes hiss. Add `?vehicle=truck` to the URL to start on trucks.
 
 ## Circuits
 
@@ -61,10 +63,16 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 | Palm Reef | Caribbean coast | Flowing seaside sweepers |
 | Maple Ridge | New England | Autumn esses through the forest |
 | Red Gum Downs | Australian outback | Wide and very fast |
-| Rani Bagh Ring | Rajasthan, India | Desert circuit with local scenery |
-| Cape Point Ring | Cape Town, South Africa | Coastal circuit under a flat-topped mountain |
+| Rani Bagh Ring | Rajasthan, India | Fast and flowing below a hill fort, two slow bazaar corners |
+| Cape Point Ring | Cape Town, South Africa | Atlantic sweepers, esses and a hairpin below a flat-topped mountain |
+| Ravnfjord Ring | Fjord country, Norway | Dusk under the northern lights: fast sweepers by still water, a hairpin up the valley side |
+| Cerro Viento | Patagonian Andes | Very long straights and high-speed kinks under granite spires, wide run-off, strong wind |
+| Nyika Plains | East African savanna | Golden hour: flowing medium-speed bends, red-earth run-off, herds and a snow-capped volcano |
+| Porto Lefko | Aegean island | Tight street circuit up a whitewashed hill town, a covered section and a fast sea-front straight |
 
-Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+
+The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
 
 ## Weather
 
@@ -73,7 +81,7 @@ clouds roll in first, then "Rain! Grip is dropping". A shower may pass or set in
 When it stops, the track dries over a couple of minutes and the racing line dries first. **Dry** and **Wet**
 are also available. Rain affects every driver, cars and bikes alike: less grip, longer braking (laps about
 11-19% slower in full wet), spray behind every car, a darker sky, a glossy road with puddles, rain lights,
-umbrellas in the stands and drops on the screen in the cockpit view.
+umbrellas in the stands and drops on the screen in the cockpit view. In the rain a grey stratus deck closes in with low scud under it, you can see rain curtains in the distance, visibility drops and the mountains fade, and drops splash on the ground around you. Heavy storms sometimes bring lightning (visual only). When a shower clears and the sun is low enough, a faint rainbow may appear.
 
 ## Arcade guns
 
@@ -144,7 +152,7 @@ wing (20 m/s on the nose: understeer and a pull), a wheel corner (24 m/s: the ca
 rear wing (20 m/s: less rear grip, a bit more top speed) and the sidepods (15 m/s: less downforce). A tap on
 the rear quarter at 3-8 m/s with a sideways push spins the car round, and one hit can never add more than a
 set amount of spin (car 7, bike 3, truck 1.5 rad/s). Superbikes crash as a lowside (front tucks under braking
-and lean: the rider slides beside the bike) or a highside (the rear slides then grips, or a big hit: the rider
+and lean: the rider slides beside the bike) or a highside (the rear slides then grips, or a big hit from another vehicle: the rider
 is thrown 1-2 m up and the fairing breaks); the rider slides on their own friction and only remounts once
 they have stopped. Heavy trucks push other vehicles instead of bouncing off them and roll over only when tripped.
 
@@ -162,7 +170,7 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 | C | Chase or cockpit camera |
 | R | Reset onto the track |
 | P / Esc | Pause |
-| M | Engine sound on/off (silent by default) |
+| M | Engine sound on/off (silent by default; trucks add an air-brake hiss) |
 | V | Commentary captions on/off |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 | Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
@@ -170,6 +178,21 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 The touch controls appear on touch screens and hide again when you use a keyboard or gamepad.
 
 Your best lap on each circuit is saved in the browser, along with a ghost of it.
+
+## Graphics
+
+The **Graphics** menu setting (or `?quality=low|medium|high`) scales the detail. Low is the cheap path: no post-processing, plain ground and static trees. Medium and High add:
+
+- **Ambient occlusion** from the depth buffer at half size, so cars sit on the road and walls, kerbs and tyre stacks meet the ground. It looks at opposite pairs of samples, so flat ground stays clean at any angle.
+- **AgX tone curve** with a little extra contrast: bright paint and skies roll off to white instead of shifting hue, and shadows keep their detail. Exposure opens a little at night. `?tone=aces` shows the old curve and `?aodebug` shows the AO buffer.
+- **Ground that doesn't repeat**: a second, rotated sample of the grass texture, light and dark patches at three sizes, drier yellow patches, and fine blade normals near the camera.
+- **Wind**: tree canopies and palm fronds sway, each tree out of step with its neighbours.
+
+- **Sun glare** when you look toward the sun: a soft veil, a faint streak and small lens ghosts, hidden when something blocks the sun.
+
+After dark, the floodlights light pools of track (on every setting), cars and bikes light the road ahead and glow red behind, and on a wet track the lights leave long streaks on the asphalt (Medium/High). On Medium the nearest floodlight tower also casts real shadows, on High the nearest two. Tunnels (Porto Lefko) light a warm pool of road under each strip lamp, day and night.
+
+On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car. High also gets a tighter shadow box for sharper shadows, MSAA, more AO samples and the speed blur.
 
 ## Run it yourself
 
@@ -186,25 +209,29 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 
 | File | What it does |
 |---|---|
-| `src/circuits.js` | The eight circuits: layout points, width, run-off, region, time of day |
-| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky |
+| `src/circuits.js` | The twelve circuits: layout points, width, run-off, region, time of day |
+| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky: an analytic dome with sun glow, sunset colours, stars, the Milky Way and the moon's phase. It also draws cirrus, a stratus deck, scud, distant ranges (`FAR_RANGES`), rain curtains, lightning and rainbows, plus lit billboard cumulus and cloud shadows (`addCloudShadows`), and the fjord's aurora |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust, gravel plumes, instanced debris and loose parts, barrier responses (tyre-wall squash, energy blocks, guardrail spark trails), all in fixed pools sized by graphics quality |
 | `src/feel.js` | Impact feedback: severity bands, camera trauma shake (smooth seeded noise), hit-stop, FOV punch, slow-motion crash cam, gamepad rumble, the HUD damage diagram |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
-| `src/physics.js` | Arcade car model: engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact |
+| `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade, body roll and low-bounce contact |
 | `src/impact.js` | Impact model: severity bands, barrier types per section, contact numbers per class (car, bike, truck), part breakage and its handling cost, animation kicks, bike lowside / highside, the rider's ragdoll-lite slide |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
+| `src/bikeMesh.js` | The superbike and rider: lean, wheelie, stoppie, tuck, crashes |
+| `src/truckMesh.js` | The race truck: cab with livery and door numbers, grille, splitter, stacks, mirrors, driver in the cab; body roll with a lagging cab, diesel smoke and brake water spray |
 | `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
-| `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
+| `src/terrain.js` | Sculpted far terrain: warped ridged noise, carved valleys and thermal erosion. Mountains, hills, dunes and mesas are kinds in a registry (`registerTerrain`). Colour comes from height, slope and curvature. The shader adds triplanar rock detail with bump, cloud shadows and aerial perspective (height fog that turns bluer with distance). Circuit kinds also include the Cape's flat-topped mountain and the fort hill, fjord cliffs, granite spires with a glacier, the savanna plain and its volcano, the Aegean hill |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
-| `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
+| `src/landmarks.js` | Local scenery: the Rajasthan fort, Cape Town, fjord waterfalls and timber houses, Andes wind-bent shrubs and flags, savanna acacias, termite mounds and herds, the Aegean town, tunnel and harbour |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
-| `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
-| `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
+| `src/rain.js` | Rain computed on the GPU: streaks round the camera, splashes on the ground, rain sheets in the middle distance (Medium/High) and lightning in heavy storms |
+| `src/lights.js` | After dark: floodlight light pools on the track, real spot lights with shadows for the nearest towers (Medium 1, High 2), headlight cones and tail-light glows on every vehicle (`setLightProfile(kind, …)` for new vehicle kinds), light streaks on a wet track |
+| `src/skids.js` | Skid marks: one ring-buffer mesh, faded in the shader, with soft edges and tread grooves |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
-| `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
+| `src/post.js` | Post-processing in core three.js: HDR scene target, depth-only ambient occlusion (contact shading under cars, at wall feet), bloom, sun glare, AgX tone curve, per-region colour grade, vignette, speed blur, FXAA |
+| `src/materials.js` | Scenery surfaces: animated water that reflects the live sky, anti-tiling ground with grass normal detail, wind sway for trees, shadow tuning |
 | `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
 | `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
@@ -221,7 +248,7 @@ Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
 - `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather), `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`. `?ghostauto` lets `?auto` laps save a ghost (for testing).
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay` (ids: lakeside-park, dune-lights, marina-quay, palm-reef, maple-ridge, red-gum-downs, rani-bagh, cape-point, ravnfjord-ring, cerro-viento, nyika-plains, porto-lefko), `?time=night`, `?mode=gp`, `?vehicle=bike|truck`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather), `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`. `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 
@@ -230,6 +257,7 @@ node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recover
 node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid fits, a 12-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
+node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll and cab lag, contact, 12-truck races, lap ratio vs cars, Arcade, mesh
 node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit

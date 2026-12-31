@@ -525,9 +525,11 @@ export class Arcade {
     car.ammo--; st.gunCool = GUN.rof;
     st.barrel = -st.barrel;
     const aim = car.h + (this.vrng() - 0.5) * 2 * GUN.spread + (car.yawRate || 0) * 0.02;
-    const ch = Math.cos(aim), sh = Math.sin(aim), off = st.barrel * (car.kind === 'bike' ? 0.25 : 0.55);
+    const truck = car.kind === 'truck';   // TRUCK: guns on the bumper corners, muzzle ahead of the splitter
+    const ch = Math.cos(aim), sh = Math.sin(aim), off = st.barrel * (car.kind === 'bike' ? 0.25 : truck ? 0.95 : 0.55);
     const sp = GUN.speed + Math.max(0, car.v);
-    const x = car.x + ch * 2.6 - sh * off, z = car.z + sh * 2.6 + ch * off;
+    const fwd = truck ? 3.3 : 2.6;
+    const x = car.x + ch * fwd - sh * off, z = car.z + sh * fwd + ch * off;
     this.projectiles.push({ kind: 'round', item: 'gun', owner: car, x, z, y: 0.62, vx: ch * sp, vz: sh * sp, h: car.h,
       life: GUN.life, age: 0, mesh: this._projMesh('round') });
     const pool = this.fx && this.fx.sparks;

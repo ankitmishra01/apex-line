@@ -1143,7 +1143,7 @@ export class Commentary {
     const c = this.circuit || {};
     const all = {
       circuit: c.name || 'the circuit', region: (c.region || 'here').split(',')[0], laps: `${numw(this.totalLaps)} lap${this.totalLaps === 1 ? '' : 's'}`,
-      n: numw(this.cars?.length || 0), field: this.cars?.[0]?.kind === 'bike' ? 'bikes' : 'cars', pole: this.pole,
+      n: numw(this.cars?.length || 0), field: ({ bike: 'bikes', truck: 'trucks' })[this.cars?.[0]?.kind] || 'cars', pole: this.pole,
       t1: this.map?.corners[0]?.name || 'the first corner',
       ...vars,
     };

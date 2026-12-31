@@ -73,6 +73,7 @@ for (const N of [6, 12]) {
   check(standings(s).length === 3 && s.drivers.find((d) => d.name === 'C').points === pointsTable(3)[2], 'a grid that grows mid-season adds drivers with their points');
   const st = memStore();
   check(saveSeason(st, s) && st.getItem(SEASON_KEY), 'season saves');
+  { const st3 = memStore(); saveSeason(st3, { ...s, vehicle: 'truck' }); check(loadSeason(st3)?.vehicle === 'truck', 'a race-truck season loads'); }
   const back = loadSeason(st);
   check(back && back.round === 1 && back.drivers.length === 3 && back.order.join() === s.order.join(), 'season reloads with round, drivers and order');
   st.setItem(SEASON_KEY, '{not json'); check(loadSeason(st) === null, 'a corrupt save loads as no season');
@@ -80,14 +81,14 @@ for (const N of [6, 12]) {
   check(bad({}) !== null, 'a valid save passes the checks');
   check(bad({ round: 1.5 }) === null && bad({ round: -1 }) === null && bad({ round: 5 }) === null, 'round must be an integer from 0 to the season length');
   check(bad({ order: [...s.order.slice(0, 3), 'gone-circuit'] }) === null, 'a season naming a circuit that no longer exists is dropped');
-  check(bad({ vehicle: 'truck' }) === null, 'vehicle must be car or bike');
+  check(bad({ vehicle: 'plane' }) === null && bad({ vehicle: 'truck' }) !== null, 'vehicle must be car, bike or truck');
   { const st3 = memStore(); st3.setItem(SEASON_KEY, JSON.stringify(s));
     check(loadSeason(st3, ids, ['A', 'B', 'C']) !== null && loadSeason(st3, ids, ['A', 'B', 'C', 'D']) === null && loadSeason(st3, ids, ['A', 'B', 'X']) === null,
       'a season saved with a different field (other driver count or names) is dropped'); }
 }
 
 // ---------------- ghost: record a real lap, encode, decode ----------------
-for (const kind of ['car', 'bike']) {
+for (const kind of ['car', 'bike', 'truck']) {
   const circuit = CIRCUITS[1];
   const T = buildTrack(circuit.layout, circuit);
   const c = makeCar(T, 0, 0, kind);
@@ -110,6 +111,7 @@ for (const kind of ['car', 'bike']) {
     const b = back.frames[i];
     ex = Math.max(ex, Math.abs(f.x - b.x), Math.abs(f.z - b.z)); eh = Math.max(eh, Math.abs(f.h - b.h));
     if (kind === 'bike') el = Math.max(el, Math.abs(f.lean - b.lean));
+    if (kind === 'truck') el = Math.max(el, Math.abs(f.roll - b.roll), Math.abs(f.pitch - b.pitch));   // truck body roll / pitch
   });
   check(ex <= 0.026 && eh <= 0.0006 && el <= 0.006, `${kind}: round trip within quantisation (pos ${ex.toFixed(3)} m, heading ${eh.toFixed(4)} rad, lean ${el.toFixed(4)})`);
   check(str.length < 40000, `${kind}: stored size ${(str.length / 1024).toFixed(1)} KB for one lap (${(str.length / g.frames.length).toFixed(1)} chars/frame)`);

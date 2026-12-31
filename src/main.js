@@ -1,8 +1,9 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
-import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
+import { makeCar, stepCar, collideCars, spinOut, hop, remount, crashBike } from './physics.js';
 import { fixParts } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
+import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from './truckMesh.js';   // TRUCK
 import { Post } from './post.js';
 import { createWeather } from './weather.js';
 import { createRain } from './rain.js';
@@ -13,6 +14,7 @@ import { setQuality, quality, detail, autoTick } from './quality.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
+import { forceCrash } from './forceCrash.js';   // WP-B hook: test-only crash trigger
 import { buildWorld } from './world.js';
 import { gridSlot } from './grid.js';
 import { vehicleLod, lodStats } from './lod.js';
@@ -21,6 +23,7 @@ import { THEMES } from './themes.js';
 import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
 import { readInput, takePressed, gamepadActive } from './input.js';
+import { setPartLostHook, PART_NAMES as MESH_PARTS } from './carMesh.js';   // FEEL: mesh parts fly off as debris
 import { Feel, feelMode, readImpact, crashCamSpot, diagramSvg, partKey, partStyle, DIAGRAM_PARTS } from './feel.js';   // FEEL
 import { Engine, gearAndRpm } from './audio.js';
 // ---- replay + podium (see the "REPLAY + PODIUM" block further down) ----
@@ -108,10 +111,13 @@ const fmt = (t) => {
   const m = Math.floor(t / 60), s = t - m * 60;
   return `${m}:${s.toFixed(3).padStart(6, '0')}`;
 };
+const vehicleKind = (v) => (v === 'bike' || v === 'truck' ? v : 'car');
+// best lap per circuit and vehicle (cars keep the original keys, so old records still show)
 const recordKey0 = 'apex-line-best-lap';
-let recordKey = recordKey0;
+let recordBase = recordKey0;
+const recordKeyFor = (kind = vehicleKind(el.vehicleSel?.value)) => (kind === 'car' ? recordBase : `${recordBase}-${kind}`);
 const showRecord = () => {
-  const r = +localStorage.getItem(recordKey);
+  const r = +localStorage.getItem(recordKeyFor());
   el.recordLine.textContent = r ? `Your best lap: ${fmt(r)}` : 'No lap record yet';
 };
 showRecord();
@@ -158,7 +164,7 @@ function loadCircuit(id) {
   post.setGrade(theme.grade);
   applyQuality();
   makeArcade();
-  recordKey = circuit.id === CIRCUITS[0].id ? recordKey0 : `${recordKey0}-${circuit.id}`;
+  recordBase = circuit.id === CIRCUITS[0].id ? recordKey0 : `${recordKey0}-${circuit.id}`;
   el.blurb.textContent = circuit.blurb;
   el.place.textContent = `${circuit.name}, ${(T.L / 1000).toFixed(2)} km`;
   drawMenuPreview();
@@ -214,14 +220,27 @@ let cars = [], meshes = [], player = null;
 let totalLaps = 3, countdownT = 0, lightsOutAt = 0, raceT = 0, finishOrder = [], doneT = 0;
 let camMode = 'chase', paused = false, difficulty = 0.96;
 
+// Free the GPU resources of the previous race's vehicle meshes that the new ones don't reuse (each mesh bakes
+// its own geometry and livery textures). Shared materials / textures still in use are kept; any shared one
+// that is freed (a vehicle switch) is simply uploaded again by three.js if a later mesh uses it.
+function disposeUnused(oldRoots, keepRoots) {
+  const each = (root, fn) => root.traverse((o) => {
+    if (o.geometry) fn(o.geometry);
+    for (const m of [].concat(o.material || [])) { fn(m); for (const v of Object.values(m)) if (v && v.isTexture) fn(v); }
+  });
+  const keep = new Set(), done = new Set();
+  for (const r of keepRoots) if (r) each(r, (x) => keep.add(x));
+  for (const r of oldRoots) each(r, (x) => { if (!keep.has(x) && !done.has(x)) { done.add(x); x.dispose(); } });
+}
 function resetRace() {
   for (const m of meshes) scene.remove(m);
+  const oldMeshes = meshes;
   cars = []; meshes = []; finishOrder = [];
   const timeTrial = el.diffSel?.value === 'tt' && el.modeSel?.value !== 'championship';   // Rivals: None
   DRIVERS.forEach((d, k) => {
     if (timeTrial && !d.player) return;
     const g = gridSlot(T, k);   // grid slot k: the player is last in DRIVERS, so starts from the back
-    const kind = el.vehicleSel?.value === 'bike' ? 'bike' : 'car';
+    const kind = vehicleKind(el.vehicleSel?.value);   // trucks race only trucks
     const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, {
       drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, team: d.team, player: !!d.player,
@@ -229,13 +248,14 @@ function resetRace() {
       finished: false, finishTime: 0, livery: d.livery,
     });
     cars.push(c);
-    const m = kind === 'bike' ? buildBikeMesh(d.livery) : buildCarMesh(d.livery);
-    c.updMesh = kind === 'bike' ? updateBikeMesh : updateCarMesh;
+    const m = kind === 'bike' ? buildBikeMesh(d.livery) : kind === 'truck' ? buildTruckMesh(d.livery) : buildCarMesh(d.livery);
+    c.updMesh = kind === 'bike' ? updateBikeMesh : kind === 'truck' ? updateTruckMesh : updateCarMesh;
     scene.add(m); meshes.push(m);
     c.updMesh(m, c);
   });
   player = cars.find((c) => c.player);
   feelReset();   // FEEL
+  disposeUnused(oldMeshes, [...meshes, ghost.mesh]);
   skids?.clear();
   replayReset(); hudReset();   // REPLAY + PODIUM: fresh recording, podium and replay cleared; HUD interval timing
   // weather for this race: changeable (rain may come part-way through, ~1 race in 3), dry or wet
@@ -290,8 +310,8 @@ function updateLaps(c) {
       c.lastLap = raceT - c.lapStart;
       c.best = Math.min(c.best, c.lastLap);
       if (c.player) {
-        const r = +localStorage.getItem(recordKey);
-        if (!r || c.lastLap < r) localStorage.setItem(recordKey, c.lastLap);
+        const key = recordKeyFor(c.kind), r = +localStorage.getItem(key);
+        if (!r || c.lastLap < r) localStorage.setItem(key, c.lastLap);
       }
     }
     if (c.player) ghostLap(c);   // ghost: save the lap if it is the best, start recording the next
@@ -299,7 +319,7 @@ function updateLaps(c) {
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
       fixParts(c);   // IMPACT: broken parts are fixed too
-      if (c.player) flash('Lap repair: wing fixed', 1.4);
+      if (c.player) flash(c.kind === 'truck' ? 'Lap repair' : 'Lap repair: wing fixed', 1.4);
     }
     if (c.laps >= totalLaps && !c.finished) {
       c.finished = true; c.finishTime = raceT; finishOrder.push(c);
@@ -370,6 +390,15 @@ function update(dt) {
       emitBikeFx(fx, c);
       if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
       if (!(c.fallen > 0)) c.crashFlashed = false;
+    } else if (c.kind === 'truck') {
+      // ---- TRUCK: diesel smoke, brake water spray; air-brake hiss as the player comes off a big stop ----
+      emitTruckFx(fx, c);
+      if (c.player) {
+        const b = c.input?.brake || 0;
+        c.brakeHold = b > 0.5 ? (c.brakeHold || 0) + dt : c.brakeHold || 0;
+        if (b < 0.1 && c.brakeHold > 0.35) { engine.hiss(Math.min(1, c.brakeHold / 1.5)); c.brakeHold = 0; }
+        else if (b < 0.1) c.brakeHold = 0;
+      }
     } else fx.tyre(c);
   }
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) el.msg.textContent = ''; }
@@ -402,7 +431,17 @@ function updateCamera(dt) {
   const hx = Math.cos(c.h), fz = Math.sin(c.h);
   const sp = Math.max(0, c.v);
   const bikeUd = c.kind === 'bike' ? meshes[cars.indexOf(c)]?.userData : null;
-  if (camMode === 'cockpit' && bikeUd) {
+  const truck = c.kind === 'truck';
+  if (camMode === 'cockpit' && truck) {
+    // TRUCK: from the driver's seat, rolling and pitching with the cab
+    const m = meshes[cars.indexOf(c)];
+    truckEye(m, camera.position);
+    const cab = m.userData.cab, kick = c.kick || {};   // the cab's lagged attitude + impact kick (if any)
+    camera.lookAt(c.x + hx * 40, camera.position.y - 1.2 + (cab.p + (kick.pitch || 0)) * 40, c.z + fz * 40);
+    camera.rotateZ(-(cab.r + (kick.roll || 0)));
+    if (kick.head) camera.rotateX(-kick.head);
+    camera.fov = 66 + sp * 0.08;
+  } else if (camMode === 'cockpit' && bikeUd) {
     if (bikeUd.eyeValid) camera.position.copy(bikeUd.eye);
     else camera.position.set(c.x - hx * 6, 2.5, c.z - fz * 6);
     camera.lookAt(c.x + hx * 30, 0.8, c.z + fz * 30);
@@ -413,15 +452,15 @@ function updateCamera(dt) {
     camera.lookAt(c.x + hx * 30, 0.75, c.z + fz * 30);
     camera.fov = 58 + sp * 0.06;
   } else {
-    const back = bikeUd ? 5.5 : 7, up = bikeUd ? 2.0 : 2.2;
+    const back = bikeUd ? 5.5 : truck ? 11.5 : 7, up = bikeUd ? 2.0 : truck ? 4.6 : 2.2;   // TRUCK: higher, further back
     const want = new THREE.Vector3(c.x - hx * back, up, c.z - fz * back);
-    const look = new THREE.Vector3(c.x + hx * 6, 1.0, c.z + fz * 6);
+    const look = new THREE.Vector3(c.x + hx * (truck ? 9 : 6), truck ? 2.0 : 1.0, c.z + fz * (truck ? 9 : 6));
     const k = camInit ? 1 - Math.exp(-dt * 9) : 1;
     camPos.lerp(want, k); camLook.lerp(look, camInit ? 1 - Math.exp(-dt * 14) : 1);
     camInit = true;
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    camera.fov = 62 + sp * 0.17;
+    camera.fov = 62 + sp * (truck ? 0.2 : 0.17);
   }
   feelCamera(c, camMode === 'cockpit' ? (bikeUd ? 'bikeCockpit' : 'cockpit') : 'chase', dt);   // FEEL: FOV punch + trauma shake (kerb/gravel floors)
   camera.updateProjectionMatrix();
@@ -441,7 +480,7 @@ function updateHud() {
   el.last.textContent = fmt(c.lastLap);
   el.best.textContent = fmt(c.best);
   el.speed.textContent = Math.round(Math.abs(c.v) * 3.6);
-  const g = gearAndRpm(c.v);
+  const g = gearAndRpm(c.v, c.kind);
   el.gear.textContent = c.v < -0.3 ? 'R' : g.gear;
   updateRevs(c, g);
   if (performance.now() > towerHudT) { towerHudT = performance.now() + 200; updateTower(order); }
@@ -462,7 +501,7 @@ function updateHud() {
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
   feelHud(c);   // FEEL: damage diagram
-  engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown');
+  engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown', c.kind);
 
   mapCtx.clearRect(0, 0, MAPW, MAPH);
   mapCtx.drawImage(mapBase, 0, 0);
@@ -540,8 +579,8 @@ function feelImpact(c, im) {
   }
   if (feel.crashCam.count !== before && isP) flash(c.kind === 'bike' ? 'Crash!' : 'Big hit!', 1);
 }
-// Parts off: the physics contract's c.partsLost (array or count), else the legacy front-wing flag. The animation
-// agent can call onPartLost(car, part, worldMatrix) itself (window.__apexPartLost); then this skips that part.
+// Parts off: the physics contract's c.partsLost map, else the legacy front-wing flag. Car wings and wheels fly off
+// through carMesh's setPartLostHook (real pose); other parts (endplates, sidepods, fairings, panels) spawn here.
 function feelParts(c) {
   const lost = c.partsLost;
   if (lost && typeof lost === 'object') {
@@ -564,16 +603,17 @@ function feelParts(c) {
 function feelPartOff(c, seen, P, name) {
   if (seen.has(name)) return;
   seen.add(name);
-  if (!c._partSeen?.has(name)) fx.partLost(c, name, null);
+  // car wings and wheels come from the mesh's own part-lost hook (with the real pose); the rest spawn here
+  if (!(c.kind === 'car' && MESH_PARTS.includes(name)) && !c._partSeen?.has(name)) fx.partLost(c, name, null);
   if (P && !/endplate/i.test(name)) P['lost:' + partKey(c.kind, name, 0, 0)] = 1;
 }
+const _partM = new THREE.Matrix4();
 function onPartLost(car, part, worldMatrix) {
   if (!car || !fx) return;
   (car._partSeen || (car._partSeen = new Set())).add(String(part));
-  fx.partLost(car, part, worldMatrix);
+  fx.partLost(car, part, worldMatrix ? _partM.copy(worldMatrix) : null);   // the hook's matrix is reused: copy it
 }
-window.__apexPartLost = onPartLost;
-import('./springs.js').then((m) => { if (typeof m.subscribePartLost === 'function') m.subscribePartLost(onPartLost); }).catch(() => {});
+setPartLostHook(onPartLost);
 // Camera: crash cam override, FOV punch, trauma shake (after the gameplay camera is placed)
 function feelCameraOverride() {
   const cc = feel.crashCam;
@@ -972,13 +1012,14 @@ function ghostDropMesh() {
 }
 function ghostBuildMesh() {   // built before the race (not at the line) so the first crossing doesn't hitch
   if (ghost.mesh || !player) return;
-  ghost.mesh = ghostify(THREE, ghost.kind === 'bike' ? buildBikeMesh(player.livery) : buildCarMesh(player.livery));
+  const build = { bike: buildBikeMesh, truck: buildTruckMesh }[ghost.kind] || buildCarMesh;
+  ghost.mesh = ghostify(THREE, build(player.livery));
   ghost.mesh.visible = false;
   scene.add(ghost.mesh);
 }
 function ghostReset() {
   ghostDropMesh();
-  ghost.kind = player?.kind === 'bike' ? 'bike' : 'car';
+  ghost.kind = vehicleKind(player?.kind);   // ghosts are keyed by vehicle
   ghost.key = ghostKey(circuit.id, ghost.kind, arcadeOn ? 'arcade' : 'gp');
   ghost.rec = new Recorder(ghost.kind, T.L);
   ghost.best = ghostStore ? loadGhost(ghostStore, ghost.key) : null;
@@ -1010,7 +1051,7 @@ function ghostFrame() {
   const elapsed = raceT - p.lapStart;
   const pose = sampleGhost(ghost.best, elapsed, ghost.pose);
   ghost.mesh.visible = !!pose;
-  if (pose) { pose.t = raceT; (ghost.kind === 'bike' ? updateBikeMesh : updateCarMesh)(ghost.mesh, pose); }
+  if (pose) { pose.t = raceT; ({ bike: updateBikeMesh, truck: updateTruckMesh }[ghost.kind] || updateCarMesh)(ghost.mesh, pose); }
   // live delta: your lap time now minus the ghost's time at the same distance round the lap
   let s = p.s;
   if (s > T.L * 0.75 && elapsed < ghost.best.time * 0.3) s -= T.L;
@@ -1042,7 +1083,7 @@ function champMenu() {
   if (going) {
     const tab = standings(season), me = tab.findIndex((d) => d.player);
     cEl.status.textContent = `Round ${season.round + 1} of ${season.order.length} · next: ${cName(nextCircuit(season))} · ` +
-      `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${season.vehicle === 'bike' ? 'Superbikes' : 'Single-seaters'}, ${season.laps} laps`;
+      `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${({ bike: 'Superbikes', truck: 'Race trucks' })[season.vehicle] || 'Single-seaters'}, ${season.laps} laps`;
   } else if (season) {
     cEl.status.textContent = `Last season's champion: ${standings(season)[0].name}. Start a new season.`;
   } else cEl.status.textContent = 'Race every circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
@@ -1051,7 +1092,7 @@ function champNew() {
   const diff = +el.diffSel.value;
   season = newSeason({
     circuits: CIRCUITS.map((c) => c.id), drivers: DRIVERS.map((d) => ({ name: d.name, color: d.livery.main, player: !!d.player })),
-    short: cEl.len?.value === 'short', vehicle: el.vehicleSel.value === 'bike' ? 'bike' : 'car',
+    short: cEl.len?.value === 'short', vehicle: vehicleKind(el.vehicleSel.value),
     laps: +el.lapsSel.value || 3, difficulty: diff > 0 ? diff : 0.96,
   });
   champStore(season);
@@ -1108,7 +1149,7 @@ function handleKeys() {
   }
   if (p.has('KeyR') && state === 'race' && player && !player.finished) {
     const i = player.idx;
-    if (player.kind === 'bike') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
+    if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
   }
 }
 $('start').addEventListener('click', startCountdown);
@@ -1135,9 +1176,10 @@ el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit
 if (params.get('time')) el.timeSel.value = params.get('time');
 if (params.get('mode')) el.modeSel.value = params.get('mode');
 champMenu();
-if (params.get('vehicle')) el.vehicleSel.value = params.get('vehicle');
+{ const v = params.get('vehicle');   // only a vehicle the menu offers
+  if (v && [...el.vehicleSel.options].some((o) => o.value === v)) el.vehicleSel.value = v; }
 if (params.get('weather') && el.weatherSel) el.weatherSel.value = params.get('weather');
-el.vehicleSel.addEventListener('change', () => { if (state === 'menu') resetRace(); });
+el.vehicleSel.addEventListener('change', () => { showRecord(); if (state === 'menu') resetRace(); });
 arcadeOn = el.modeSel.value === 'arcade';
 timeMode = el.timeSel.value;
 loadCircuit(el.circuitSel.value);
@@ -1222,6 +1264,7 @@ function frame(now) {
     fx.setWet?.(weather.wet);
     setRainLights?.(weather.rain > 0.1 || weather.wet > 0.5, night);
     setCrowdRain(weather.rain);
+    world.updateLights?.(cars, player, weather.rain);   // floodlight pools, headlights, wet reflections (lights.js)
     post.rain = camMode === 'cockpit' ? weather.rain : 0;
   }
   post.night = world.sky.state.night || 0;
@@ -1248,7 +1291,7 @@ if (params.has('debug')) {
 
 // Test / debug hook
 window.__apex = {
-  get state() { return state; }, get cars() { return cars; }, get T() { return T; },
+  get state() { return state; }, get cars() { return cars; }, get T() { return T; }, get meshes() { return meshes; },
   get circuit() { return circuit; }, get fans() { return world.fans; }, circuits: CIRCUITS.map((c) => c.id),
   load: (id) => { el.circuitSel.value = id; loadCircuit(id); },
   setTime: (m) => { el.timeSel.value = m; timeMode = m; applyTime(0); },
@@ -1256,6 +1299,7 @@ window.__apex = {
   setCam: (m) => (camMode = m),
   view: (pos, at, fov) => { freeCam = { pos, at, fov }; camMode = 'free'; },  // debug: fixed camera for screenshots
   setAuto: (on) => (AUTO = on),
+  forceCrash: (type) => forceCrash(player, type),   // WP-B hook: 'lowside' | 'highside' (bike), part name (car)
   get arcade() { return arcade; },
   fire: () => arcade && player && arcade.use(player),
   shoot: () => arcade && player && arcade.shoot(player),
@@ -1293,6 +1337,8 @@ window.__apex = {
   setFeel: (m) => { feel.setMode(m); if (shakeSel) shakeSel.value = feel.mode; },
   impact: (o = {}) => { const c = o.car != null ? cars[o.car] : player; if (!c) return null; c.impact = { strength: (o.vn ?? 20) / 30, x: c.x + Math.cos(c.h) * 2.2, z: c.z + Math.sin(c.h) * 2.2, kind: o.kind || 'wall', ...o }; return c.impact; },
   partLost: (part) => player && onPartLost(player, part || 'front wing', null),
+  // FEEL debug: a hard hit from another vehicle throws the player's bike rider off (physics classifies lowside/highside)
+  crashBike: (vn = 30) => { if (!player || player.kind !== 'bike') return null; const ok = crashBike(player, vn); player.impact = { strength: vn / 30, vn, kind: 'car', barrier: null, x: player.x, z: player.z }; return ok && player.crashType; },
   tyreSpots: () => (world.feel?.tyres?.spots || []).map((s) => s.slice()),
   surfaceAt: (k, side) => world.feel?.surfaceAt?.(k, side),
 };

@@ -2,8 +2,8 @@
 // Scene builders read detail() when a circuit loads; the renderer settings apply at once.
 export const LEVELS = ['low', 'medium', 'high'];
 const DETAIL = {
-  low: { pixelRatio: 1, shadow: 1024, terrainSeg: 150, tufts: 0.35, post: 'low' },
-  medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 240, tufts: 0.7, post: 'medium' },
+  low: { pixelRatio: 1, shadow: 1024, terrainSeg: 120, tufts: 0.35, post: 'low' },
+  medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 200, tufts: 0.7, post: 'medium' },
   high: { pixelRatio: 2, shadow: 4096, terrainSeg: 300, tufts: 1, post: 'high' },
 };
 // A phone: coarse pointer (touch) and a small screen. Tablets and touch laptops keep medium.

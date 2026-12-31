@@ -81,11 +81,14 @@ export const IMPACT_CLASS = {
 export const classOf = (c) => IMPACT_CLASS[c && c.kind] || IMPACT_CLASS.car;
 
 // Wall coefficients for a contact at normal speed vn (Touch band keeps the legacy numbers).
+// Both return a shared scratch object (no allocation per contact): read it before the next call.
+const WC = { e: 0, mu: 0 }, PCo = { e: 0, mu: 0 };
 export function wallCoeffs(vn, barrier, cls = IMPACT_CLASS.car) {
   const B = BARRIERS[barrier] || BARRIERS.concrete, k = blendK(vn);
   let e = B.e, mu = B.mu;
   if (cls.kind === 'truck') { e = Math.min(e, cls.e); mu = Math.max(mu, cls.mu * 0.8); }
-  return { e: LEGACY.eWall + (e - LEGACY.eWall) * k, mu: LEGACY.muWall + (mu - LEGACY.muWall) * k };
+  WC.e = LEGACY.eWall + (e - LEGACY.eWall) * k; WC.mu = LEGACY.muWall + (mu - LEGACY.muWall) * k;
+  return WC;
 }
 // Vehicle-vehicle coefficients: any truck in the pair makes it a push (low e, high mu).
 export function pairCoeffs(vn, clsA, clsB) {
@@ -93,7 +96,8 @@ export function pairCoeffs(vn, clsA, clsB) {
   const e = truck ? IMPACT_CLASS.truck.e : Math.min(clsA.e, clsB.e);
   const mu = truck ? IMPACT_CLASS.truck.mu : LEGACY.muCar;
   const k = truck ? 1 : blendK(vn);
-  return { e: LEGACY.eCar + (e - LEGACY.eCar) * k, mu: LEGACY.muCar + (mu - LEGACY.muCar) * k };
+  PCo.e = LEGACY.eCar + (e - LEGACY.eCar) * k; PCo.mu = LEGACY.muCar + (mu - LEGACY.muCar) * k;
+  return PCo;
 }
 
 // ---- barrier map ------------------------------------------------------------------------------
@@ -166,10 +170,10 @@ export function partsFromMask(m, into = {}) {
 export function partOf(kind, f, l, nf, nl) {
   if (kind === 'bike') return f > 0.4 ? 'front' : f < -0.4 ? 'rear' : 'side';
   if (kind === 'truck') return Math.abs(nf) > 0.7 ? (nf < 0 ? 'nose' : 'rear') : (l > 0 ? 'sideR' : 'sideL');
-  const R = l > 0 ? 'R' : 'L';
-  if (f > 1.2) return Math.abs(nf) >= 0.7 || Math.abs(l) < 0.5 ? 'nose' : `wheelF${R}`;
-  if (f < -1.2) return Math.abs(nf) >= 0.7 || Math.abs(l) < 0.5 ? 'rear' : `wheelR${R}`;
-  return `sidepod${R}`;
+  const right = l > 0;
+  if (f > 1.2) return Math.abs(nf) >= 0.7 || Math.abs(l) < 0.5 ? 'nose' : right ? 'wheelFR' : 'wheelFL';
+  if (f < -1.2) return Math.abs(nf) >= 0.7 || Math.abs(l) < 0.5 ? 'rear' : right ? 'wheelRR' : 'wheelRL';
+  return right ? 'sidepodR' : 'sidepodL';
 }
 
 // Break parts for a hit of normal speed vn landing on `part`. Returns how many broke.
@@ -227,6 +231,8 @@ export function fixParts(c) {
   if (c.partsLost) for (const k in c.partsLost) delete c.partsLost[k];
   c.partsFx = null;
   if (c.rollover) c.rollover = null;
+  if (c.wheelBend) c.wheelBend.fill(0);       // bent corners (carMesh camber / wobble) are straightened
+  if (c.wheelDamage) c.wheelDamage = null;
 }
 
 // ---- bikes ------------------------------------------------------------------------------------
@@ -365,11 +371,18 @@ export function applyImpact(car, hit, cls = classOf(car)) {
   const nf = -(hit.nx * ch + hit.nz * sh), nl = -(-hit.nx * sh + hit.nz * ch);
   const part = partOf(cls.kind, hit.f ?? 0, hit.l ?? 0, nf, nl);
   const sev = sevOf(vn), band = bandOf(vn);
+  // One hit = one set of consequences: the following steps of the same contact (inside the 0.25 s
+  // hitCool window) only count if they are clearly harder than the hit that started it.
+  const fresh = !(car.hitCool > 0) || vn > (car.lastHit || 0) + 3;
+  if (!fresh) return report(car, vn, hit, part, sev, band);
   breakParts(car, cls, part, vn);
-  // A rear-quarter tap with a sideways push knocks the rear tyres past their peak: a classic spin.
+  // A rear-quarter tap from another car with a sideways push knocks the rear tyres past their peak:
+  // a classic spin. Not from walls, not from side-by-side wheel contact, not while already spinning.
   const T = cls.tapSpin;
-  if (T && vn >= T.v0 && Math.abs(nl) >= T.lat && (part === 'rear' || part === 'wheelRL' || part === 'wheelRR')) {
-    car.tapSpin = Math.max(car.tapSpin || 0, T.t0 + T.tk * Math.min(vn, 10));
+  const rearHit = part === 'rear' || ((part === 'wheelRL' || part === 'wheelRR') && Math.abs(nf) >= 0.5);
+  if (T && hit.kind === 'car' && !(car.tapSpin > 0) && vn >= T.v0 && Math.abs(nl) >= T.lat && rearHit) {
+    car.tapSpin = T.t0 + T.tk * Math.min(vn, 10);
+    car.tapSpins = (car.tapSpins || 0) + 1;
   }
   if (cls.kind === 'truck' && !car.rollover && (part === 'sideL' || part === 'sideR')
       && truckRollover(cls, { tripped: Math.abs(car.vy || 0) > 4, tripVn: vn })) {

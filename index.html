@@ -134,7 +134,7 @@
   .seg button b, .vcards button b { display: block; font-family: var(--display); font-size: 21px; font-weight: 700; line-height: 1; padding-top: 2px; }
   .seg button small, .vcards button small { display: block; color: var(--graphite); font-size: 12px; margin-top: 3px; }
   .seg button[aria-pressed="true"], .vcards button[aria-pressed="true"] { border-color: var(--amber); background: rgba(255, 178, 31, .1); box-shadow: inset 0 -3px var(--amber); }
-  .vcards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .vcards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
   .vcards svg { display: block; width: 100%; height: 46px; margin-bottom: 4px; }
   .vcards svg .body { fill: var(--graphite); } .vcards svg .acc { fill: var(--chalk); } .vcards svg .tyre { fill: #0a0f15; stroke: var(--graphite); stroke-width: 1.4; }
   .vcards button[aria-pressed="true"] svg .body { fill: var(--you); }
@@ -400,7 +400,7 @@
     <section class="setup" aria-label="Race setup">
       <header class="brand">
         <h1 class="wordmark">Apex Line<svg viewBox="0 0 290 40" aria-hidden="true"><path d="M2 6 C 60 8, 110 30, 150 30 S 236 12, 288 2" fill="none" stroke="#ffb21f" stroke-width="2.5" stroke-linecap="round"/><circle cx="150" cy="30" r="4" fill="#ffb21f"/></svg></h1>
-        <p class="sub">Single-seaters or superbikes against eleven computer drivers on eight circuits around the world. You start from the back of the grid.</p>
+        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world. You start from the back of the grid.</p>
       </header>
       <div>
         <span class="flabel" id="mode-l">Race type</span>
@@ -427,8 +427,12 @@
             <svg viewBox="0 0 160 46" aria-hidden="true"><circle class="tyre" cx="52" cy="33" r="10"/><circle class="tyre" cx="114" cy="33" r="10"/><path class="body" d="M54 32 L70 18 L96 14 L108 20 L114 32 L104 30 L92 24 L70 28 Z"/><path class="acc" d="M76 16 L84 6 L96 8 L92 16 Z"/><path class="body" d="M96 14 L106 8 L112 10 L108 20 Z"/></svg>
             <b>Superbike</b><small>Leans up to 57°, can crash</small>
           </button>
+          <button type="button" data-v="truck">
+            <svg viewBox="0 0 160 46" aria-hidden="true"><path class="body" d="M66 34 L66 8 L72 4 L104 4 L108 8 L110 22 L112 34 Z"/><path class="acc" d="M96 8 L106 8 L108 20 L96 20 Z"/><rect class="body" x="22" y="22" width="44" height="10"/><rect class="acc" x="58" y="6" width="3" height="20"/><rect class="acc" x="14" y="26" width="10" height="7"/><circle class="tyre" cx="40" cy="34" r="9"/><circle class="tyre" cx="94" cy="34" r="9"/></svg>
+            <b>Race truck</b><small>5.3 t, 160 km/h limiter</small>
+          </button>
         </div>
-        <select id="vehicle" class="sr" tabindex="-1" aria-hidden="true"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option></select>
+        <select id="vehicle" class="sr" tabindex="-1" aria-hidden="true"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option><option value="truck">Race truck</option></select>
       </div>
       <div class="conds">
         <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
@@ -453,7 +457,7 @@
           <b>F / Ctrl</b><span>Arcade: fire your twin guns. 20 rounds a lap, refilled at the line</span>
           <b>X / Shift</b><span>Arcade: use your item (drive through a glowing drone to get one)</span>
           <b>C</b><span>Chase or cockpit camera</span>
-          <b>R, P, M</b><span>Reset to track, pause, engine sound (off by default)</span>
+          <b>R, P, M</b><span>Reset to track, pause, engine sound (off by default; trucks add an air-brake hiss)</span>
           <b>V</b><span>Commentary captions on/off. The voice (Commentary menu) only speaks when sound is on</span>
           <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
           <b>Touch</b><span>Drag on the left half to steer; Gas and Brake on the right. Arcade adds Fire and Item. Cam, Reset and Pause sit top right</span>

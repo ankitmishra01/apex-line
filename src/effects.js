@@ -258,9 +258,9 @@ class TyreWall {
 }
 
 // Exhaust exits in the vehicle frame (forward, up, right): car tailpipe under the rear wing, bike silencer.
-const EXHAUST = { car: [-2.47, 0.6, 0], bike: [-0.6, 0.55, 0.19] };
+const EXHAUST = { car: [-2.47, 0.6, 0], bike: [-0.6, 0.55, 0.19], truck: [0.52, 3.28, 1.02] };
 // Rear contact patches (forward offset, half track) for spray.
-const REAR = { car: [-1.95, 0.8], bike: [-0.8, 0] };
+const REAR = { car: [-1.95, 0.8], bike: [-0.8, 0], truck: [-2.1, 1.08] };
 
 export class Effects {
   constructor(scene, theme) {
@@ -370,13 +370,17 @@ export class Effects {
     const pool = wheel ? this.debris.wheel : wing ? this.debris.wing : this.debris.plate;
     const h = car?.h || 0, fx = Math.cos(h), fz = Math.sin(h), v = car?.v || 0;
     let x, y, z;
-    if (worldMatrix?.elements) { const e = worldMatrix.elements; x = e[12]; y = e[13]; z = e[14]; }
+    let ry = -h, rx = 0, rz = 0;
+    if (worldMatrix?.elements) {
+      const e = worldMatrix.elements; x = e[12]; y = e[13]; z = e[14];
+      _e.setFromRotationMatrix(worldMatrix); rx = _e.x; ry = _e.y; rz = _e.z;   // start in the part's own pose
+    }
     else {
       const fwd = /rear|rl$|rr$/.test(p) ? -2.2 : /sidepod|panel|side/.test(p) ? 0 : 2.6, side = /left|l$/.test(p) ? -0.8 : /right|r$/.test(p) ? 0.8 : 0;
       x = (car?.x || 0) + fx * fwd - fz * side; z = (car?.z || 0) + fz * fwd + fx * side; y = 0.35;
     }
     const color = wheel ? 0x1a1a1c : (car?.livery?.main ?? 0x888888);
-    pool.spawn(x, y + 0.2, z, fx * v * 0.6 + (Math.random() - 0.5) * 4, 2.5 + Math.random() * 3, fz * v * 0.6 + (Math.random() - 0.5) * 4, color, 1, 8 + Math.random() * 2, 0, -h, 0);
+    pool.spawn(x, y + 0.2, z, fx * v * 0.6 + (Math.random() - 0.5) * 4, 2.5 + Math.random() * 3, fz * v * 0.6 + (Math.random() - 0.5) * 4, color, 1, 8 + Math.random() * 2, rx, ry, rz);
     this.parts(x, z, 4, car?.livery?.main ?? 0x888888, y);
   }
   // world.feel from buildWorld: { tyres: { inst, spots: [[x, z, nx, nz]] }, barrierAt(k, side), surfaceAt(k, side) }
@@ -452,14 +456,15 @@ export class Effects {
     const v = c.v || 0, sp = Math.abs(v), L = this.level;
     const thr = c.input?.throttle || 0;
     // ---- exhaust ----
-    const E = EXHAUST[bike ? 'bike' : 'car'];
+    const kind = bike ? 'bike' : c.kind === 'truck' ? 'truck' : 'car';   // TRUCK: diesel smoke is in truckMesh.emitTruckFx
+    const E = EXHAUST[kind];
     const lean = bike ? c.lean || 0 : 0;
     // a bike's silencer swings with the lean (roll about the contact line)
     const cl = Math.cos(lean), sl = Math.sin(lean);
     const ez = E[1] * sl + E[2] * cl, ey = E[1] * cl - E[2] * sl + (c.airY || 0);
     const ex = c.x + fx * E[0] + rx * ez, ezw = c.z + fz * E[0] + rz * ez;
     const { gear, rpm } = gearAndRpm(v);
-    if (this.haze && thr > 0.6 && rpm > 9800 && Math.random() < 0.35) {
+    if (kind !== 'truck' && this.haze && thr > 0.6 && rpm > 9800 && Math.random() < 0.35) {
       this.haze.emit(ex - fx * 0.15, ey + 0.03, ezw - fz * 0.15, fx * v * 0.6 + (Math.random() - 0.5) * 0.4, 0.5 + Math.random() * 0.4,
         fz * v * 0.6 + (Math.random() - 0.5) * 0.4, 0.35 + Math.random() * 0.2, bike ? 0.35 : 0.5, bike ? 0.5 : 0.9, -0.5, HAZE, 0.13);
     }
@@ -467,7 +472,7 @@ export class Effects {
     if (!st) { st = { gear, thr, cool: 0 }; this.state.set(c, st); }
     st.cool = Math.max(0, st.cool - 1 / 120);
     const downshift = gear < st.gear && sp > 15, lift = st.thr > 0.8 && thr < 0.15 && rpm > 9000;
-    if ((downshift || lift) && st.cool === 0 && Math.random() < (downshift ? 0.7 : 0.5)) {
+    if (kind !== 'truck' && (downshift || lift) && st.cool === 0 && Math.random() < (downshift ? 0.7 : 0.5)) {
       st.cool = 0.12;
       const n = 3 + Math.floor(Math.random() * 4);
       for (let k = 0; k < n; k++) {
@@ -482,7 +487,7 @@ export class Effects {
     const w = this.wet;
     if (w <= 0.05 || sp < 15 || c.air > 0) return;
     const k = Math.min(1, (sp - 15) / 45) * Math.min(1, w * 1.2) * L.rate * (bike ? 0.5 : 1);
-    const [back, half] = REAR[bike ? 'bike' : 'car'];
+    const [back, half] = REAR[kind];
     const sides = bike ? [0] : [-1, 1];
     for (const s of sides) {
       for (let n = 0; n < 2; n++) {
