@@ -87,6 +87,14 @@
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
   .foot { margin-top: 16px; font-size: 13px; color: var(--dim); }
   .foot a { color: var(--dim); }
+  /* ghost delta + championship (src/ghost.js, src/championship.js) */
+  #gdelta.ahead { color: #4be08a; } #gdelta.behind { color: #ff5a4e; }
+  #champ { margin: 4px 0 8px; font-size: 15px; color: var(--dim); }
+  #champ .actions { margin-top: 8px; } #champ button { font-size: 16px; padding: 7px 16px; }
+  #results .card { max-height: 94vh; overflow-y: auto; }
+  #champ-results h2 { margin: 6px 0 0; font-size: 22px; font-style: italic; }
+  #champ-results table { font-size: 16px; margin: 8px 0 14px; }
+  #champ-results .champion { font-size: 30px; font-weight: 800; font-style: italic; color: var(--hot); margin: 8px 0; }
 </style>
 </head>
 <body>
@@ -101,6 +109,7 @@
     <div class="row"><span>Current</span><span id="cur">--:--.---</span></div>
     <div class="row"><span>Last</span><span id="last">--:--.---</span></div>
     <div class="row"><span>Best</span><span id="best">--:--.---</span></div>
+    <div class="row hidden" id="gd-row"><span>Ghost</span><span id="gdelta"></span></div>
   </div>
   <div class="box" id="br">
     <div id="speed">0</div>
@@ -124,12 +133,17 @@
     <h1>Apex<span>Line</span></h1>
     <p class="sub">3D racing in single-seaters or superbikes against five computer drivers on eight circuits around the world. Start from the back of the grid and fight your way to the front.</p>
     <div class="pick">
-      <label>Mode <select id="mode"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option></select></label>
+      <label>Mode <select id="mode"><option value="arcade" selected>Arcade: items and hazards</option><option value="gp">Grand Prix: pure racing</option><option value="championship">Championship: a season, Grand Prix rules</option></select></label>
       <label>Vehicle <select id="vehicle"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option></select></label>
       <label>Circuit <select id="circuit"></select></label>
       <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>
       <label>Weather <select id="weather"><option value="changeable" selected>Changeable: rain may come</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
       <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    </div>
+    <div id="champ" class="hidden">
+      <div id="champ-status"></div>
+      <div class="actions"><label>Season <select id="champ-len"><option value="full" selected>Full season</option><option value="short">Short: 4 races</option></select></label>
+        <button id="champ-continue">Continue season</button><button class="ghost" id="champ-new">New season</button></div>
     </div>
     <p id="blurb" class="blurb"></p>
     <div class="controls">
@@ -145,7 +159,8 @@
     <div class="actions">
       <button id="start">Start race</button>
       <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
-      <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option></select></label>
+      <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option><option value="tt">None (time trial)</option></select></label>
+      <label>Ghost <select id="ghost"><option value="best" selected>Best lap</option><option value="off">Off</option></select></label>
     </div>
     <div id="record"></div>
     <div class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. Press Enter to start.</div>
@@ -156,7 +171,8 @@
   <div class="card">
     <h1>Results</h1>
     <table><tbody id="results-body"></tbody></table>
-    <div class="actions"><button id="again">Race again</button><button class="ghost" id="to-menu">Menu</button></div>
+    <div id="champ-results"></div>
+    <div class="actions"><button id="champ-next" class="hidden">Next race</button><button id="again">Race again</button><button class="ghost" id="to-menu">Menu</button></div>
   </div>
 </div>
 
