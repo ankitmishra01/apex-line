@@ -986,43 +986,81 @@ function medIsland(scene, T, circuit, ctx, upd, lamps) {
     street.push({ x, y: Math.min(0, gy) - 0.2, ground: gy, z, w, h: h + Math.max(0, gy), d, yaw: face, wall: Math.random() < 0.12 ? pick(accents) : pick(whites), roof: pick(whites), door: pick(blues) });
   }
   houses.push(...street);
-  // --- the town climbing the hill: dense near the foot, thinning upward ---
-  const wantHill = byLvl([180, 420, 700]);
-  let nh = 0;
-  // villages, not a scatter: a main chora above the middle of the bay, a smaller one to the east, a hamlet high to
-  // the west, plus a ribbon of houses along the foot of the hill
-  const towns = [[ctx.cx - ctx.span * 0.1, 150, 230, 0.5], [ctx.cx + ctx.span * 0.32, 90, 140, 0.22], [ctx.cx - ctx.span * 0.42, 260, 90, 0.1]];
-  const g3 = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.3;
-  for (let k = 0; k < wantHill * 12 && nh < wantHill; k++) {
-    let x, z, u = Math.random();
-    const tw = towns.find((t) => (u -= t[3]) < 0);
-    if (tw) { x = tw[0] + g3() * tw[2]; z = H.footZ - Math.max(4, tw[1] + g3() * tw[2] * 0.6); }
-    else { x = ctx.cx + rnd(-ctx.span * 0.55, ctx.span * 0.55); z = H.footZ - rnd(4, 60); }
-    const gy = hAt(x, z);
-    if (gy < 1 || gy > 190 || ctx.clearance(x, z) < ctx.WALL + 12 || inTunnel(x, z)) continue;
-    const w = rnd(7, 11), d = rnd(7, 10);
-    const lo = Math.min(hAt(x - w / 2, z - d / 2), hAt(x + w / 2, z - d / 2), hAt(x - w / 2, z + d / 2), hAt(x + w / 2, z + d / 2)), hi = Math.max(hAt(x - w / 2, z - d / 2), hAt(x + w / 2, z - d / 2), hAt(x - w / 2, z + d / 2), hAt(x + w / 2, z + d / 2));
-    if (hi - lo > 9) continue;
-    if (houses.some((s) => Math.abs(s.x - x) < (s.w + w) / 2 && Math.abs(s.z - z) < (s.d + d) / 2 && Math.abs(s.ground - gy) < 8)) continue;
-    const h = rnd(4.5, 8);
-    houses.push({ x, y: lo - 1, ground: lo, z, w, h: h + (hi - lo) + 1, d, yaw: rnd(-0.08, 0.08), wall: Math.random() < 0.1 ? pick(accents) : pick(whites), roof: pick(whites), door: pick(blues) });
-    nh++;
+  // --- the town climbing the hill: villages of houses in tight terraces along the contours, stepped lanes
+  // running straight up through them, densest near the shore and narrowing toward the top ---
+  const wantHill = byLvl([90, 170, 240]);
+  // [centre x, half-width at the foot, number of terrace rows]
+  const towns = [[ctx.cx - ctx.span * 0.1, ctx.span * 0.24, 16], [ctx.cx + ctx.span * 0.33, ctx.span * 0.13, 10], [ctx.cx - ctx.span * 0.43, ctx.span * 0.07, 6]];
+  const footH = hAt(ctx.cx, H.footZ - 2), ROW = 9;
+  // cap each village at about two-thirds of the hill's height above it
+  for (const t of towns) {
+    let crest = 0;
+    for (let dz = 100; dz <= 1200; dz += 50) crest = Math.max(crest, hAt(t[0], H.footZ - dz));
+    t[2] = Math.max(2, Math.min(t[2], Math.floor((crest * 0.66 - footH - 4) / ROW)));
   }
+  // z (uphill of the foot) where the hill reaches height lv at x: bisection, the hill rises steadily northward
+  const zAtLevel = (x, lv) => {
+    let zn = H.footZ - 900, zs = H.footZ;
+    if (hAt(x, zn) < lv) return null;
+    for (let i = 0; i < 14; i++) { const zm = (zn + zs) / 2; if (hAt(x, zm) >= lv) zn = zm; else zs = zm; }
+    return (zn + zs) / 2;
+  };
+  const footprint = (x, z, w, d) => {
+    const c = [hAt(x - w / 2, z - d / 2), hAt(x + w / 2, z - d / 2), hAt(x - w / 2, z + d / 2), hAt(x + w / 2, z + d / 2), hAt(x, z)];
+    return [Math.min(...c), Math.max(...c)];
+  };
+  const overlaps = (x, z, w, d, gy, pad = 0.3) => houses.some((s) => Math.abs(s.x - x) < (s.w + w) / 2 + pad && Math.abs(s.z - z) < (s.d + d) / 2 + pad && Math.abs(s.ground - gy) < 7);
+  // churches first, so the houses pack around them: blue domes spread through the villages
+  const churches = [];
+  for (let c = 0, tries = 0; c < byLvl([3, 5, 7]) && tries < 400; tries++) {
+    const tw = towns[c % towns.length], k = Math.floor(rnd(1, tw[2] * 0.8));
+    const x = tw[0] + rnd(-0.6, 0.6) * tw[1] * (1 - k / tw[2]), z0 = zAtLevel(x, footH + 4 + k * ROW);
+    if (z0 == null) continue;
+    const z = z0 - 6, [lo, hi] = footprint(x, z, 15, 11);
+    if (hi - lo > 10 || ctx.clearance(x, z) < ctx.WALL + 20 || inTunnel(x, z) || churches.some((q) => Math.hypot(q.x - x, q.z - z) < 60)) continue;
+    churches.push({ x, z, lo, hi });
+    houses.push({ x, y: lo - 1, ground: lo, z, w: 15, h: 0.01, d: 11, yaw: 0, ghost: true });   // keeps houses off the plot
+    c++;
+  }
+  let nh = 0;
+  for (const [tx, hw, rows] of towns) {
+    const laneXs = [];
+    for (let lx = tx - hw + rnd(15, 40); lx < tx + hw; lx += rnd(32, 55)) laneXs.push(lx);
+    for (let k = 0; k < rows && nh < wantHill; k++) {
+      const lv = footH + 4 + k * ROW, half = hw * (1 - 0.75 * k / rows) * rnd(0.85, 1.05), fill = 0.97 - 0.4 * k / rows;
+      let x = tx - half + rnd(0, 6);
+      while (x < tx + half && nh < wantHill) {
+        const w = rnd(11, 20), d = rnd(8, 11), cx = x + w / 2;           // terrace blocks: several houses under one run of roofs
+        x += w + (Math.random() < 0.3 ? rnd(1, 3) : 0.3);
+        if (laneXs.some((l) => Math.abs(l - cx) < w / 2 + 2.2)) { x += 1; continue; }        // keep the stepped lanes open
+        if (Math.random() > fill) continue;
+        const z0 = zAtLevel(cx, lv);
+        if (z0 == null) continue;
+        const z = z0 - d / 2 - 0.5, [lo, hi] = footprint(cx, z, w, d);
+        if (hi - lo > 12 || lo < 0.5 || ctx.clearance(cx, z) < ctx.WALL + 12 || inTunnel(cx, z)) continue;
+        if (overlaps(cx, z, w, d, lo)) continue;
+        const h = rnd(5, 7.5) + (Math.random() < 0.2 ? 3 : 0);
+        houses.push({ x: cx, y: lo - 3, ground: lo, z, w, h: h + (hi - lo) + 3, d, yaw: rnd(-0.03, 0.03), wall: Math.random() < 0.1 ? pick(accents) : pick(whites), roof: pick(whites), door: pick(blues) });
+        nh++;
+      }
+    }
+  }
+  const ghosts = houses.filter((h) => h.ghost);
+  for (const g of ghosts) houses.splice(houses.indexOf(g), 1);
   buildHouseSet(scene, houses, { gable: false, glows, doorW: 1.2, doorH: 2.2, shutters: LVL() > 0 });
-  // --- churches with blue domes and little bell towers ---
+  // --- churches with blue domes and little bell towers, on a plinth that reaches the ground on the downhill side ---
   const domeMat = std(0x1f5fb4, { roughness: 0.5 }), white = std(0xf7f5f0);
-  for (let c = 0, tries = 0; c < 3 && tries < 400; tries++) {
-    const x = ctx.cx + rnd(-ctx.span * 0.45, ctx.span * 0.45), z = H.footZ - rnd(30, 300), gy = hAt(x, z);
-    if (gy < 2 || gy > 150 || ctx.clearance(x, z) < ctx.WALL + 20) continue;
-    const g = new THREE.Group(); g.position.set(x, gy - 1, z); scene.add(g);
+  for (const { x, z, lo, hi } of churches) {
+    const g = new THREE.Group(); g.position.set(x, hi, z); scene.add(g);
+    const plinth = hi - lo + 1.5;
+    g.add(mesh(new THREE.BoxGeometry(15, plinth, 11), white, 0, -plinth / 2 + 0.2, 0));
     g.add(mesh(new THREE.BoxGeometry(14, 8, 10), white, 0, 4, 0));
     g.add(mesh(new THREE.CylinderGeometry(3.6, 3.6, 2, 16), white, 0, 9, 0));
-    const d = dome(3.8, domeMat); d.position.y = 10; g.add(d);
+    const dm = dome(3.8, domeMat); dm.position.y = 10; g.add(dm);
     g.add(mesh(new THREE.BoxGeometry(0.2, 1.8, 0.2), std(0xe8e0cc), 0, 14.6, 0));
     g.add(mesh(new THREE.BoxGeometry(1.2, 0.2, 0.2), std(0xe8e0cc), 0, 14.9, 0));
     g.add(mesh(new THREE.BoxGeometry(3.4, 5, 2.2), white, 5.8, 10.5, 0));
     g.add(mesh(new THREE.BoxGeometry(1.4, 2, 2.4), std(0x2a2a2a), 5.8, 11.5, 0, false));
-    c++;
   }
   // --- windmills along the ridge, sails turning ---
   const mills = [];
