@@ -1,6 +1,6 @@
 # Apex Line
 
-A 3D open-wheel racing game in your browser. Race eleven computer drivers on eight original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
+A 3D open-wheel racing game in your browser. Race eleven computer drivers on twelve original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
 
 **Play it:** https://ankitmishra01.github.io/apex-line/
 
@@ -61,10 +61,14 @@ Pick **Single-seater** or **Superbike** in the menu. Bikes lean into corners (up
 | Palm Reef | Caribbean coast | Flowing seaside sweepers |
 | Maple Ridge | New England | Autumn esses through the forest |
 | Red Gum Downs | Australian outback | Wide and very fast |
-| Rani Bagh Ring | Rajasthan, India | Desert circuit with local scenery |
-| Cape Point Ring | Cape Town, South Africa | Coastal circuit under a flat-topped mountain |
+| Rani Bagh Ring | Rajasthan, India | Fast and flowing below a hill fort, two slow bazaar corners |
+| Cape Point Ring | Cape Town, South Africa | Atlantic sweepers, esses and a hairpin below a flat-topped mountain |
+| Ravnfjord Ring | Fjord country, Norway | Dusk under the northern lights: fast sweepers by still water, a hairpin up the valley side |
+| Cerro Viento | Patagonian Andes | Very long straights and high-speed kinks under granite spires, wide run-off, strong wind |
+| Nyika Plains | East African savanna | Golden hour: flowing medium-speed bends, red-earth run-off, herds and a snow-capped volcano |
+| Porto Lefko | Aegean island | Tight street circuit up a whitewashed hill town, a covered section and a fast sea-front straight |
 
-Time of day can be the circuit's default, day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
 ## Weather
 
@@ -165,8 +169,8 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 
 | File | What it does |
 |---|---|
-| `src/circuits.js` | The eight circuits: layout points, width, run-off, region, time of day |
-| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky |
+| `src/circuits.js` | The twelve circuits: layout points, width, run-off, region, time of day |
+| `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky, with the fjord's aurora |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
@@ -174,9 +178,9 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
 | `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
-| `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, coloured by height and slope with distance haze |
+| `src/terrain.js` | Sculpted far terrain from fractal noise: mountain ranges with snow, hills with woodland, dunes, mesas, the Cape's flat-topped mountain and the fort hill, fjord cliffs, granite spires with a glacier, the savanna plain and its volcano, the Aegean hill, coloured by height and slope with distance haze |
 | `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
-| `src/landmarks.js` | Local scenery for Rajasthan and Cape Town |
+| `src/landmarks.js` | Local scenery: the Rajasthan fort, Cape Town, fjord waterfalls and timber houses, Andes wind-bent shrubs and flags, savanna acacias, termite mounds and herds, the Aegean town, tunnel and harbour |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
 | `src/rain.js` | Falling rain around the camera, computed on the GPU (one draw call) |
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
@@ -198,7 +202,7 @@ Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
 - `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay` (ids: lakeside-park, dune-lights, marina-quay, palm-reef, maple-ridge, red-gum-downs, rani-bagh, cape-point, ravnfjord-ring, cerro-viento, nyika-plains, porto-lefko), `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 

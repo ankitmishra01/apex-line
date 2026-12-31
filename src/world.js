@@ -619,7 +619,8 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
 
     // gravel: pebbly texture tinted per region, raised lip on the track side
     const GRAVEL = { alpine: '#a8a399', 'desert-night': '#d8be8e', 'tropical-coast': '#ddd3b8', 'autumn-forest': '#a29a8c',
-      outback: '#c79c74', 'south-asia': '#cbb68c', 'cape-coast': '#b8ae9c' };
+      outback: '#c79c74', 'south-asia': '#cbb68c', 'cape-coast': '#b8ae9c',
+      'nordic-fjord': '#8e8d88', patagonia: '#a89f88', savanna: '#b4633c' };
     const gravelMaps = cached('gravel', () => {
       const S = 256, col = makeCanvas(S, S), c = col.getContext('2d'), hc = makeCanvas(S, S), h = hc.getContext('2d');
       c.fillStyle = '#b9b6b0'; c.fillRect(0, 0, S, S); h.fillStyle = '#404040'; h.fillRect(0, 0, S, S);

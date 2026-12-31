@@ -118,6 +118,8 @@ export function createSky(scene, theme) {
   }));
   dome.renderOrder = -1;
   scene.add(dome);
+  // Aurora (themes with aurora: true): green curtains that show as the sky darkens. See buildAurora below.
+  const aurora = theme.aurora ? buildAurora(scene, theme.aurora) : null;
 
   // Clouds: cumulus built from stacked soft billboards (one instanced draw). Each puff knows its height in its
   // cloud, so tops are lit in the sun's colour and flat bases are shaded; the clusters drift with the wind and
@@ -389,6 +391,7 @@ export function createSky(scene, theme) {
     SKY_SHARED.uTime.value = clock;
     SKY_SHARED.uNight.value = state.night; SKY_SHARED.uOvercast.value = state.overcast;
     dome.position.set(focus.x, 0, focus.z);
+    if (aurora) aurora.position.set(focus.x, 0, focus.z);
     drift.x += dt * 6; drift.y += dt * 1.5;
     cloudU.uDrift.value.copy(drift); cloudU.uFocus.value.set(focus.x, focus.z);
     if (birds && !birds.placed) {
@@ -432,3 +435,76 @@ export function createSky(scene, theme) {
 }
 
 export const TIME_PRESET = { day: 0.1, sunset: 0.52, night: 1 };
+TIME_PRESET.dusk = 0.8;     // late dusk: the last blue in the sky, stars and the aurora coming out
+
+// ---- Aurora: a few folded curtains of light low in the sky (opts.dir: azimuth in radians the curtains centre
+// on, measured like atan2(z, x); default north). Additive, unlit, no fog, keeps the destination alpha so the
+// pixels still count as sky for post.js. Brightness follows SKY_SHARED.uNight, dims under overcast, and the
+// rays shimmer and drift in the vertex/fragment shaders: no per-frame JavaScript. One draw call.
+export function buildAurora(scene, opts = {}) {
+  const o = typeof opts === 'object' ? opts : {};
+  // high in the sky (about 35-70 degrees up), so it clears mountains and fjord walls around the circuit
+  const dir = o.dir ?? -Math.PI / 2, R = o.radius ?? 2300;
+  const curtains = o.curtains ?? [
+    { a0: -1.05, a1: 0.65, y0: 1700, y1: 3900, r: 1.0, ph: 0.0 },
+    { a0: -0.4, a1: 1.2, y0: 2100, y1: 4100, r: 0.8, ph: 2.1 },
+    { a0: -1.5, a1: -0.25, y0: 1500, y1: 3400, r: 1.25, ph: 4.3 },
+  ];
+  const pos = [], uvw = [], idx = [];
+  const SEG = 90;
+  curtains.forEach((c, ci) => {
+    const base = pos.length / 3;
+    for (let k = 0; k <= SEG; k++) {
+      const t = k / SEG, a = dir + c.a0 + (c.a1 - c.a0) * t;
+      // the curtain folds back and forth as it runs across the sky
+      const rr = R * c.r * (1 + 0.07 * Math.sin(t * 9.0 + c.ph) + 0.04 * Math.sin(t * 23.0 + c.ph * 2));
+      const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+      pos.push(x, c.y0, z, x, c.y1, z);
+      uvw.push(t, 0, ci, t, 1, ci);
+      if (k > 0) { const b = base + k * 2; idx.push(b - 2, b, b - 1, b - 1, b, b + 1); }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aUV', new THREE.Float32BufferAttribute(uvw, 3));
+  g.setIndex(idx);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: SKY_SHARED.uTime, uNight: SKY_SHARED.uNight, uOvercast: SKY_SHARED.uOvercast, uGain: { value: o.gain ?? 1 } },
+    transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    vertexShader: `
+      attribute vec3 aUV; uniform float uTime; varying vec3 vUV;
+      void main(){
+        vec3 p = position;
+        float sw = sin(aUV.x * 14.0 + uTime * 0.11 + aUV.z * 2.0) * 70.0 + sin(aUV.x * 31.0 - uTime * 0.07) * 25.0;
+        p.xz += normalize(p.xz) * sw * (0.4 + aUV.y);
+        vUV = aUV;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float uTime, uNight, uOvercast, uGain; varying vec3 vUV;
+      float h1(float x){ return fract(sin(x * 91.7) * 43758.5453); }
+      float n1(float x){ float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(h1(i), h1(i + 1.0), f); }
+      void main(){
+        float u = vUV.x, v = vUV.y, c = vUV.z;
+        // vertical rays: fine streaks drifting sideways, grouped into brighter bundles
+        float rays = n1(u * 260.0 + uTime * 0.35 + c * 17.0) * 0.55 + n1(u * 90.0 - uTime * 0.12 + c * 5.0) * 0.45;
+        float bundles = smoothstep(0.25, 0.85, n1(u * 11.0 + uTime * 0.03 + c * 3.0));
+        float lower = smoothstep(0.0, 0.07, v) * pow(1.0 - v, 1.35);            // sharp lower hem, fading upward
+        float ends = smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.88, u);
+        float I = lower * ends * (0.35 + 0.65 * rays) * (0.35 + 0.65 * bundles);
+        vec3 green = vec3(0.16, 1.0, 0.48), teal = vec3(0.1, 0.75, 0.6), violet = vec3(0.55, 0.2, 0.75);
+        vec3 col = mix(green, teal, smoothstep(0.1, 0.4, v) * 0.5);
+        col = mix(col, violet, smoothstep(0.55, 0.95, v) * 0.7);
+        col += vec3(0.5, 0.2, 0.6) * smoothstep(0.08, 0.0, v) * 0.4;             // a pinkish fringe on the hem
+        float vis = smoothstep(0.25, 0.75, uNight) * (1.0 - 0.95 * uOvercast) * uGain;
+        gl_FragColor = vec4(col * I * vis * 0.9, 0.0);
+      }`,
+  });
+  const m = new THREE.Mesh(g, mat);
+  m.frustumCulled = false; m.renderOrder = 0;
+  m.name = 'aurora';
+  scene.add(m);
+  return m;
+}
