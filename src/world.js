@@ -5,7 +5,7 @@ import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
 import { createTrackLights, createTunnelLights } from './lights.js';
-import { buildCrowd } from './crowd.js';
+import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
@@ -731,6 +731,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       postSpots.push([T.px[k] + T.nx[k] * l, T.pz[k] + T.nz[k] * l, 1.08, T.ang[k]]);
     }
   }
+  let tyreInfo = null;
   // Tyre walls: stacked tyres two rows deep (one on street and Low) behind a coloured conveyor belt.
   if (tyreZones.length) {
     const tyreTex = cached('tyres', () => canvasTex(64, 128, (c, w, h) => {
@@ -752,7 +753,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       const s0 = T.s[wrapK(zt.k0 + 2)], s1 = s0 + (zt.len - 4) * T.ds;
       for (let r = 0; r < rows; r++) for (let s = s0 + r * 0.31; s < s1; s += 0.62) {
         const p = at(s, zt.o * (WALL + 0.17 + r * 0.6));
-        spots.push([p.x, p.z]);
+        spots.push([p.x, p.z, zt.o * p.nx, zt.o * p.nz]);   // + outward normal (FEEL: squash direction)
       }
     }
     const inst = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ map: tyreTex, vertexColors: true, roughness: 0.92 }), spots.length);
@@ -763,6 +764,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       inst.setColorAt(i, cc.setScalar(R(0.8, 1.1)));
     });
     inst.castShadow = true; inst.receiveShadow = true; scene.add(inst);
+    tyreInfo = { inst, spots };   // FEEL: effects.js squashes these on a hit
     // the belt across their front face, where the physics wall is
     const beltTex = canvasTex(128, 32, (c, w, h) => {
       c.fillStyle = theme.barrier[0]; c.fillRect(0, 0, w / 2, h);
@@ -1377,6 +1379,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     crowd.update(dt, excite);
     for (const u of updaters) u(dt);
     const night = sky.state.night;
+    setCrowdNight(night);
     for (const m of lampMats) m.emissiveIntensity = night * 2.2;
     for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
     for (const [m, base, k] of lampMatsExtra) m.emissiveIntensity = base + night * k;
@@ -1416,8 +1419,25 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     if (!podium) podium = { ...at(-40, WALL + 6), o: 1 };
   }
 
+  // FEEL hooks (effects.js barrier responses): barrier type and run-off surface at sample k on a side (+1 right)
+  const barrierAt = (k, side) => {
+    k = wrapK(k | 0);
+    if (barOff[sideIx(side)][k] > 0.6) return 'tyres';
+    return concrete(k) ? 'concrete' : 'armco';
+  };
+  const surfaceAt = (k, side) => {
+    k = wrapK(k | 0);
+    const z = zone[sideIx(side)][k];
+    return street || z === 1 ? 'asphalt' : z === 2 && zoneT[sideIx(side)][k] > 0.3 ? 'gravel' : 'grass';
+  };
+  const feel = { tyres: tyreInfo, barrierAt, surfaceAt };
   scene.userData.track = { setWet, setTower };    // debug / headless checks
   // after-dark lights: call each frame with the race field (see lights.js)
   const updateLights = (cars, focus, rain = 0) => trackLights.update(cars, focus, sky.state.night, Math.max(0, wetK), rain);
-  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, setWeather: (w) => space?.setWeather(w) };
+  // audio (sfx.js): grandstand slap-echo zones along the lap, and the run-off surface beside the track
+  const standZones = placedStands.map(({ i, side, len }) => ({ type: 'stand', s0: T.s[i] - len / 2 - 10, s1: T.s[i] + len / 2 + 10, side, d: WALL + 9,
+    x: T.px[i] + T.nx[i] * side * (WALL + 9), z: T.pz[i] + T.nz[i] * side * (WALL + 9) }));
+  const surfaceZone = (k, lat) => ['grass', 'runoff', 'gravel'][zone[sideIx(lat)][((k % n) + n) % n]] || 'grass';
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone },
+    pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT }, setWeather: (w) => space?.setWeather(w) };
 }

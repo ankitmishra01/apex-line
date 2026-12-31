@@ -156,6 +156,17 @@ the rev lights, gear and speed; the rev lights flash at the shift point. Animati
 system asks for reduced motion. With touch controls the speed moves to the bottom centre between the stick and
 the pedals, and on a phone held sideways the minimap takes the running order's place.
 
+## Sound
+
+The game is silent until you press **M** (or Sound on the pause screen); nothing audio-related is even created before that. Every sound is synthesised live with Web Audio from the physics; there are no recordings.
+
+- **Engines** follow real engine orders: the single-seater is an even-firing 1.6 L V6 (600 Hz at 12,000 rpm), the superbike a crossplane inline-4 with the uneven half-order growl, and the race truck a 13 L inline-6 turbodiesel (125 Hz at 2,500 rpm) with turbo whistle. Separate on-throttle and off-throttle tones, firing-rate pulses, gear whine and turbo hiss.
+- **Gear changes**: a virtual gearbox per vehicle shifts with hysteresis and drops the revs by the real gear ratio, so short low gears drop far and tall top gears barely move. Upshifts cut the sound briefly (a sharp crack on the car, an ignition-cut pop on the bike, a slow air-dump on the truck); downshifts blip the throttle, one per gear, spaced like a real braking chain into a hairpin; lifting at high revs gives overrun pops; the truck barks on its exhaust brake, hisses when the air brakes release and sits on a 160 km/h speed governor.
+- **Tyres and surfaces**: squeal only when the tyres slide past their grip peak (not on every corner), a higher-pitched edge when they go well past it, scrub on lock-ups, traction-control stutter on slippery exits, kerb rumble at the stripe rate, grass swish, gravel stones and rumble, wind and road roar rising with speed.
+- **Other cars**: the three nearest cars are heard with Doppler (an 8-semitone drop as one passes at 290 km/h), distance falloff, air absorption (far cars sound dull) and a whoosh on close passes.
+- **Places and crowd**: slap echo by the grandstands, tunnel reverb wherever a circuit has a tunnel, a crowd that swells for overtakes, lead changes, crashes and the finish.
+- **Mix**: onboard view brings up wind, tyres and gear whine and muffles other cars; the engine, other cars and crowd dip while the commentators speak; impacts dip the engine but never silence it. Pause, menus, replays and hidden tabs are silent.
+
 ## Driving
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
@@ -179,6 +190,8 @@ and lean: the rider slides beside the bike) or a highside (the rear slides then 
 is thrown 1-2 m up and the fairing breaks); the rider slides on their own friction and only remounts once
 they have stopped. Heavy trucks push other vehicles instead of bouncing off them and roll over only when tripped.
 
+The feedback scales with the band. Heavy and Big hits shake the camera, widen the view for a moment and briefly slow time (at most 0.15 s). A Big crash cuts to a trackside camera in slow motion for about a second; press any key to skip it. Shards and loose wings and wheels scatter and come to rest. Tyre walls squash and stay pushed back, guardrails throw a trail of sparks, and gravel traps kick up dust. The small diagram next to your speed shows which parts are damaged, and lost parts are outlined. A gamepad rumbles on contact. The **Camera shake** menu option has three settings: Full, Reduced (light shake only, with no slow motion, freeze or zoom) and Off. Reduced is the default when your system asks for reduced motion.
+
 ## Controls
 
 | Key | Action |
@@ -191,7 +204,7 @@ they have stopped. Heavy trucks push other vehicles instead of bouncing off them
 | C | Chase or cockpit camera |
 | R | Reset onto the track |
 | P / Esc | Pause |
-| M | Engine sound on/off (silent by default; trucks add an air-brake hiss) |
+| M | Sound on/off: engine, tyres, other cars, crowd (silent by default; trucks add an air-brake hiss) |
 | V | Commentary captions on/off |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 | Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
@@ -233,7 +246,8 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/circuits.js` | The circuits, 12 on Earth and 6 in space: layout points, width, run-off, region, time of day; for space also gravity, weather type, grip sectors and jumps |
 | `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky: an analytic dome with sun glow, sunset colours, stars, the Milky Way and the moon's phase. It also draws cirrus, a stratus deck, scud, distant ranges (`FAR_RANGES`), rain curtains, lightning and rainbows, plus lit billboard cumulus and cloud shadows (`addCloudShadows`), and the fjord's aurora |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
-| `src/effects.js` | Sparks, tyre smoke, dust and flying debris |
+| `src/effects.js` | Sparks, tyre smoke, dust, gravel plumes, instanced debris and loose parts, barrier responses (tyre-wall squash, energy blocks, guardrail spark trails), all in fixed pools sized by graphics quality |
+| `src/feel.js` | Impact feedback: severity bands, camera trauma shake (smooth seeded noise), hit-stop, FOV punch, slow-motion crash cam, gamepad rumble, the HUD damage diagram |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
 | `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade, body roll and low-bounce contact |
 | `src/impact.js` | Impact model: severity bands, barrier types per section, contact numbers per class (car, bike, truck), part breakage and its handling cost, animation kicks, bike lowside / highside, the rider's ragdoll-lite slide |
@@ -243,7 +257,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/truckMesh.js` | The race truck: cab with livery and door numbers, grille, splitter, stacks, mirrors, driver in the cab; body roll with a lagging cab, diesel smoke and brake water spray |
 | `src/world.js` | Asphalt, kerbs, barriers, start gantry with race lights, grandstands, trees, verge grass and stones |
 | `src/terrain.js` | Sculpted far terrain: warped ridged noise, carved valleys and thermal erosion. Mountains, hills, dunes and mesas are kinds in a registry (`registerTerrain`). Colour comes from height, slope and curvature. The shader adds triplanar rock detail with bump, cloud shadows and aerial perspective (height fog that turns bluer with distance). Circuit kinds also include the Cape's flat-topped mountain and the fort hill, fjord cliffs, granite spires with a glacier, the savanna plain and its volcano, the Aegean hill |
-| `src/crowd.js` | 2,400 animated fans with faces, hair, caps and waving flags |
+| `src/crowd.js` | Up to 2,400 fans: sculpted bodies (men, women, children; varied height, build and skin tone), heads with a face atlas, hair styles, caps, beanies and sun hats, sunglasses on sunny circuits, jackets, hoodies, scarves and team merch with fabric folds. They breathe, sway, clap, wave, fly flags, turn their heads to follow the cars, and stand up and cheer when the leader or the player goes by. Full detail near the camera, a lighter body further off and a single merged mesh in the distance, per 36 m cell |
 | `src/landmarks.js` | Local scenery: the Rajasthan fort, Cape Town, fjord waterfalls and timber houses, Andes wind-bent shrubs and flags, savanna acacias, termite mounds and herds, the Aegean town, tunnel and harbour |
 | `src/spacesky.js` | Skies of the space circuits: one dome shader with stars, nebula, suns, lit moons and planets (gas bands, oceans, rings with shadows, atmosphere rims) and the station ring; lights and fog per world |
 | `src/space.js` | Scenery of the space circuits: dunes, mesas and the shield volcano, ice fissures and geysers, lava lakes and eruptions, crystal spires, station modules and tunnels, asteroids and jump ramps; dust and ash storms |
@@ -252,7 +266,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/rain.js` | Rain computed on the GPU: streaks round the camera, splashes on the ground, rain sheets in the middle distance (Medium/High) and lightning in heavy storms |
 | `src/lights.js` | After dark: floodlight light pools on the track, real spot lights with shadows for the nearest towers (Medium 1, High 2), headlight cones and tail-light glows on every vehicle (`setLightProfile(kind, …)` for new vehicle kinds), light streaks on a wet track |
 | `src/skids.js` | Skid marks: one ring-buffer mesh, faded in the shader, with soft edges and tread grooves |
-| `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
+| `src/people.js` | Marshals in hi-vis overalls with flags and radios, photographers with long lenses on monopods, a pit crew per team in front of its garage (wheel guns, tyre carriers, crew chief) and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, depth-only ambient occlusion (contact shading under cars, at wall feet), bloom, sun glare, AgX tone curve, per-region colour grade, vignette, speed blur, FXAA |
 | `src/materials.js` | Scenery surfaces: animated water that reflects the live sky, anti-tiling ground with grass normal detail, wind sway for trees, shadow tuning |
 | `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
@@ -264,14 +278,16 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/grid.js` | The 12-slot starting grid shared by the race, the painted grid boxes and the tests |
 | `src/lod.js` | Low graphics: only the 4 vehicles nearest the camera cast shadows, and small parts are hidden on vehicles beyond 120 m |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
-| `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
+| `src/audio.js` | Engine voices per vehicle class (`AUDIO_PROFILES`: car, bike, truck), virtual gearbox with shift events, master mute gate |
+| `src/sfx.js` | Tyres, kerbs, surfaces, wind, impacts, nearest-three AI cars with Doppler and air absorption, tunnel/grandstand reverb, crowd, view mix and commentary ducking |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
 - `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay` (ids: lakeside-park, dune-lights, marina-quay, palm-reef, maple-ridge, red-gum-downs, rani-bagh, cape-point, ravnfjord-ring, cerro-viento, nyika-plains, porto-lefko), `?time=night`, `?mode=gp`, `?vehicle=bike|truck`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
+- `__apex.audioProbe()`: sound state for tests (gear, rpm, expected and measured engine fundamental, squeal level, voices, reverb zone); reads nothing until sound is on.
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay` (ids: lakeside-park, dune-lights, marina-quay, palm-reef, maple-ridge, red-gum-downs, rani-bagh, cape-point, ravnfjord-ring, cerro-viento, nyika-plains, porto-lefko), `?time=night`, `?mode=gp`, `?vehicle=bike|truck`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather), `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`. `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 
@@ -286,8 +302,12 @@ node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers,
 node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
 node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
+node tests/feel.mjs         # impact feedback: trauma decay, hit-stop caps, reduced motion, deterministic shake, 200-impact pool stress
 node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
+node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
+node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
+node tests/audio-browser.mjs   # (server running) renders engines offline: f0 per class, upshift dip, Doppler, muted RMS = 0; in game: no audio before M, pitch tracks rpm
 ```
 
 ## Licence

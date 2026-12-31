@@ -188,7 +188,7 @@ void main() {
     float z1 = vz(vUv + d), z2 = vz(vUv - d);
     float zp = 2.0 / (1.0 / z1 + 1.0 / z2);        // depth of the chord's midpoint along this ray
     float dz = z0 - zp;                              // > 0: the neighbours stand in front: a crease
-    float range = uRadius * 2.5;
+    float range = uRadius * 1.2;                     // occluders further in front than this (a figure before a wall) cast no halo
     float w = (1.0 - smoothstep(range, range * 2.0, abs(z1 - z0))) * (1.0 - smoothstep(range, range * 2.0, abs(z2 - z0)));
     occ += w * smoothstep(0.01 + 0.0004 * z0, uRadius * 0.6, dz);
     wsum += 1.0;
@@ -296,7 +296,7 @@ export class Post {
         this.aoPairs = pairs;
         this.mAO?.dispose();
         this.mAO = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: AO.replace(/AO_PAIRS/g, String(pairs)), depthTest: false, depthWrite: false, toneMapped: false,
-          uniforms: { tDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 7000 }, uProjY: { value: 1 }, uAspect: { value: 1 }, uRadius: { value: 0.85 }, uStrength: { value: 0.95 }, uRes: { value: new THREE.Vector2() } } });
+          uniforms: { tDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 7000 }, uProjY: { value: 1 }, uAspect: { value: 1 }, uRadius: { value: 0.45 }, uStrength: { value: 0.7 }, uRes: { value: new THREE.Vector2() } } });
       }
     }
     const ldr = new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
