@@ -145,7 +145,10 @@ export function readInput(dt) {
     if (p.buttons[5]?.pressed) fire = 1;
     if (p.buttons[3]?.pressed && !p._cam) pressed.add('KeyC');
     p._cam = p.buttons[3]?.pressed;
-    if (Math.abs(ax) > 0.3 || rt > 0.3 || lt > 0.3 || p.buttons.some((b) => b?.pressed)) setTouchUi(false);
+    const anyBtn = p.buttons.some((b) => b?.pressed);
+    if (Math.abs(ax) > 0.3 || rt > 0.3 || lt > 0.3 || anyBtn) { setTouchUi(false); padUsedAt = performance.now(); }
+    if (anyBtn && !p._any) pressed.add('Gamepad');   // FEEL: any new button press (skips the crash cam)
+    p._any = anyBtn;
   }
   return { throttle, brake, steer, fire };
 }
@@ -156,6 +159,10 @@ export function takePressed() {
   pressed.clear();
   return out;
 }
+
+// FEEL: rumble only plays while a gamepad is actually being used (any input in the last 20 s).
+let padUsedAt = -Infinity;
+export const gamepadActive = () => performance.now() - padUsedAt < 20000;
 
 // True while the touch layout is showing (touch device, no keyboard or gamepad use since).
 export const touchActive = () => touchUi;

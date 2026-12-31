@@ -304,6 +304,20 @@ const B = {
     'You have hit the wall {where}!',
     'Ouch. Into the barrier {where}.',
   ],
+  // Big band (closing speed 25 m/s and up, impact.band 4)
+  wall_big: [
+    'Huge impact for {A} {where}! That was a very big hit.',
+    '{A} has gone in hard {where}. Debris everywhere.',
+    'A massive one for {A} {where}. The barrier took all of that.',
+  ],
+  wall_big_you: [
+    'A huge hit for you {where}! Is the car still in one piece?',
+    'That was enormous. You have gone in hard {where}.',
+  ],
+  contact_big: [
+    'Big contact between {A} and {B} {where}! Bits of car flying.',
+    'A heavy collision, {A} and {B} {where}!',
+  ],
   wing: [
     '{A} has lost the front wing!',
     'Front wing gone for {A}, there is carbon all over the track.',
@@ -1016,8 +1030,8 @@ export class Commentary {
           if (o) this.info.get(o).contactCool = 10;
           const you = o?.player ? o : c.player ? c : null;
           const other = you === c ? o : c;
-          this._say(you ? 'contact_you' : 'contact', { pri: you ? 6 : 5, ttl: 2.5, vars: { A: c, B: you ? other : o, where: placeName(this.map, c.s, this.T.L) } });
-        } else this._say(c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) } });
+          this._say(you ? 'contact_you' : (im.band ?? ((im.vn ?? (im.strength || 0) * 30) >= 25 ? 4 : 0)) >= 4 ? 'contact_big' : 'contact', { pri: you ? 6 : 5, ttl: 2.5, vars: { A: c, B: you ? other : o, where: placeName(this.map, c.s, this.T.L) } });
+        } else this._say((im.band ?? ((im.vn ?? (im.strength || 0) * 30) >= 25 ? 4 : 0)) >= 4 ? (c.player ? 'wall_big_you' : 'wall_big') : c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) } });
       }
     }
   }
