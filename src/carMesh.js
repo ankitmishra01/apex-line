@@ -823,6 +823,7 @@ export function buildCarMesh(livery) {
   const finish = (a) => {
     const m = bake(a.spin, vmap);
     bake(a.pivot, vmap, true);
+    m.get(M.face)[0].castShadow = true;   // wheel faces fill the tyre ring in the shadow (the tyre already casts)
     return { face: m.get(M.face)[0], blur: m.get(blurMat)[0] };
   };
   for (const z of [0.85, -0.85]) {

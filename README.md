@@ -167,7 +167,7 @@ The **Graphics** menu setting (or `?quality=low|medium|high`) scales the detail.
 
 - **Sun glare** when you look toward the sun: a soft veil, a faint streak and small lens ghosts, hidden when something blocks the sun.
 
-After dark, the floodlights light pools of track (on every setting), cars and bikes light the road ahead and glow red behind, and on a wet track the lights leave long streaks on the asphalt (Medium/High). On Medium the nearest floodlight tower also casts real shadows, on High the nearest two.
+After dark, the floodlights light pools of track (on every setting), cars and bikes light the road ahead and glow red behind, and on a wet track the lights leave long streaks on the asphalt (Medium/High). On Medium the nearest floodlight tower also casts real shadows, on High the nearest two. Tunnels (Porto Lefko) light a warm pool of road under each strip lamp, day and night.
 
 On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car. High also gets a tighter shadow box for sharper shadows, MSAA, more AO samples and the speed blur.
 

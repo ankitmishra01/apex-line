@@ -241,3 +241,26 @@ export function createTrackLights(scene, T, spots = []) {
   return { update, dispose, group };
 }
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Tunnel strip lights: a warm pool on the road under each lamp of a covered section, lit day and night (the
+// vault shades the road from the sun). tun = { kMid, half } in track samples; lamps every ~12 m like the
+// emissive lamp boxes along the crown (landmarks.js). One instanced draw on every setting.
+export function createTunnelLights(scene, T, tun, opts = {}) {
+  const width = opts.width ?? T.width + 2, every = Math.max(1, Math.round(12 / T.ds));
+  const ks = [];
+  for (let j = -tun.half + 2; j <= tun.half - 2; j += every) ks.push((tun.kMid + j + T.n) % T.n);
+  if (!ks.length) return null;
+  const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
+  const mat = lightBlend(new THREE.ShaderMaterial({ vertexShader: DECAL_VERT, fragmentShader: POOL_FRAG,
+    uniforms: { uColor: { value: new THREE.Color(1.0, 0.86, 0.62).multiplyScalar(opts.k ?? 1.4) }, uK: { value: 1 } } }));
+  const pools = instanced(g, mat, ks.length);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  ks.forEach((k, i) => {
+    Q.setFromAxisAngle(UP, -T.ang[k]);
+    M.compose(P.set(T.px[k], 0.05, T.pz[k]), Q, S.set(15, 1, width)); pools.setMatrixAt(i, M);
+    pools.geometry.attributes.aK.array[i] = 1;
+  });
+  pools.renderOrder = 4; pools.name = 'tunnel-lights';
+  scene.add(pools);
+  return { mesh: pools, dispose() { scene.remove(pools); g.dispose(); mat.dispose(); } };
+}

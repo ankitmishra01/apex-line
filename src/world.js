@@ -4,7 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
-import { createTrackLights } from './lights.js';
+import { createTrackLights, createTunnelLights } from './lights.js';
 import { buildCrowd } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
@@ -1209,7 +1209,9 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
 
   const crowd = buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
-  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) }) : null;
+  const lmCtx = { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) };
+  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, lmCtx) : null;
+  if (lmCtx.tunnel) createTunnelLights(scene, T, lmCtx.tunnel, { width: 2 * (WALL + 0.7) });   // lit road under the tunnel lamps
   if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
   // Floodlight towers (lit as the light fades)
