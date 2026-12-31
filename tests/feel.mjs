@@ -201,6 +201,10 @@ const spot = { x: 10, y: 3, z: 5 };
   check(partKey('car', 'frontWing', 0, 0) === 'nose' && partKey('car', 'wheel_fl', 0, 0) === 'fl' && partKey('car', 'rear wheel right', 0, 0) === 'rr' &&
     partKey('car', null, 2.5, 0) === 'nose' && partKey('car', null, -2.4, 0) === 'rear' && partKey('car', null, 0, 0.8) === 'right' && partKey('bike', null, 0.9, 0) === 'front' &&
     partKey('truck', 'cab', 0, 0) === 'cab', 'contact -> diagram part (named parts and contact position)');
+  check(partKey('car', 'sidepodL', 0, 0) === 'left' && partKey('car', 'sidepodR', 0, 0) === 'right' && partKey('car', 'wheelFR', 0, 0) === 'fr' &&
+    partKey('car', 'wheelRL', 0, 0) === 'rl' && partKey('car', 'frontEndplate', 0, 0) === 'nose' && partKey('car', 'rearWing', 0, 0) === 'rear' &&
+    partKey('truck', 'bumper', 0, 0) === 'cab' && partKey('truck', 'panelR', 0, 0) === 'right' && partKey('truck', 'sideL', 0, 0) === 'left' &&
+    partKey('bike', 'side', 0, 0) === 'body' && partKey('bike', 'fairing', 0, 0) === 'fairing', 'physics contract part names (impact.js partOf / PART_KEYS) map onto the diagram');
   for (const k of Object.keys(DIAGRAM_PARTS)) {
     const svg = diagramSvg(k);
     check(DIAGRAM_PARTS[k].every((p) => svg.includes(`data-p="${p}"`)), `${k} diagram has every part (${DIAGRAM_PARTS[k].length})`);
@@ -226,7 +230,7 @@ for (const level of ['low', 'medium', 'high']) {
   scene.add(inst);
   const fx = new Effects(scene, { ground: '#c0a080' });
   fx.attachBarriers({ tyres: { inst, spots }, barrierAt: () => 'armco', surfaceAt: () => 'gravel' });
-  const BARS = ['concrete', 'armco', 'energy', 'tyres', 'blocks', 'car', null];
+  const BARS = ['concrete', 'armco', 'safer', 'tyres', 'blocks', 'car', null];
   const opts = { y: 0.3, band: 0, barrier: null, nx: 0, nz: 1, vt: 0 };
   let rng = 12345;
   const rand = () => ((rng = (rng * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -237,7 +241,7 @@ for (const level of ['low', 'medium', 'high']) {
       const vn = 2 + rand() * 38;
       opts.band = bandOf(vn); opts.barrier = BARS[k % BARS.length]; opts.vt = (rand() - 0.5) * 50;
       fx.impact(rand() * 20, 19 + rand() * 2, sevOf(vn), 0xff6a13, opts);
-      if (k % 9 === 0) fx.partLost(car, k % 2 ? 'wheel_fl' : 'front wing', null);
+      if (k % 9 === 0) fx.partLost(car, ['wheelFL', 'frontWing', 'sidepodR', 'frontEndplate'][(k / 9) % 4], null);
       fx.tyre(Object.assign(car, { onGrass: true, idx: 0, lat: 9, slipAngle: 0.3, kerb: false }));
       for (let s = 0; s < 3; s++) fx.update(1 / 60);
       const st = fx.debris;

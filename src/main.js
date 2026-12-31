@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
+import { fixParts } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { Post } from './post.js';
 import { createWeather } from './weather.js';
@@ -297,6 +298,7 @@ function updateLaps(c) {
     c.lapStart = raceT;
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
+      fixParts(c);   // IMPACT: broken parts are fixed too
       if (c.player) flash('Lap repair: wing fixed', 1.4);
     }
     if (c.laps >= totalLaps && !c.finished) {
@@ -493,7 +495,7 @@ const _imp = {}, _fxo = { y: 0.3, band: 0, barrier: null, nx: 0, nz: 0, vt: 0 },
 const crashLog = [];   // Big crashes this race { t, k (car index), x, z, sx, sy, sz } for the replay's crash cut
 function feelReset() {
   feel.reset(); crashLog.length = 0; dmgDiag.key = ''; dmgDiag.lost = null;
-  for (const c of cars) { c._feelParts = null; c._feelLost = 0; c._feelDmg = 0; }
+  for (const c of cars) { c._feelParts = null; c._feelLost = null; c._feelDmg = 0; }
 }
 // Another car within 1 s ahead or behind the player (close racing: no hit-stop, no slow-mo while in control)
 function closeRacing(c) {
@@ -542,22 +544,28 @@ function feelImpact(c, im) {
 // agent can call onPartLost(car, part, worldMatrix) itself (window.__apexPartLost); then this skips that part.
 function feelParts(c) {
   const lost = c.partsLost;
-  if (lost != null) {
-    const n = Array.isArray(lost) ? lost.length : +lost || 0;
-    while ((c._feelLost || 0) < n) {
-      const part = Array.isArray(lost) ? lost[c._feelLost || 0] : 'wing';
-      c._feelLost = (c._feelLost || 0) + 1;
-      const name = typeof part === 'string' ? part : part?.name || part?.part || 'wing';
-      if (!c._partSeen?.has(name)) fx.partLost(c, name, null);
-      if (c === player) { const P = c._feelParts || (c._feelParts = {}); P['lost:' + partKey(c.kind, name, 0, 0)] = 1; }
+  if (lost && typeof lost === 'object') {
+    const seen = c._feelLost || (c._feelLost = new Set()), P = c === player ? (c._feelParts || (c._feelParts = {})) : null;
+    const names = Array.isArray(lost) ? lost : null;
+    if (names) { for (const n of names) feelPartOff(c, seen, P, typeof n === 'string' ? n : n?.name || 'frontWing'); }
+    else for (const n in lost) if (lost[n]) feelPartOff(c, seen, P, n);
+    if (seen.size) for (const n of seen) if (names ? !names.includes(n) : !lost[n]) {   // repaired (fixParts / lap repair)
+      seen.delete(n);
+      if (P) delete P['lost:' + partKey(c.kind, n, 0, 0)];
     }
-    if (n < (c._feelLost || 0)) c._feelLost = n;   // repaired
   }
   if (c.wingDamage >= 0.9 && !c.wingGone) {
     c.wingGone = true;
-    if (lost == null && !c._partSeen?.has('frontWing')) fx.partLost(c, 'front wing', null);
+    if (!lost && !c._partSeen?.has('frontWing')) fx.partLost(c, 'frontWing', null);
     if (c.player) flash('Front wing gone: expect understeer', 2.5);
   }
+}
+// a part newly broken: debris (unless the mesh agent already detached the real one), and the diagram outline
+function feelPartOff(c, seen, P, name) {
+  if (seen.has(name)) return;
+  seen.add(name);
+  if (!c._partSeen?.has(name)) fx.partLost(c, name, null);
+  if (P && !/endplate/i.test(name)) P['lost:' + partKey(c.kind, name, 0, 0)] = 1;
 }
 function onPartLost(car, part, worldMatrix) {
   if (!car || !fx) return;

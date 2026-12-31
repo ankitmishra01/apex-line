@@ -3,6 +3,7 @@
 //   const pb = new ReplayPlayer(rec, T, cars);    pb.step(realDt); pb.apply(proxies); pb.camera(camera, meshes)
 // Works for any grid size. Memory: frames x (1 + cars x FIELDS) floats; 12 cars x 5 min at 30 Hz is ~11 MB.
 import * as THREE from '../vendor/three.module.js';
+import { partsMask, partsFromMask, CRASH_TYPES } from './impact.js';   // IMPACT
 
 const HZ = 30;
 const MAX_SECONDS = 300;                       // keep the last 5 minutes
@@ -12,8 +13,9 @@ const F = {
   x: 0, z: 1, h: 2, airY: 3, steer: 4, wheelRot: 5, v: 6, brake: 7, throttle: 8, yawRate: 9,
   damage: 10, wingDamage: 11, laps: 12, lean: 13, wheelie: 14, stoppie: 15, tuck: 16, fallen: 17,
   fallSide: 18, rx: 19, ry: 20, rz: 21, rrot: 22, rvx: 23, rvz: 24, prog: 25, ammo: 26, s: 27,
+  crash: 28, parts: 29,   // IMPACT: crash type (0 none, 1 lowside, 2 highside), broken-parts bitmask
 };
-const NF = 28;
+const NF = 30;
 const TAU = Math.PI * 2;
 
 export class ReplayRecorder {
@@ -48,6 +50,7 @@ export class ReplayRecorder {
       b[p + F.rrot] = r ? r.rot : 0; b[p + F.rvx] = r ? r.vx : 0; b[p + F.rvz] = r ? r.vz : 0;
       b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
+      b[p + F.crash] = Math.max(0, CRASH_TYPES.indexOf(c.crashType ?? null)); b[p + F.parts] = partsMask(c.partsLost);
     }
     this.head = (this.head + 1) % this.cap;
     this.count = Math.min(this.cap, this.count + 1);
@@ -76,6 +79,7 @@ export function makeProxies(cars) {
     x: c.x, z: c.z, h: c.h, airY: 0, steer: 0, wheelRot: 0, v: 0, yawRate: 0, input: { brake: 0, throttle: 0 },
     damage: 0, wingDamage: 0, laps: 0, lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallSide: 1,
     rider: null, onGrass: false, vy: 0, prog: 0, ammo: -1, s: 0,
+    crashType: null, partsLost: {}, kick: { pitch: 0, roll: 0, head: 0 }, kickSeq: 0,
   }));
 }
 
@@ -163,6 +167,7 @@ export class ReplayPlayer {
         Object.assign(c.rider, { x: L(F.rx), y: L(F.ry), z: L(F.rz), rot: L(F.rrot), vx: b[pa + F.rvx], vz: b[pa + F.rvz] });
       } else c.rider = null;
       c.prog = b[pa + F.prog]; c.ammo = b[pa + F.ammo]; c.s = b[pa + F.s];
+      c.crashType = CRASH_TYPES[b[pa + F.crash]] ?? null; c.partsLost = partsFromMask(b[pa + F.parts], c.partsLost || {});
       c.t = this.t;
     }
   }

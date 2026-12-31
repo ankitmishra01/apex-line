@@ -301,7 +301,7 @@ export class Effects {
   setWet(k) { this.wet = Math.max(0, Math.min(1, +k || 0)); }
   // A contact. strength 0..1 (vn / 30). opts (optional; reuse one object): { y, band, barrier, nx, nz, vt }
   // nx, nz: normal pointing into the barrier / other car. barrier: 'concrete' | 'armco' | 'energy' | 'tyres' |
-  // 'blocks' | 'car' | null. Allocates nothing.
+  // 'blocks' | 'car' | null ('energy' = 'safer', the steel-and-foam wall). Allocates nothing.
   impact(x, z, strength, color, opts) {
     this.impacts++;
     const band = opts?.band ?? (strength < 0.13 ? 1 : strength < 0.4 ? 2 : strength < 0.83 ? 3 : 4);
@@ -322,7 +322,7 @@ export class Effects {
     }
     // guardrail / wall: a long spark trail along the scrape
     const vt = opts?.vt || 0;
-    if ((bar === 'armco' || bar === 'concrete' || bar === 'energy') && Math.abs(vt) > 4) this.scrape(x, z, -nz, nx, vt, strength);
+    if ((bar === 'armco' || bar === 'concrete' || bar === 'safer' || bar === 'energy') && Math.abs(vt) > 4) this.scrape(x, z, -nz, nx, vt, strength);
     // barrier responses
     if (bar === 'tyres' && this.tyreWall) this.tyreWall.hit(x, z, nx, nz, strength);
     if (bar === 'blocks') this.shoveBlocks(x, z, nx, nz, strength);
@@ -365,13 +365,14 @@ export class Effects {
   // A big part came off (front wing, rear wing, wheel). worldMatrix (optional, Matrix4): its pose as it left.
   partLost(car, part, worldMatrix) {
     const p = String(part || 'wing').toLowerCase();
-    const wheel = /wheel|tyre|tire|corner/.test(p);
-    const pool = wheel ? this.debris.wheel : this.debris.wing;
+    const wheel = /wheel|tyre|tire|corner/.test(p), wing = /wing/.test(p);
+    // wheels and wings fly as big parts; endplates, sidepods, fairings, bumpers and panels as panel shards
+    const pool = wheel ? this.debris.wheel : wing ? this.debris.wing : this.debris.plate;
     const h = car?.h || 0, fx = Math.cos(h), fz = Math.sin(h), v = car?.v || 0;
     let x, y, z;
     if (worldMatrix?.elements) { const e = worldMatrix.elements; x = e[12]; y = e[13]; z = e[14]; }
     else {
-      const fwd = /rear/.test(p) ? -2.2 : 2.6, side = /left|l$/.test(p) ? -0.8 : /right|r$/.test(p) ? 0.8 : 0;
+      const fwd = /rear|rl$|rr$/.test(p) ? -2.2 : /sidepod|panel|side/.test(p) ? 0 : 2.6, side = /left|l$/.test(p) ? -0.8 : /right|r$/.test(p) ? 0.8 : 0;
       x = (car?.x || 0) + fx * fwd - fz * side; z = (car?.z || 0) + fz * fwd + fx * side; y = 0.35;
     }
     const color = wheel ? 0x1a1a1c : (car?.livery?.main ?? 0x888888);

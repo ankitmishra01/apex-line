@@ -299,9 +299,11 @@ export function diagramSvg(kind) {
 }
 // Which diagram part a contact hit. part: physics part name if any; else from the contact point in car space.
 export function partKey(kind, part, fwd, lat) {
-  const s = String(part || '').toLowerCase().replace(/[\s_-]/g, '');
+  const raw = String(part || '').replace(/[\s_-]/g, '');
+  // trailing capital L / R (sidepodL, panelR, sideL) -> left / right
+  const s = (/[a-z][LR]$/.test(raw) && !/(FL|FR|RL|RR)$/.test(raw) ? raw.slice(0, -1) + (raw.endsWith('L') ? 'left' : 'right') : raw).toLowerCase();
   if (kind === 'bike') {
-    if (s) { if (/front|fork/.test(s)) return 'front'; if (/fair|nose|screen/.test(s)) return 'fairing'; if (/rear|swing|tail|exhaust/.test(s)) return 'rear'; return 'body'; }
+    if (s) { if (/front|fork/.test(s)) return 'front'; if (/fair|nose|screen/.test(s)) return 'fairing'; if (/rear|swing|tail|exhaust/.test(s)) return 'rear'; return 'body'; }   // 'side' -> body
     return fwd > 0.5 ? 'front' : fwd > 0 ? 'fairing' : fwd > -0.5 ? 'body' : 'rear';
   }
   if (s) {
@@ -310,7 +312,7 @@ export function partKey(kind, part, fwd, lat) {
       const front = /front|fl$|fr$|^f[lr]/.test(s);
       if (L || R) return (front ? 'f' : 'r') + (R ? 'r' : 'l');
     }
-    if (kind === 'truck' && /cab|front|nose/.test(s)) return 'cab';
+    if (kind === 'truck' && /cab|front|nose|bumper/.test(s)) return 'cab';
     if (/wing|nose|endplate|front/.test(s) && !/rear/.test(s)) return kind === 'truck' ? 'cab' : 'nose';
     if (/rear|gearbox|diffuser/.test(s)) return 'rear';
     if (/floor|under|plank/.test(s)) return kind === 'truck' ? 'left' : 'floor';
