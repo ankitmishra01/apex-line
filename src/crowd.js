@@ -308,7 +308,7 @@ function buildBody(lod) {
   const pelvis = [[0.155, 1.03], [0.163, 0.99], [0.163, 0.93], [0.135, 0.885], [0.07, 0.85], [0.0, 0.845]];
   const torso = [[0.0, 1.5], [0.062, 1.496], [0.1, 1.476], [0.148, 1.442], [0.168, 1.405], [0.174, 1.35], [0.172, 1.29], [0.161, 1.22], [0.149, 1.13], [0.145, 1.06], [0.151, 0.99]];
   P.push(tag(sculpt(lathe(far ? [pelvis[0], pelvis[2], pelvis[5]] : full ? pelvis : [pelvis[0], pelvis[2], pelvis[4], pelvis[5]], seg, 0.62), torsoZ), 1, 0, 0));
-  P.push(tag(sculpt(lathe(far ? [torso[0], torso[3], torso[5], torso[7], torso[10]] : full ? torso : [0, 2, 3, 5, 7, 10].map((i) => torso[i]), seg, 0.62), torsoZ), 0, 0, 0, 3, 2));
+  P.push(tag(sculpt(lathe(far ? [torso[0], torso[3], torso[6], torso[10]] : full ? torso : [0, 2, 3, 5, 7, 10].map((i) => torso[i]), seg, 0.62), torsoZ), 0, 0, 0, 3, 2));
   if (full) P.push(tag(sculpt(lathe([[0.157, 1.015], [0.159, 0.99]], seg, 0.62), torsoZ), 11, 0, 0));          // belt
   // neck
   P.push(tag(lathe([[0.056, 1.6], [0.058, 1.52], [0.066, 1.46]], lim, 0.92, 0, 0.008), 2, 0, 0));
@@ -318,7 +318,7 @@ function buildBody(lod) {
     const thigh = [[0.088, 0.97], [0.086, 0.88], [0.076, 0.74], [0.062, 0.6], [0.054, 0.5]];
     P.push(tag(lathe(far ? [thigh[0], thigh[4]] : full ? thigh : [thigh[0], thigh[2], thigh[4]], lim, 0.95, s * HIPX), 1, 3, 0));
     const shin = [[0.054, 0.515], [0.056, 0.43], [0.054, 0.35], [0.041, 0.22], [0.033, 0.12], [0.036, 0.05]];
-    P.push(tag(lathe(far ? [shin[0], shin[2], shin[5]] : full ? shin : [shin[0], shin[2], shin[5]], lim, 0.95, s * HIPX), 8, 4, 0));
+    P.push(tag(lathe(far ? [shin[0], shin[5]] : full ? shin : [shin[0], shin[2], shin[5]], lim, 0.95, s * HIPX), 8, 4, 0));
     if (!far) P.push(tag(sculpt(ellipsoid(0.048, 0.05, 0.128, lim, full ? 4 : 2, s * HIPX, 0.045, -0.045), (v) => { v.y = Math.max(0, v.y); if (v.z < -0.1) v.y = Math.min(v.y, 0.06); }), 4, 4, 0));
     // arm: shoulder cap, upper arm (sleeve over the top half), elbow, forearm, hand
     if (far) {
@@ -340,8 +340,8 @@ function buildBody(lod) {
   }
   if (far) {
     // head and hair cap for distant fans
-    P.push(tag(ellipsoid(HX, HY, HZ, 5, 4, 0, NECK_TOP + HEAD_UP, 0), 13, 7, 0));
-    P.push(tag(new THREE.SphereGeometry(1, 5, 2, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(HX * 1.08, HY * 1.04, HZ * 1.08).translate(0, NECK_TOP + HEAD_UP + 0.008, 0.004), 12, 7, 0));
+    P.push(tag(ellipsoid(HX, HY, HZ, 4, 3, 0, NECK_TOP + HEAD_UP, 0), 13, 7, 0));
+    P.push(tag(new THREE.SphereGeometry(1, 4, 1, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(HX * 1.08, HY * 1.04, HZ * 1.08).translate(0, NECK_TOP + HEAD_UP + 0.008, 0.004), 12, 7, 0));
     return merge(P, ['position', 'normal', 'uv', 'aV']);
   }
   // jacket: open front showing the shirt, a hem, a collar
@@ -917,7 +917,7 @@ export function setCrowdRain(k) {
 }
 
 // Distances (m) at which a cell switches to the mid and the far version, by graphics level.
-const LOD_DIST = { high: [42, 125], medium: [14, 40], low: [-1, 26] };
+const LOD_DIST = { high: [42, 125], medium: [10, 28], low: [-1, 26] };
 const CELL = 36;
 
 // spots: [{x, y, z, yaw}] where yaw turns the fan to face the track (local -z faces the track).
@@ -925,7 +925,7 @@ const CELL = 36;
 export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
   const lvl = quality().level;
   const uniforms = { uTime: { value: 0 }, uExcite: { value: 0.25 }, uRain: { value: RAIN }, uCalm: { value: 0 } };
-  const keep = lvl === 'low' ? 0.3 : lvl === 'medium' ? 0.7 : 1;
+  const keep = lvl === 'low' ? 0.3 : lvl === 'medium' ? 0.64 : 1;
   if (keep < 1) spots = spots.filter(() => Math.random() < keep);
   const theme = SKY_SHARED.theme;
   const climate = opts.climate || (theme ? (theme.backdrop?.snow ? 'cold' : theme.trees?.kind === 'round' && theme.backdrop?.kind === 'hills' ? 'cool'

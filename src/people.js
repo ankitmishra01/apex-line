@@ -138,7 +138,8 @@ function kitGeometry(kind, lod) {
 //   setFlag(i, colour): post i shows and waves `colour` (hex, e.g. 0x1faa3a green, 0x2f7de1 blue) until
 //     cleared with null; setFlag(-1, colour) sets the starter's flag (null hides it).
 export function buildTrackPeople(scene, T, theme, ctx = {}) {
-  const lvl = quality().level, lod = crowdLod();
+  // full detail on High; the lighter body on Medium and Low (they are drawn wherever they are round the lap)
+  const lvl = quality().level, lod = lvl === 'high' ? crowdLod() : 1;
   const WALL = T.wall, L = T.L;
   const clearance = ctx.clearance || ((x, z) => { const l = locate(T, x, z); return Math.hypot(x - T.px[l.i], z - T.pz[l.i]); });
   const idxAt = (s) => Math.round((((s % L) + L) % L) / T.ds) % T.n;
