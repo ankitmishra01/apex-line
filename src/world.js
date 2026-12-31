@@ -1391,6 +1391,18 @@ export function buildWorld(scene, T, circuit, theme) {
   // Timing tower: up to 10 lines, one per position (e.g. 'VERNE  +1.2'). Redraws a canvas; call at most ~1/s.
   function setTower(lines) { if (tower) tower.draw(Array.isArray(lines) ? lines : null); }
 
+  // Podium spot (used after the race by podium.js): in the pit lane if there is one, else beside the start
+  // straight on whichever side has room. {x, z, tx, tz, nx, nz, o}: o is the side (+1 = right of the track).
+  let podium = null;
+  if (pit) { const p = at(pit.sc, pit.o * (WALL + 4.2)); podium = { ...p, o: pit.o }; }
+  else {
+    for (const [o, s0] of [[1, -40], [-1, -40], [1, 40], [-1, 40], [1, -90], [-1, -90]]) {
+      const p = at(s0, o * (WALL + 6));
+      if (clearance(T, p.x, p.z) >= WALL + 3) { podium = { ...p, o }; break; }
+    }
+    if (!podium) podium = { ...at(-40, WALL + 6), o: 1 };
+  }
+
   scene.userData.track = { setWet, setTower };    // debug / headless checks
-  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
+  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium };
 }

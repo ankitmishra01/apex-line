@@ -78,6 +78,30 @@ Two made-up commentators call the race as it happens: **Callum Reade** on play-b
 
 Pick it in the menu: **Captions only** (the default), **Captions + voice** or **Off**. The choice is saved in the browser. Captions sit in a lower third with the speaker's name; press **V** to hide or show them. The voice uses your browser's built-in speech (nothing is downloaded or sent anywhere), two different voices where available, and the engine note dips while they talk. It only speaks when sound is on (**M**), so the game stays silent by default.
 
+## After the race: podium and replay
+
+When you cross the line the top three drive onto a podium in the pit lane (or beside the start straight)
+while confetti in their colours comes down, and the results slide in next to it. **Watch replay** plays the
+whole race back like a TV broadcast: the director cuts between 8 to 12 trackside cameras per circuit (placed on
+the outside of the bends and on the long straights, zooming to keep the car framed), a helicopter shot and an
+onboard camera. Follow the leader or yourself, play at ½×, 1× or 2×, drag the timeline, skip to the end or
+exit back to the results. Keys: Space play/pause, ← → jump 5 s, End skip to the end, Esc or P exit.
+
+The recorder keeps every car's position, heading, steering, wheel spin, brake light, bike lean, wheelie and
+crash state at 30 Hz in a ring buffer covering the last 5 minutes (about 12 MB with 12 cars). Weather and
+time of day aren't replayed: the replay shows the conditions at the finish.
+
+## Menu and HUD
+
+The menu shows the selected circuit as a large track map: the centre line is chalk where it's flat out and
+amber where you brake, corners are numbered in race order, and a marker laps it at four times the speed the
+computer drivers aim for. Pick the circuit from the thumbnails or the arrows; pick race type and vehicle from
+the cards. In the race the left side shows your position and lap and a running order with the interval to the
+leader (on short screens it shows the leaders plus you and the cars either side of you). Bottom right is
+the rev lights, gear and speed; the rev lights flash at the shift point. Animations are switched off when your
+system asks for reduced motion. With touch controls the speed moves to the bottom centre between the stick and
+the pedals, and on a phone held sideways the minimap takes the running order's place.
+
 ## Driving
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
@@ -139,13 +163,16 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
 | `src/input.js` | Keyboard, gamepad and multi-touch controls |
-| `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
+| `src/replay.js` | Replay recorder (30 Hz ring buffer, any grid size) and the TV director: trackside, helicopter and onboard cameras |
+| `src/podium.js` | Post-race podium: steps, backboard, confetti, camera swing |
+| `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
+- `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
 - `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
@@ -156,6 +183,7 @@ node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
+node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
 node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
 node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
