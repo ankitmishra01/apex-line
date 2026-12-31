@@ -12,6 +12,7 @@ import { setQuality, quality, detail, autoTick } from './quality.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
+import { forceCrash } from './forceCrash.js';   // WP-B hook: test-only crash trigger
 import { buildWorld } from './world.js';
 import { CIRCUITS } from './circuits.js';
 import { THEMES } from './themes.js';
@@ -573,6 +574,7 @@ window.__apex = {
   setCam: (m) => (camMode = m),
   view: (pos, at, fov) => { freeCam = { pos, at, fov }; camMode = 'free'; },  // debug: fixed camera for screenshots
   setAuto: (on) => (AUTO = on),
+  forceCrash: (type) => forceCrash(player, type),   // WP-B hook: 'lowside' | 'highside' (bike), part name (car)
   get arcade() { return arcade; },
   fire: () => arcade && player && arcade.use(player),
   shoot: () => arcade && player && arcade.shoot(player),
