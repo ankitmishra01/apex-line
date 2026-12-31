@@ -564,3 +564,241 @@ export function buildRockyHill(scene, x0, z0, r, h, flatR, color = 0x9a7b4f, see
   scene.add(mesh);
   return { mesh, top: h - 2 };
 }
+
+// =====================================================================================================
+// Landforms for the fjord, Andes, savanna and Aegean circuits. Each is its own function, called from
+// landmarks.js (the theme's backdrop kind is not one buildBackdrop knows, so the ring backdrop is skipped
+// there). All take the circuit bounds { minX, maxX, minZ, maxZ, cx, cz, span, WALL } as b, and return the mesh
+// with heightAt(x, z) (the drawn surface, -Infinity off the grid).
+// =====================================================================================================
+
+// A terrain patch over a rectangle, with a height sampler that matches its triangles exactly.
+function sampledPatch(scene, x0, z0, x1, z1, nx, nz, height, paint, base, name) {
+  const mesh = terrainPatch({ x0, z0, x1, z1, nx, nz, height, paint, base });
+  mesh.name = name;
+  scene.add(mesh);
+  const dx = (x1 - x0) / nx, dz = (z1 - z0) / nz;
+  const pos = mesh.geometry.attributes.position.array, W = nx + 1;
+  mesh.heightAt = (x, z) => {
+    const gx = (x - x0) / dx, gz = (z - z0) / dz;
+    const ix = Math.floor(gx), iz = Math.floor(gz);
+    if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) return -Infinity;
+    const u = gx - ix, v = gz - iz;
+    const ha = pos[(iz * W + ix) * 3 + 1], hb = pos[((iz + 1) * W + ix) * 3 + 1], hc = pos[((iz + 1) * W + ix + 1) * 3 + 1], hd = pos[(iz * W + ix + 1) * 3 + 1];
+    return u + v <= 1 ? ha + u * (hd - ha) + v * (hb - ha) : hc + (1 - u) * (hb - hc) + (1 - v) * (hd - hc);
+  };
+  mesh.noiseHeight = (x, z) => base + height(x, z);
+  return mesh;
+}
+const segFor = (seg) => Math.max(120, Math.min(300, seg || 240));
+
+// ---- Fjord: the circuit sits on a shelf of flat land between near-vertical dark cliffs (north, closing in to
+// the water east and west of the shelf) and a fjord of still water to the south, with another wall of cliffs
+// rising straight out of the water on the far side. Rounded, snowy plateaus with ridged summits on top.
+// Returns { mesh, shoreZ, farZ, edgeZ(x) } (edgeZ: where the north cliffs start at a given x).
+export function buildFjordWalls(scene, b, { seed = 31, seg } = {}) {
+  const N = makeNoise(seed);
+  const shoreZ = b.maxZ + b.WALL + 70;                 // world.js puts the water's edge here (waterSide south)
+  const farZ = shoreZ + 980;                           // the far wall of the fjord
+  const x0 = b.cx - 5200, x1 = b.cx + 5200, z0 = b.minZ - 3400, z1 = farZ + 3000;
+  // the north cliffs' foot: behind the shelf, swinging down to the waterline beyond its east and west ends
+  const edgeZ = (x) => {
+    const out = smooth(b.maxX + 120, b.maxX + 760, x) + smooth(-(b.minX - 120), -(b.minX - 760), -x);
+    return lerp(b.minZ - b.WALL - 150, shoreZ - 25, clamp(out, 0, 1)) + N.fbm(x * 0.004, 1.3, 3) * 60;
+  };
+  // a cliff profile: a sheer face of ~520 m over ~170 m, then a rounded shoulder up to the plateau
+  const wallH = (d, x, z) => {
+    if (d <= 0) return 0;
+    const face = Math.pow(smooth(0, 170 + 60 * N.n2(x * 0.003, z * 0.003), d), 0.7) * 520;
+    const shoulder = smooth(120, 900, d) * 330;
+    const peaks = N.ridged(x * 0.0011, z * 0.0011, 5) * 520 * smooth(300, 1500, d);
+    const gully = 1 - 0.18 * Math.pow(Math.abs(N.n2(x * 0.006, 4.2)), 0.5) * (1 - smooth(0, 400, d));   // vertical ribs
+    return (face + shoulder + peaks) * gully;
+  };
+  const height = (x, z) => {
+    const dEnd = Math.abs(x - b.cx) - 4300;            // far east and west the fjord bends out of sight
+    if (z > shoreZ + 40) {                             // far wall, rising straight out of the water
+      const dS = z - (farZ + N.fbm(x * 0.0016, 7.7, 4) * 160);
+      return Math.max(dS > 0 ? wallH(dS, x, z) * 1.08 : -12, dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12);
+    }
+    const dN = edgeZ(x) - z;
+    if (z > shoreZ - 25 && dN < 0) return dEnd > 0 ? wallH(dEnd * 1.6, x, z) : -12;
+    return Math.max(wallH(dN, x, z), dEnd > 0 ? wallH(dEnd * 1.6, x, z) : 0);
+  };
+  const rock = C(0x3a3d41), rockDark = C(0x2a2d31), moss = C(0x3c5432), spruce = C(0x22382a), heath = C(0x5e5a3c), snow = C(0xeef3f8), wet = C(0x24282c);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.005, z * 0.005, 3);
+    mixC(out, spruce, moss, smooth(60, 260, y) + v * 0.5);                 // dark spruce low, moss and heath higher
+    out.lerp(heath, smooth(380, 640, y) * 0.7);
+    out.lerp(rock, smooth(0.2, 0.42, slope));                               // steep: bare rock
+    out.lerp(rockDark, smooth(0.5, 0.8, slope) * (0.5 + 0.5 * N.n2(x * 0.02, z * 0.01)));
+    out.lerp(wet, smooth(0.35, 0.6, slope) * smooth(0.55, 0.85, N.n2(x * 0.05 + z * 0.002, 3.0)) * 0.7);   // wet streaks
+    const sl = 640 + v * 140;                                               // snow on the tops and lying on ledges
+    out.lerp(snow, smooth(sl, sl + 90, y) * (1 - smooth(0.32, 0.55, slope)));
+    out.lerp(snow, smooth(0.05, 0.25, N.fbm(x * 0.003 + 5, z * 0.003, 4)) * smooth(480, 600, y) * (1 - smooth(0.2, 0.45, slope)) * 0.8);
+    if (y < 1) out.copy(rockDark);
+    out.multiplyScalar(0.9 + v * 0.16);
+  };
+  const s = segFor(seg);
+  const mesh = sampledPatch(scene, x0, z0, x1, z1, s, Math.round(s * (z1 - z0) / (x1 - x0)), height, paint, -3, 'fjord-walls');
+  return { mesh, shoreZ, farZ, edgeZ };
+}
+
+// ---- Andes: a cluster of sheer granite spires above a glacier, standing across a lake. The needles rise from
+// a broad massif; the glacier fills the basin in front of them and flows down toward the water.
+// (gx, gz): centre of the massif; toward: unit [x, z] from the massif to the circuit.
+// Returns { mesh, spires: [[x, z, h, r]], glacier: { x, z } }.
+export function buildGraniteSpires(scene, gx, gz, { seed = 41, seg, toward = [0, 1] } = {}) {
+  const N = makeNoise(seed);
+  let s0 = (seed * 7919) >>> 0;
+  const rnd = () => ((s0 = (Math.imul(s0, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const tx = toward[0], tz = toward[1], px = -tz, pz = tx;
+  const spires = [];
+  for (let k = 0; k < 9; k++) {                       // needles in a rough line across the view, tallest mid-way
+    const along = (k - 4) * 330 + (rnd() - 0.5) * 140, back = (rnd() - 0.5) * 300 + Math.abs(k - 4) * 60;
+    const h = 1500 - Math.abs(k - 4) * 150 + rnd() * 260;
+    spires.push([gx + px * along - tx * back, gz + pz * along - tz * back, h, 120 + rnd() * 70]);
+  }
+  const height = (x, z) => {
+    const dx = x - gx, dz = z - gz;
+    const along = dx * px + dz * pz, out = dx * tx + dz * tz;          // out > 0: toward the circuit
+    const r = Math.hypot(along / 2.4, out * (out > 0 ? 1.0 : 0.7));
+    let h = 980 * Math.pow(1 - smooth(200, 2300, r), 1.3) + N.ridged(x * 0.0012, z * 0.0012, 5) * 260 * (1 - smooth(800, 2600, r));
+    // the glacier basin: a smooth, gently tilted ice surface cut into the front of the massif
+    const gb = 1 - smooth(500, 1150, Math.hypot((along - 80) / 1.5, out - 700));
+    h = lerp(h, 120 + Math.max(0, 950 - out) * 0.55 + N.fbm(x * 0.004, z * 0.004, 3) * 25, gb * 0.85);
+    for (const [sx, sz, sh, sr] of spires) {
+      const d = Math.hypot(x - sx, z - sz);
+      if (d > sr * 3.2) continue;
+      const jag = 1 + 0.35 * N.n2(Math.atan2(z - sz, x - sx) * 2.5 + sx, sh * 0.01);
+      const k = 1 - smooth(0, sr * 2.6 * jag, d);
+      h = Math.max(h, 700 + (sh - 700) * Math.pow(k, 1.6) + N.ridged(x * 0.01, z * 0.01, 3) * 40 * k);
+    }
+    return Math.max(0, h) * (1 - smooth(3400, 4000, Math.hypot(dx, dz)));
+  };
+  const granite = C(0x8c8a86), graniteDark = C(0x5c5a58), ice = C(0xdce9f0), iceBlue = C(0x9fcfe0), snow = C(0xf4f7fa), scree = C(0x7d7466), steppe = C(0x8a7a58);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.006, z * 0.006, 3);
+    mixC(out, steppe, scree, smooth(40, 300, y) + v * 0.4);
+    out.lerp(granite, smooth(0.25, 0.5, slope));
+    out.lerp(graniteDark, smooth(0.55, 0.85, slope) * (0.4 + 0.6 * (0.5 + N.n2(x * 0.03, y * 0.02))));
+    out.lerp(snow, smooth(650 + v * 120, 760 + v * 120, y) * (1 - smooth(0.35, 0.62, slope)));
+    // glacier: white ice with blue crevasse bands across the flow, darker moraine along its edges
+    const dx = x - gx, dz = z - gz, along = dx * px + dz * pz, outD = dx * tx + dz * tz;
+    const gb = 1 - smooth(450, 1100, Math.hypot((along - 80) / 1.5, outD - 700));
+    if (gb > 0.01 && slope < 0.45) {
+      const crev = smooth(0.6, 0.95, Math.abs(Math.sin(outD * 0.045 + N.n2(along * 0.01, 2.0) * 3)));
+      const c = ice.clone().lerp(iceBlue, crev * 0.55);
+      out.lerp(c, smooth(0.15, 0.5, gb));
+      out.lerp(scree, smooth(0.15, 0.3, gb) * (1 - smooth(0.3, 0.5, gb)) * 0.6);
+    }
+    out.multiplyScalar(0.92 + v * 0.14);
+  };
+  const S = Math.round(segFor(seg) * 0.9);
+  const mesh = sampledPatch(scene, gx - 4000, gz - 4000, gx + 4000, gz + 4000, S, S, height, paint, -2, 'granite-spires');
+  return { mesh, spires, glacier: { x: gx + tx * 700, z: gz + tz * 700 } };
+}
+
+// ---- Savanna: a wide, very gently rolling plain (a few metres of swell, the odd rocky kopje) running out to the
+// horizon. The circuit area is left flat (below the ground plane). Returns { mesh, kopjes }.
+export function buildSavannaPlain(scene, b, { seed = 53, seg } = {}) {
+  const N = makeNoise(seed);
+  const R0 = b.span * 0.5 + 260, R = 6400;
+  const kopjes = [];
+  let s0 = (seed * 104729) >>> 0;
+  const rnd = () => ((s0 = (Math.imul(s0, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (let k = 0; k < 7; k++) { const a = rnd() * 6.283, r = R0 + 500 + rnd() * 2600; kopjes.push([b.cx + Math.cos(a) * r, b.cz + Math.sin(a) * r, 25 + rnd() * 55, 60 + rnd() * 90]); }
+  const height = (x, z) => {
+    const r = Math.hypot(x - b.cx, z - b.cz), m = smooth(R0, R0 + 500, r);
+    if (m <= 0) return 0;
+    let h = m * (6 + 14 * (N.fbm(x * 0.0007, z * 0.0007, 4) + 0.5) + 30 * smooth(2500, 6000, r) * (N.fbm(x * 0.0003 + 4, z * 0.0003, 3) + 0.4));
+    for (const [kx, kz, kh, kr] of kopjes) {
+      const d = Math.hypot(x - kx, z - kz); if (d > kr * 1.6) continue;
+      h += kh * Math.pow(1 - smooth(0, kr * 1.5, d + N.n2(x * 0.03, z * 0.03) * 25), 1.4) * (0.75 + 0.5 * N.ridged(x * 0.02, z * 0.02, 3));
+    }
+    return h;
+  };
+  const gold = C(0xc2a35a), straw = C(0xd8c084), dryGreen = C(0x8a8a48), earth = C(0xa0522d), stone = C(0x8a7e6e);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.002, z * 0.002, 4);
+    mixC(out, gold, straw, 0.5 + v * 0.9);
+    out.lerp(dryGreen, smooth(0.05, 0.3, N.fbm(x * 0.0012 + 9, z * 0.0012, 3)) * 0.55);   // greener swales
+    out.lerp(earth, smooth(0.2, 0.35, N.fbm(x * 0.004 - 3, z * 0.004 + 2, 3)) * 0.45);     // bare red earth
+    out.lerp(stone, smooth(0.18, 0.4, slope));
+    out.multiplyScalar(0.9 + v * 0.12);
+  };
+  const S = segFor(seg);
+  const mesh = sampledPatch(scene, b.cx - R, b.cz - R, b.cx + R, b.cz + R, S, S, height, paint, -3, 'savanna-plain');
+  return { mesh, kopjes };
+}
+
+// ---- A lone volcano: long gentle lower slopes, steeper upper slopes, a wide shallow crater and a glacier cap
+// with a ragged edge. (vx, vz) the summit, H its height, r the base radius.
+export function buildVolcano(scene, vx, vz, H = 1500, r = 2700, { seed = 59, seg } = {}) {
+  const N = makeNoise(seed);
+  const height = (x, z) => {
+    const d = Math.hypot(x - vx, z - vz), a = Math.atan2(z - vz, x - vx);
+    const k = 1 - smooth(0, r * (1 + 0.08 * N.n2(a * 3, 1.1)), d);
+    let h = H * (0.62 * Math.pow(k, 2.4) + 0.38 * Math.pow(k, 0.9) * k);
+    h += N.ridged(x * 0.002, z * 0.002, 4) * 90 * k * (1 - k);          // gullies on the flanks
+    h -= (1 - smooth(0, 340, d)) * 70;                                     // a shallow summit crater
+    return Math.max(0, h);
+  };
+  const lava = C(0x5a5048), scrub = C(0x6b6a3c), forest = C(0x3f5a2e), snow = C(0xf2f5f8), ash = C(0x76695c);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.004, z * 0.004, 3);
+    mixC(out, scrub, forest, smooth(150, 450, y) * (1 - smooth(700, 900, y)));   // a forest belt part-way up
+    out.lerp(ash, smooth(800, 1050, y));
+    out.lerp(lava, smooth(0.3, 0.6, slope) * 0.6);
+    const a = Math.atan2(z - vz, x - vx);
+    const line = H * 0.8 + 70 * N.n2(a * 9, 3.3) + 40 * N.n2(a * 23, 5.1);           // ragged edge of the ice cap
+    out.lerp(snow, smooth(line, line + 25, y));
+    out.multiplyScalar(0.92 + v * 0.14);
+  };
+  const S = Math.round(segFor(seg) * 0.6);
+  const mesh = sampledPatch(scene, vx - r * 1.05, vz - r * 1.05, vx + r * 1.05, vz + r * 1.05, S, S, height, paint, -3, 'volcano');
+  return { mesh, top: H };
+}
+
+// ---- Aegean hillside: the town's hill rising behind the circuit (north), with dry-stone terraces, two headlands
+// running down into the sea to frame the bay, and islands far out. Returns { mesh, footZ, shoreZ }.
+export function buildAegeanHill(scene, b, { seed = 67, seg } = {}) {
+  const N = makeNoise(seed);
+  const shoreZ = b.maxZ + b.WALL + 70;
+  const footZ = b.minZ - b.WALL - 26;                   // the hill starts just behind the top street
+  const height = (x, z) => {
+    let h = 0;
+    const d = footZ - z;
+    if (d > 0) {                                        // the main hill, up to ~300 m, steepest behind the town
+      const crest = 260 + 60 * N.fbm(x * 0.0015, 2.2, 3);
+      h = crest * Math.pow(smooth(0, 640, d), 0.85) + N.ridged(x * 0.002, z * 0.002, 4) * 90 * smooth(300, 1200, d);
+    }
+    for (const [hx, w] of [[b.minX - 420, 340], [b.maxX + 520, 300]]) {   // headlands framing the bay
+      const dx = Math.abs(x - hx) / w;
+      if (dx < 1.5 && z > footZ - 200) {
+        const along = smooth(shoreZ + 900, footZ, z);
+        h = Math.max(h, (60 + 160 * along) * Math.pow(Math.max(0, 1 - dx * dx), 0.8) * (1 + 0.2 * N.n2(x * 0.01, z * 0.01)));
+      }
+    }
+    for (const [ix, iz, ih, ir] of [[b.cx - 1400, shoreZ + 3200, 180, 700], [b.cx + 1900, shoreZ + 4200, 260, 900], [b.cx + 300, shoreZ + 5200, 120, 600]]) {
+      const di = Math.hypot((x - ix) / 1.6, z - iz);
+      if (di < ir) h = Math.max(h, ih * Math.pow(1 - di / ir, 1.3) * (0.8 + 0.4 * N.fbm(x * 0.003, z * 0.003, 3)));
+    }
+    if (z > shoreZ - 30 && h < 4) return -10;           // below sea level offshore
+    return h;
+  };
+  const ochre = C(0xb89a66), olive = C(0x6f7a44), rock = C(0x9a8f80), pale = C(0xd8ccb0), dry = C(0xa58f5e);
+  const paint = (x, y, z, slope, out) => {
+    const v = N.fbm(x * 0.006, z * 0.006, 3);
+    mixC(out, dry, ochre, 0.5 + v * 0.8);
+    out.lerp(olive, smooth(0.0, 0.25, N.fbm(x * 0.004 + 3, z * 0.004, 3)) * 0.55 * (1 - smooth(0.3, 0.5, slope)));   // maquis, olive groves
+    const ter = smooth(0.86, 0.97, Math.abs(Math.sin(y * 0.33))) * smooth(10, 30, y) * (1 - smooth(140, 200, y)) * (1 - smooth(0.25, 0.45, slope));
+    out.lerp(pale, ter * 0.55);                                             // dry-stone terraces along the contours
+    out.lerp(rock, smooth(0.28, 0.55, slope));
+    out.multiplyScalar(0.92 + v * 0.14);
+  };
+  const s = segFor(seg);
+  const x0 = b.cx - 5000, x1 = b.cx + 5000, z0 = footZ - 3600, z1 = shoreZ + 6000;
+  const mesh = sampledPatch(scene, x0, z0, x1, z1, s, Math.round(s * (z1 - z0) / (x1 - x0)), height, paint, -3, 'aegean-hill');
+  return { mesh, footZ, shoreZ };
+}
