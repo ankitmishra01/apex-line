@@ -4,6 +4,8 @@
 import { Spring, analytic, bodyMotion, BodyMotion, slideDistance, slideAlong, slideTime, G } from '../src/springs.js';
 import { crashPose, crashBikePose, highsideFlight, HS_LAUNCH, buildBikeMesh, updateBikeMesh } from '../src/bikeMesh.js';
 import { buildCarMesh, updateCarMesh, setPartLostHook, cornerOf } from '../src/carMesh.js';
+import { REPLAY_FIELDS, NF, ReplayRecorder, makeProxies } from '../src/replay.js';
+import { fixParts } from '../src/impact.js';
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
@@ -172,7 +174,37 @@ console.log('\n== Car parts and body motion (carMesh.js)');
   c.wheelDamage = [0, 0.8, 0, 0]; c.wheelRot = 1; updateCarMesh(m, c);
   const cam = Math.abs(d.wheels[1].pivot.rotation.x) * 57.3;
   check(cam > 10 && cam < 20, `bent corner cambers ${cam.toFixed(1)} deg`);
+  // replay / podium proxies show the loss but never fire the debris hook
+  lost.length = 0;
+  const px = makeProxies([{ kind: 'car', x: 0, z: 0, h: 0 }])[0];
+  const m2 = buildCarMesh({ main: 0x2255ff, accent: 0x161616, helmet: 0xffffff });
+  updateCarMesh(m2, px); px.partsLost.frontWing = true; px.t = 0.1; updateCarMesh(m2, px);
+  check(!m2.userData.parts.frontWing.visible && lost.length === 0, 'replay proxy hides the lost wing without firing the hook');
+  // a live hit on a wheel bends it; fixParts (every repair path) straightens it
+  const c3 = { x: 0, z: 0, h: 0, v: 40, vy: 0, steer: 0, wheelRot: 0, t: 0, damage: 0.3, wingDamage: 0 };
+  const m3 = buildCarMesh({ main: 0x22aa55, accent: 0x161616, helmet: 0xffffff });
+  updateCarMesh(m3, c3);
+  c3.impact = { vn: 24, sev: 0.79, part: 'wheelFL', x: 1.8, z: -0.9 }; c3.t = 1 / 60; updateCarMesh(m3, c3); c3.t = 1.5 / 60; updateCarMesh(m3, c3);
+  check(c3.wheelBend[1] > 0.5 && Math.abs(m3.userData.wheels[1].pivot.rotation.x) > 0.15, `heavy wheel hit bends the corner (${c3.wheelBend[1].toFixed(2)})`);
+  fixParts(c3); c3.t = 2 / 60; updateCarMesh(m3, c3);
+  check(c3.wheelBend[1] === 0 && Math.abs(m3.userData.wheels[1].pivot.rotation.x) < 0.02, 'repair straightens it');
+  // springs settle when time runs backward (reset / seek)
+  m3.userData.motion.front.kick(1); c3.t = 0; updateCarMesh(m3, c3);
+  check(m3.userData.motion.front.v === 0, 'time going backward resets the body springs');
   setPartLostHook(null);
+}
+
+console.log('\n== Replay fields');
+{
+  const idx = Object.values(REPLAY_FIELDS);
+  check(new Set(idx).size === idx.length && idx.every((i) => Number.isInteger(i) && i >= 0 && i < NF), `F indices unique and below NF (${NF})`);
+  // wheel bend and crash clock survive a record / play round trip
+  const rec = new ReplayRecorder(1);
+  const car = { kind: 'car', x: 0, z: 0, h: 0, v: 10, fallen: 1, fallenT: 0.7, crashType: 'highside', wheelBend: [0, 0.6, 0, 0], partsLost: { frontWing: true } };
+  rec.sample(0, [car], 100); car.x = 1; rec.sample(1, [car], 100);
+  const o = rec.off(0) + 1;
+  check(Math.abs(rec.buf[o + REPLAY_FIELDS.bendFL] - 0.6) < 1e-6 && Math.abs(rec.buf[o + REPLAY_FIELDS.fallenT] - 0.7) < 1e-6 && rec.buf[o + REPLAY_FIELDS.crash] === 2,
+    'replay records wheel bend, crash clock and type');
 }
 
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll spring checks passed');

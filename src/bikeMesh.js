@@ -642,6 +642,7 @@ export function buildBikeMesh(livery) {
     phase: (num % 7) * 0.13, _t: null, _heat: 0, _look: 0,
     camHeight: 1.22, camFwd: 0.1, camLean: 0, eye: new THREE.Vector3(), eyeValid: false,
     // springs (springs.js, sim clock): fork / shock, rider head, countersteer cue
+    spins: [rearSpin, frontSpin], grips: [gripL, gripR], shoulders: [shoulderL, shoulderR],   // per-frame loops
     motion: new BodyMotion('bike', WB), cs: new Spring(5, 0.6), _v: 0, _ax: 0, _lean: 0, _sp: 0, _h: 0,
     // crash sequence state (lowside / highside), set when the bike first shows fallen
     crash: { on: false, type: 'lowside', side: 1, lean0: 0, v0: 0, h0: 0, x0: 0, z0: 0, T: 0 },
@@ -748,11 +749,15 @@ export function updateBikeMesh(mesh, c) {
   const lean = c.lean || 0;
   const t = c.t || 0;
   let dt = d._t === null ? 0 : t - d._t;
+  // time went backward or jumped (reset, replay seek): settle the springs instead of carrying stale motion
+  if (d._t !== null && (dt < 0 || dt > 0.25)) { d.motion.reset(); d.cs.reset(0); d._ax = 0; d._v = c.v || 0; d._lean = lean; }
   d._t = t;
   if (!(dt > 0) || dt > 0.25) dt = 0;
   const sp = Math.abs(c.v || 0);
   // crash start: capture what the sequence is built from (speed / lean / heading from the last riding frame)
   const cr = d.crash;
+  // the crash clock ran backward (replay scrub): start the sequence again from the state at hand
+  if (fallen && cr.on && c.fallenT !== undefined && c.fallenT < cr.T - 1e-6) { cr.on = false; d._sp = 0; }
   if (fallen && !cr.on) {
     cr.on = true; cr.type = c.crashType === 'highside' ? 'highside' : 'lowside';
     // side = the inside of the corner (the lean at the crash); physics flips fallSide outward for a highside
@@ -804,7 +809,7 @@ export function updateBikeMesh(mesh, c) {
   d.discMat.emissiveIntensity = Math.pow(d._heat, 1.5) * 2.2;
   const bk = quality().level === 'low' ? 0 : clamp((sp - BLUR_V0) / (BLUR_V1 - BLUR_V0), 0, 1);
   d.blurMat.opacity = bk * bk * (3 - 2 * bk);
-  for (const w of [d.rearSpin, d.frontSpin]) {
+  for (const w of d.spins) {
     for (const b of w.userData.blurs) b.visible = bk > 0.01;
     for (const s of w.userData.spokes) s.visible = bk < 0.85;
   }
@@ -861,9 +866,9 @@ export function updateBikeMesh(mesh, c) {
   d.helmet.rotation.set(-lean * 0.3, d._look, pitch - 0.35 - 0.3 * tuck);
   d.torso.updateMatrix();
   // arms: shoulder -> elbow (out and down) -> grip
-  [d.gripL, d.gripR].forEach((grip, k) => {
-    const s = k ? 1 : -1;
-    const sh = _b.copy((k ? d.shoulderR : d.shoulderL).position).applyMatrix4(d.torso.matrix);
+  for (let k = 0; k < 2; k++) {
+    const grip = d.grips[k], s = k ? 1 : -1;
+    const sh = _b.copy(d.shoulders[k].position).applyMatrix4(d.torso.matrix);
     const gp = gripInBody(d, grip, _k);
     const el = _e.addVectors(sh, gp).multiplyScalar(0.5);
     el.y -= 0.06 + 0.04 * tuck; el.z += s * 0.08;
@@ -871,7 +876,7 @@ export function updateBikeMesh(mesh, c) {
     setLimb(a.up, sh, el); setLimb(a.lo, el, gp);
     a.elbow.position.copy(el);
     a.hand.position.copy(gp);
-  });
+  }
   // legs: hip -> knee -> peg; the inside knee goes out toward the road
   for (let k = 0; k < 2; k++) {
     const s = k ? 1 : -1;

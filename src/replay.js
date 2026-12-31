@@ -3,6 +3,7 @@
 //   const pb = new ReplayPlayer(rec, T, cars);    pb.step(realDt); pb.apply(proxies); pb.camera(camera, meshes)
 // Works for any grid size. Memory: frames x (1 + cars x FIELDS) floats; 12 cars x 5 min at 30 Hz is ~11 MB.
 import * as THREE from '../vendor/three.module.js';
+import { partsMask, partsFromMask, CRASH_TYPES } from './impact.js';   // IMPACT
 
 const HZ = 30;
 const MAX_SECONDS = 300;                       // keep the last 5 minutes
@@ -12,12 +13,12 @@ const F = {
   x: 0, z: 1, h: 2, airY: 3, steer: 4, wheelRot: 5, v: 6, brake: 7, throttle: 8, yawRate: 9,
   damage: 10, wingDamage: 11, laps: 12, lean: 13, wheelie: 14, stoppie: 15, tuck: 16, fallen: 17,
   fallSide: 18, rx: 19, ry: 20, rz: 21, rrot: 22, rvx: 23, rvz: 24, prog: 25, ammo: 26, s: 27,
-  fallenT: 28, crash: 29, parts: 30,           // crash animation: time since the crash, type (1 low, 2 high), parts lost (bits)
+  crash: 28, parts: 29,   // IMPACT: crash type (0 none, 1 lowside, 2 highside), broken-parts bitmask
+  fallenT: 30,            // bike crash animation clock (s since the crash)
+  bendFR: 31, bendFL: 32, bendRR: 33, bendRL: 34,   // car wheel bend 0..1 per corner (camber / wobble)
 };
-const NF = 31;
-const PARTS = ['frontEndplate', 'frontWing', 'rearWing', 'wheelFL', 'wheelFR', 'wheelRL', 'wheelRR', 'sidepodL', 'sidepodR',
-  'fairing', 'bumper', 'panelL', 'panelR'];
-const partBits = (pl) => { let m = 0; if (pl) for (let i = 0; i < PARTS.length; i++) if (pl[PARTS[i]]) m |= 1 << i; return m; };
+export const NF = Math.max(...Object.values(F)) + 1;
+export { F as REPLAY_FIELDS };
 const TAU = Math.PI * 2;
 
 export class ReplayRecorder {
@@ -52,8 +53,10 @@ export class ReplayRecorder {
       b[p + F.rrot] = r ? r.rot : 0; b[p + F.rvx] = r ? r.vx : 0; b[p + F.rvz] = r ? r.vz : 0;
       b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
-      b[p + F.fallenT] = c.fallenT || 0; b[p + F.crash] = c.crashType === 'highside' ? 2 : c.crashType === 'lowside' ? 1 : 0;
-      b[p + F.parts] = partBits(c.partsLost);
+      b[p + F.crash] = Math.max(0, CRASH_TYPES.indexOf(c.crashType ?? null)); b[p + F.parts] = partsMask(c.partsLost);
+      b[p + F.fallenT] = c.fallen > 0 ? c.fallenT || 0 : 0;
+      const wb = c.wheelBend;
+      b[p + F.bendFR] = wb ? wb[0] : 0; b[p + F.bendFL] = wb ? wb[1] : 0; b[p + F.bendRR] = wb ? wb[2] : 0; b[p + F.bendRL] = wb ? wb[3] : 0;
     }
     this.head = (this.head + 1) % this.cap;
     this.count = Math.min(this.cap, this.count + 1);
@@ -82,6 +85,8 @@ export function makeProxies(cars) {
     x: c.x, z: c.z, h: c.h, airY: 0, steer: 0, wheelRot: 0, v: 0, yawRate: 0, input: { brake: 0, throttle: 0 },
     damage: 0, wingDamage: 0, laps: 0, lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallSide: 1,
     rider: null, onGrass: false, vy: 0, prog: 0, ammo: -1, s: 0,
+    crashType: null, partsLost: {}, kick: { pitch: 0, roll: 0, head: 0 }, kickSeq: 0,
+    replay: true, fallenT: 0, wheelBend: [0, 0, 0, 0],   // replay: meshes skip one-shot hooks (part-lost debris)
   }));
 }
 
@@ -169,10 +174,10 @@ export class ReplayPlayer {
         Object.assign(c.rider, { x: L(F.rx), y: L(F.ry), z: L(F.rz), rot: L(F.rrot), vx: b[pa + F.rvx], vz: b[pa + F.rvz] });
       } else c.rider = null;
       c.prog = b[pa + F.prog]; c.ammo = b[pa + F.ammo]; c.s = b[pa + F.s];
+      c.crashType = CRASH_TYPES[b[pa + F.crash]] ?? null; c.partsLost = partsFromMask(b[pa + F.parts], c.partsLost || {});
       c.fallenT = c.fallen > 0 ? L(F.fallenT) : 0;
-      const ct = b[pa + F.crash]; c.crashType = ct === 2 ? 'highside' : ct === 1 ? 'lowside' : null;
-      const pm = b[pa + F.parts]; c.partsLost = c.partsLost || {};
-      for (let i = 0; i < PARTS.length; i++) c.partsLost[PARTS[i]] = !!(pm & (1 << i));
+      c.wheelBend = c.wheelBend || [0, 0, 0, 0];
+      c.wheelBend[0] = b[pa + F.bendFR]; c.wheelBend[1] = b[pa + F.bendFL]; c.wheelBend[2] = b[pa + F.bendRR]; c.wheelBend[3] = b[pa + F.bendRL];
       c.t = this.t;
     }
   }

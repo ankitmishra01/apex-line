@@ -898,7 +898,7 @@ export function buildCarMesh(livery) {
   d.parts = { frontWing: fw, rearWing: rw, wheelFR: wheels[0].pivot, wheelFL: wheels[1].pivot, wheelRR: wheels[2].pivot, wheelRL: wheels[3].pivot };
   d.lost = { frontWing: false, rearWing: false, wheelFR: false, wheelFL: false, wheelRR: false, wheelRL: false };
   d.motion = new BodyMotion('car', XF - XR);
-  d.wheelDmg = [0, 0, 0, 0];                           // per-corner bend 0..1 -> camber and wobble
+  d._fire = 0;                                         // parts lost this frame (bits), hook fired after posing
   d.head = { x: 0, z: 0, kick: 0 };                    // driver head offset (m), for a cockpit camera
   d.helmetBase = helmet.position.clone();
   d._imp = null; d._impSev = 0; d._kick = null; d._kseq = 0; d._hc = 0; d._vy = 0;
@@ -971,18 +971,24 @@ export function updateCarMesh(mesh, c) {
     const name = PART_NAMES[k];
     const lost = !!(pl && pl[name]) || (k === 0 && wd >= 0.9);
     if (lost === d.lost[name]) continue;
-    const grp = d.parts[name];
-    if (lost && partHooks.onPartLost) { grp.updateWorldMatrix(true, false); partHooks.onPartLost(c, name, grp.matrixWorld); }
-    d.lost[name] = lost; grp.visible = !lost;
+    // the debris hook fires once per real loss on a live car (not on replay / podium proxies), after posing
+    if (lost && !c.replay) d._fire |= 1 << k;
+    d.lost[name] = lost; d.parts[name].visible = !lost;
   }
   d.frontWing.rotation.z = -wd * 0.35;          // a damaged wing droops
   d.frontWing.rotation.x = wd * 0.25;
   // ---- wheels: steer, spin; a bent corner cambers 10-20 deg, toes out and wobbles at wheel-rotation rate ----
-  if (!c.damage && !(pl && (pl.wheelFR || pl.wheelFL || pl.wheelRR || pl.wheelRL))) d.wheelDmg.fill(0);   // repaired
-  const wdArr = Array.isArray(c.wheelDamage) ? c.wheelDamage : null;
+  // c.wheelBend [FR, FL, RR, RL] 0..1 is recorded by replay; live cars build it from impacts (below) and
+  // c.wheelDamage (physics or test override); impact.js fixParts straightens it on a repair
+  if (!c.wheelBend) c.wheelBend = [0, 0, 0, 0];
+  const wb = c.wheelBend, wdArr = Array.isArray(c.wheelDamage) ? c.wheelDamage : null;
+  if (!c.replay) {
+    if ((c.damage || 0) < 0.02 && !(pl && (pl.wheelFR || pl.wheelFL || pl.wheelRR || pl.wheelRL))) wb.fill(0);   // repaired
+    if (wdArr) for (let k = 0; k < 4; k++) wb[k] = Math.max(wb[k], clamp(wdArr[k] || 0, 0, 1));
+  }
   for (let k = 0; k < 4; k++) {
     const w = d.wheels[k];
-    const bend = wdArr ? clamp(wdArr[k] || 0, 0, 1) : d.wheelDmg[k];
+    const bend = clamp(wb[k] || 0, 0, 1);
     const wob = bend * 0.05 * Math.sin(c.wheelRot || 0);
     w.pivot.rotation.y = (w.front ? -c.steer : 0) + WHEEL_SIDE[k] * bend * 0.12 + wob;
     w.pivot.rotation.x = -WHEEL_SIDE[k] * bend * 0.3 + wob * 0.6;
@@ -996,10 +1002,12 @@ export function updateCarMesh(mesh, c) {
   // time step from the car's own sim clock (0 while parked in the menu or paused)
   const t = c.t || 0;
   let dt = d._t === null ? 0 : t - d._t;
+  const mo = d.motion;
+  // time went backward or jumped (R reset, replay seek): settle the springs instead of carrying stale motion
+  if (d._t !== null && (dt < 0 || dt > 0.25)) { mo.reset(); d._ax = 0; d._ay = 0; d._v = c.v || 0; d._vy = c.vy || 0; d._hc = c.hitCool || 0; }
   d._t = t;
   if (!(dt > 0) || dt > 0.25) dt = 0;
   const v = c.v || 0, sp = Math.abs(v);
-  const mo = d.motion;
   // ---- impacts: kick the suspension and the driver's head ----
   // Sources, newest contract first: c.kick {pitch, roll, head} (rad/s, from physics), c.impact {sev | vn |
   // strength, x/z or nx/nz, part} when the mesh sees it before it is consumed, else a new hit flagged by
@@ -1013,7 +1021,7 @@ export function updateCarMesh(mesh, c) {
     else if (imp.nx !== undefined) { dx = imp.nx; dz = imp.nz; }
     // a heavy hit on a wheel bends that corner (band Heavy starts at vn 12 m/s, sev ~0.37)
     const corner = cornerOf(imp.part);
-    if (corner >= 0 && sev > 0.36) d.wheelDmg[corner] = Math.max(d.wheelDmg[corner], clamp((sev - 0.36) / 0.4 + 0.35, 0, 1));
+    if (corner >= 0 && sev > 0.36 && !c.replay) c.wheelBend[corner] = Math.max(c.wheelBend[corner], clamp((sev - 0.36) / 0.4 + 0.35, 0, 1));
   }
   const hc = c.hitCool || 0;
   if (!fresh && hc > d._hc + 1e-6 && (c.lastHit || 0) > 1.5) { fresh = true; sev = clamp((c.lastHit - 1.5) / 28.5, 0, 1); }
@@ -1079,5 +1087,15 @@ export function updateCarMesh(mesh, c) {
   d.rainLight.emissiveIntensity = rainPulse(t, d.phase);
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
+  // part-lost hook, now that the car is posed for this frame: debris starts where the part is drawn
+  if (d._fire) {
+    if (partHooks.onPartLost) for (let k = 0; k < PART_NAMES.length; k++) {
+      if (!(d._fire & (1 << k))) continue;
+      const grp = d.parts[PART_NAMES[k]];
+      grp.updateWorldMatrix(true, false);
+      partHooks.onPartLost(c, PART_NAMES[k], grp.matrixWorld);
+    }
+    d._fire = 0;
+  }
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
 }

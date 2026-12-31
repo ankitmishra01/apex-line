@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount } from './physics.js';
+import { fixParts } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { Post } from './post.js';
 import { createWeather } from './weather.js';
@@ -295,6 +296,7 @@ function updateLaps(c) {
     c.lapStart = raceT;
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
+      fixParts(c);   // IMPACT: broken parts are fixed too
       if (c.player) flash('Lap repair: wing fixed', 1.4);
     }
     if (c.laps >= totalLaps && !c.finished) {
