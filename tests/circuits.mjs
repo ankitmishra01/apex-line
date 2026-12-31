@@ -9,17 +9,18 @@ import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
 
-const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback', 'south-asia', 'cape-coast'];
+const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback', 'south-asia', 'cape-coast',
+  'nordic-fjord', 'patagonia', 'savanna', 'med-island'];
 const LAPS = 2;
 const summary = [];
 
-check(CIRCUITS.length === 8, `${CIRCUITS.length} circuits`);
+check(CIRCUITS.length === THEMES.length, `${CIRCUITS.length} circuits`);
 check(THEMES.every((th) => CIRCUITS.filter((c) => c.theme === th).length === 1), 'each theme used exactly once');
 check(new Set(CIRCUITS.map((c) => c.id)).size === CIRCUITS.length, 'circuit ids are unique');
 
 for (const c of CIRCUITS) {
   console.log(`\n== ${c.name} (${c.theme}, ${c.region})`);
-  check(['day', 'sunset', 'night'].includes(c.timeOfDay), `time of day '${c.timeOfDay}'`);
+  check(['day', 'sunset', 'dusk', 'night'].includes(c.timeOfDay), `time of day '${c.timeOfDay}'`);
   check([null, 'north', 'south', 'east', 'west'].includes(c.waterSide), `water side ${c.waterSide}`);
   check(typeof c.blurb === 'string' && c.blurb.length > 20, 'has a blurb');
 

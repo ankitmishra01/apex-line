@@ -7,11 +7,18 @@
 // lowpass, straight-cut gear whine, turbo whistle, limiter chop and overrun pops. Per-class numbers are
 // in AUDIO_PROFILES (keyed by the physics `kind`; unknown kinds use `car`).
 
-// ---- legacy 8-speed model (effects.js and the HUD read it; keep as is) ----
+// ---- legacy gear models (effects.js and the HUD read them; the truck uses a 10-speed diesel display model) ----
 export const GEARS = [0, 21, 32, 43, 54, 65, 76, 86, 95]; // top speed of each gear, m/s
+export const TRUCK_GEARS = [0, 6, 10, 14, 18.5, 23, 27.5, 32, 36.5, 41, 45];
 
-export function gearAndRpm(v) {
+export function gearAndRpm(v, kind) {
   v = Math.abs(v);
+  if (kind === 'truck') {   // TRUCK
+    let g = 1;
+    while (g < TRUCK_GEARS.length - 1 && v > TRUCK_GEARS[g]) g++;
+    const lo = g === 1 ? 0 : TRUCK_GEARS[g - 1] * 0.85, hi = TRUCK_GEARS[g];
+    return { gear: g, rpm: 1200 + 1400 * Math.max(0, Math.min(1, (v - lo) / (hi - lo))) };
+  }
   let g = 1;
   while (g < GEARS.length - 1 && v > GEARS[g]) g++;
   const lo = g === 1 ? 0 : GEARS[g - 1] * 0.8, hi = GEARS[g];
@@ -271,10 +278,12 @@ export class Engine {
   }
 
   // Legacy API: rpm/throttle from the caller. When updateFrom drives the voice, only `running` is used.
-  update(rpm, throttle, running) {
+  update(rpm, throttle, running, kind) {
     this.running = !!running;
     if (!this.running) { if (this.ctx) tgt(this.vol.gain, 0, this.now, 0.05); return; }
     if (nowMs() - this._fromAt < 250) return;
+    const p = profileFor(kind);
+    if (kind && p !== this.profile) { this.profile = p; this.gearbox = new Gearbox(p); this.rpm = p.idle; this._setProfile(p); }
     this._drive({ rpm, load: clamp(throttle || 0), thr: clamp(throttle || 0), brake: 0, gear: 0, v: 0, dt: 1 / 60 });
   }
 
@@ -462,5 +471,12 @@ export class Engine {
       this._hissT = t0;
       this.burst({ t, dur: 1.5, type: 'highpass', f: 2500, q: 0.7, gain: dbToGain(-16) * p.level * 2, decay: 0.5 });
     }
+  }
+  // Air-brake hiss on request (main.js calls it when a truck releases a long brake). Shares the
+  // automatic brake-release hiss timer so the two never double up; silent while muted.
+  hiss(strength = 1) {
+    if (!this.ctx || this.masterTarget <= 0 || this._clock - this._hissT < 1.2) return;
+    this._hissT = this._clock;
+    this.burst({ dur: 0.45, type: 'highpass', f: 2500, q: 0.7, gain: dbToGain(-16) * 0.7 * clamp(strength, 0.2, 1), decay: 0.15 });
   }
 }

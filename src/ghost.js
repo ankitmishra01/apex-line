@@ -13,7 +13,8 @@ export const GHOST_BUDGET = 200 * 1024;      // all stored ghosts together (char
 // so almost every value fits one byte); order 1 = first differences.
 const CAR_CH = [['t', 1000, 2], ['x', 20, 2], ['z', 20, 2], ['h', 1000, 2], ['s', 10, 2], ['v', 10, 2], ['airY', 100, 1], ['steer', 300, 1], ['brake', 10, 1]];
 const BIKE_CH = [...CAR_CH, ['lean', 100, 1], ['wheelie', 50, 1], ['stoppie', 50, 1], ['tuck', 50, 1]];
-export const channelsFor = (kind) => (kind === 'bike' ? BIKE_CH : CAR_CH);
+const TRUCK_CH = [...CAR_CH, ['roll', 1000, 1], ['pitch', 1000, 1]];   // race trucks: body roll / pitch
+export const channelsFor = (kind) => (kind === 'bike' ? BIKE_CH : kind === 'truck' ? TRUCK_CH : CAR_CH);
 
 export const ghostKey = (circuit, vehicle, rules) => `${GHOST_PREFIX}${circuit}:${vehicle}:${rules}`;
 
