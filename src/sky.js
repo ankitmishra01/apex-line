@@ -54,6 +54,7 @@ export function createSky(scene, theme) {
     trailA: { value: new THREE.Vector3(1, 0, 0) }, trailB: { value: new THREE.Vector3(0, 0, 1) }, trailN: { value: new THREE.Vector3(0, 1, 0) },
     trailHead: { value: 0 }, trailAlpha: { value: 0 },
   };
+  SKY_SHARED.skyU = uniforms;   // live dome uniforms: water reflects the same sky
   const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms,
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
@@ -261,10 +262,17 @@ export function createSky(scene, theme) {
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 600;
   sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
+  // shadow box: tighter on High (sharper near the car), and pushed ahead of the car in update() so the
+  // texels go where the camera looks instead of half of them landing behind it
+  const half = lvl === 'high' ? 55 : lvl === 'low' ? 70 : 62;
+  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
   scene.add(hemi, sun, sun.target);
   scene.fog = new THREE.Fog(day[1].getHex(), 500, 2600);
 
   const state = { t: 0, night: 0, overcast: 0, sunOffset: new THREE.Vector3() };
+  // bounce light from below takes the region's ground colour (sand, red earth, grass), part asphalt grey
+  const bounce = new THREE.Color(theme.ground || '#5a6b45').lerp(C(0x55585c), 0.3).multiplyScalar(0.62);
   SKY_SHARED.theme = theme;
 
   // ---- image-based lighting: a small sky-only scene rendered into a PMREM for the vehicles (see useSkyEnv) ----
@@ -328,7 +336,7 @@ export function createSky(scene, theme) {
     sun.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(2.5, 1.5, kSun), 1.25, kNight) * (1 - 0.62 * k * day1);
     state.sunOffset.copy(kNight > 0.5 ? new THREE.Vector3(10, 120, 6) : dir.clone().multiplyScalar(180));
     hemi.color.copy(lerpC(lerpC(C(0xdaeeff), C(0xffc9a0), kSun), C(0x6f7fb0), kNight)).lerp(C(0xb9c0c8), k * 0.7);
-    hemi.groundColor.copy(lerpC(C(0x4a5a3a), C(0x101018), kNight)).lerp(C(0x3a3f3a), k * 0.4 * day1);
+    hemi.groundColor.copy(lerpC(bounce, C(0x101018), kNight)).lerp(C(0x3a3f3a), k * 0.4 * day1);
     hemi.intensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.1, 0.75, kSun), 0.55, kNight) * (1 - 0.22 * k * day1);
     // environment: ground lit like the scene; dimmer reflections at sunset and much dimmer at night
     envUniforms.ground.value.copy(groundBase).multiplyScalar(THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.45, 0.3, kSun), 0.08, kNight) * (1 - 0.35 * k));
@@ -396,8 +404,10 @@ export function createSky(scene, theme) {
       birds.flockPos.forEach((p, k) => { const a = k * 2.4 + Math.random(), r = 120 + Math.random() * 380; p.set(focus.x + Math.cos(a) * r, 55 + Math.random() * 70, focus.z + Math.sin(a) * r); });
     }
     updateTrail(dt);
-    sun.position.set(focus.x + state.sunOffset.x, state.sunOffset.y, focus.z + state.sunOffset.z);
-    sun.target.position.set(focus.x, 0, focus.z);
+    const ah = lvl === 'low' || !Number.isFinite(focus.h) ? 0 : half * 0.55;
+    const fx = focus.x + Math.cos(focus.h || 0) * ah, fz = focus.z + Math.sin(focus.h || 0) * ah;
+    sun.position.set(fx + state.sunOffset.x, state.sunOffset.y, fz + state.sunOffset.z);
+    sun.target.position.set(fx, 0, fz);
   }
 
   // Build (or refresh) the vehicle environment map from this sky. Cheap to call every frame: it only re-renders
