@@ -1412,6 +1412,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   scene.userData.track = { setWet, setTower };    // debug / headless checks
   // after-dark lights: call each frame with the race field (see lights.js)
   const updateLights = (cars, focus, rain = 0) => trackLights.update(cars, focus, sky.state.night, Math.max(0, wetK), rain);
-  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium,
+  // audio (sfx.js): grandstand slap-echo zones along the lap, and the run-off surface beside the track
+  const standZones = placedStands.map(({ i, side, len }) => ({ type: 'stand', s0: T.s[i] - len / 2 - 10, s1: T.s[i] + len / 2 + 10, side, d: WALL + 9,
+    x: T.px[i] + T.nx[i] * side * (WALL + 9), z: T.pz[i] + T.nz[i] * side * (WALL + 9) }));
+  const surfaceAt = (k, lat) => ['grass', 'runoff', 'gravel'][zone[sideIx(lat)][((k % n) + n) % n]] || 'grass';
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, userData: { standZones, surfaceAt },
     pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT } };
 }
