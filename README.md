@@ -52,6 +52,12 @@ Drive through the glowing drones to pick up an item. Cars further back get stron
 
 The track also has cones and tyre stacks, oil patches, and chevron boost pads. Your car is repaired a little at the end of each lap.
 
+## Commentary
+
+Two made-up commentators call the race as it happens: **Callum Reade** on play-by-play and **Marisol Vey**, the analyst, who adds an opinion after the big moments. They call the lights and the getaway, passes and lead changes (naming the corner: "into Turn 4", "at the Turn 8 hairpin", "down the back straight"), close battles, your progress, fastest laps and personal bests, spins, contact, lost front wings, riders thrown off, Arcade hits and shield saves, rain arriving and the track drying, the final lap, photo finishes, the winner, the podium and your result against your grid slot. No line is repeated in a race, big news cuts in ahead of chatter, and there are gaps of silence.
+
+Pick it in the menu: **Captions only** (the default), **Captions + voice** or **Off**. The choice is saved in the browser. Captions sit in a lower third with the speaker's name; press **V** to hide or show them. The voice uses your browser's built-in speech (nothing is downloaded or sent anywhere), two different voices where available, and the engine note dips while they talk. It only speaks when sound is on (**M**), so the game stays silent by default.
+
 ## Driving
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
@@ -69,6 +75,7 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | R | Reset onto the track |
 | P / Esc | Pause |
 | M | Engine sound on/off (silent by default) |
+| V | Commentary captions on/off |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 
 Your best lap on each circuit is saved in the browser.
@@ -108,6 +115,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
+| `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
@@ -122,6 +130,7 @@ node tests/circuits.mjs     # every circuit: geometry checks + a six-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
+node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 

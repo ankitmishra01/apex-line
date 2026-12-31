@@ -19,6 +19,7 @@ import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
 import { readInput, takePressed } from './input.js';
 import { Engine, gearAndRpm } from './audio.js';
+import { Commentary, CommentaryUI } from './commentary.js';
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
@@ -69,6 +70,12 @@ let timeMode = 'circuit', timeNow = 0;
 let arcade = null, arcadeOn = true;
 let weather = createWeather({ mode: 'dry' }), rainFx = null, skids = null, towerT = 0, people = null;
 const engine = new Engine();
+// ---------- commentary (src/commentary.js): booth logic + lower-third captions + optional voice ----------
+const commentary = new Commentary({ pace: TIME_SCALE, seed: params.get('seed') ? +params.get('seed') : undefined });
+const cmtUI = new CommentaryUI({ engine, select: document.getElementById('commentary'), commentary });
+commentary.onLine = (line) => cmtUI.show(line);
+const cmtTick = (dt) => commentary.update(dt, { state, raceT, progress, finishOrder });
+// ---------- end commentary setup ----------
 
 // ---------- DOM ----------
 const $ = (id) => document.getElementById(id);
@@ -148,6 +155,7 @@ function makeArcade() {
   if (!arcadeOn) return;
   const itemOf = (id) => (id === 'gun' ? Arcade.GUN : Arcade.ITEMS[id]);
   arcade = new Arcade(scene, T, { spinOut, hop, effects: fx, onEvent: (e) => {
+    commentary.event(e);   // commentary hook
     if (e.type === 'shot') {
       if (e.by?.player) { el.ammo.classList.remove('hit'); void el.ammo.offsetWidth; el.ammo.classList.add('hit'); }
     } else if (e.type === 'reload') {
@@ -239,6 +247,9 @@ function startCountdown() {
   el.hud.classList.remove('hidden'); el.lightsBox.classList.remove('hidden');
   el.msg.textContent = '';
   engine.start();
+  // commentary hook: new race for the booth
+  cmtUI.stop();
+  commentary.reset({ cars, T, circuit, totalLaps, weather, arcade: !!arcade, night: (world.sky.state?.night || 0) > 0.5 });
 }
 
 function progress(c) {
@@ -286,6 +297,7 @@ function update(dt) {
       flash('GO!', 1);
       setTimeout(() => el.lightsBox.classList.add('hidden'), 900);
     }
+    cmtTick(dt);   // commentary hook (intro only; quiet while the lights come on)
     return;
   }
   if (state !== 'race' && state !== 'done') return;
@@ -320,6 +332,7 @@ function update(dt) {
       if (pull) arcade.shoot(c);
     }
   }
+  cmtTick(dt);   // commentary hook: before impacts are consumed below
   for (const c of cars) {
     if (c.impact) {
       const im = c.impact; c.impact = null;
@@ -440,9 +453,10 @@ function handleKeys() {
   if (p.has('Enter') && (state === 'menu' || state === 'done')) startCountdown();
   if ((p.has('KeyX') || p.has('ShiftLeft') || p.has('ShiftRight')) && state === 'race' && !paused && arcade && player && !player.finished) arcade.use(player);
   if (p.has('KeyC')) camMode = camMode === 'chase' ? 'cockpit' : 'chase';
-  if (p.has('KeyM')) engine.toggleMute();
+  if (p.has('KeyM')) cmtUI.onMute(engine.toggleMute());
+  if (p.has('KeyV')) flash(cmtUI.toggleCaptions() ? 'Commentary captions on' : 'Commentary captions off', 1.2);
   if (p.has('KeyP') || p.has('Escape')) {
-    if (state === 'race') { paused = !paused; el.pause.classList.toggle('hidden', !paused); }
+    if (state === 'race') { paused = !paused; el.pause.classList.toggle('hidden', !paused); cmtUI.pause(paused); }
   }
   if (p.has('KeyR') && state === 'race' && player && !player.finished) {
     const i = player.idx;
@@ -452,7 +466,7 @@ function handleKeys() {
 $('start').addEventListener('click', startCountdown);
 $('again').addEventListener('click', startCountdown);
 $('to-menu').addEventListener('click', () => {
-  state = 'menu'; el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
+  state = 'menu'; cmtUI.stop(); el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
 });
 $('resume').addEventListener('click', () => { paused = false; el.pause.classList.add('hidden'); });
 
@@ -585,4 +599,8 @@ window.__apex = {
   get weather() { return weather; },
   get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
+  // commentary: log of every line said this race ({ t, speaker, name, text, bank, pri, lap })
+  get commentary() { return commentary.log; },
+  setCommentary: (m) => cmtUI.setMode(m),
+  get commentaryMode() { return cmtUI.mode; },
 };
