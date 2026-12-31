@@ -15,7 +15,7 @@ Twelve on the grid: you start from the back (slot 12) and the eleven computer dr
 | 7 | R. Okafor | Aqualis Racing | teal / white |
 | 12 | E. Lindqvist | Nordhav Racing | sky blue / deep navy |
 | 19 | L. Moreau | Norvel GP | navy / yellow |
-| 21 | K. Mensah | Akoma GP | emerald / gold |
+| 21 | K. Mensah | Akoma GP | copper / cream |
 | 28 | S. Tanaka | Hoshiro Works | magenta / black |
 | 36 | Y. Haddad | Cedrus Racing | red / white |
 | 42 | M. Ferreira | Verdanta Racing | lime / black |
@@ -26,6 +26,26 @@ Twelve on the grid: you start from the back (slot 12) and the eleven computer dr
 | 93 | You | Ember Works | orange / black |
 
 The grid is two staggered columns, 8 m apart (98 m from pole to slot 12), painted with numbered boxes on every circuit (`src/grid.js`). The timing tower by the pits shows all twelve positions, and the pit crew wear the team colours.
+
+## Championship
+
+Pick **Championship** in the Mode menu to race a season: every circuit in a fixed order (or a short
+season of four spread through the calendar), under Grand Prix rules. On the full 12-car grid the top ten score
+25-18-15-12-10-8-6-4-2-1 (the table scales with the grid: a six-car grid would score 10-8-6-5-4-3).
+After each race the results screen shows the season standings (points and wins) and a **Next race** button;
+after the last race it crowns the champion. The season is saved in your browser, so **Continue season**
+picks it up after a reload; **New season** starts again. The vehicle and lap count are fixed for the season.
+
+## Ghost car
+
+Every lap you drive is recorded. When a lap beats your best for that circuit, vehicle and rules (Arcade or
+Grand Prix/Championship), it's saved in the browser, and from then on a see-through copy of your car (or bike)
+drives that lap alongside you, starting each time you cross the line. It doesn't collide with anything and the
+computer drivers, items and guns ignore it. Next to the lap times the HUD shows how far ahead (green, −0.31)
+or behind (red, +0.42) you are against the ghost at the same point of the lap. Set **Ghost: Off** in the menu
+to hide it. For a quiet run, set **Rivals: None (time trial)** to race alone. Ghosts are compact (about
+12-17 KB a lap); all of them together are kept under about 200 KB, dropping the oldest first.
+It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
 
 ## Vehicles
 
@@ -75,6 +95,36 @@ Drive through the glowing drones to pick up an item. Cars further back get stron
 
 The track also has cones and tyre stacks, oil patches, and chevron boost pads. Your car is repaired a little at the end of each lap.
 
+## Commentary
+
+Two made-up commentators call the race as it happens: **Callum Reade** on play-by-play and **Marisol Vey**, the analyst, who adds an opinion after the big moments. They call the lights and the getaway, passes and lead changes (naming the corner: "into Turn 4", "at the Turn 8 hairpin", "down the back straight"), close battles, your progress, fastest laps and personal bests, spins, contact, lost front wings, riders thrown off, Arcade hits and shield saves, rain arriving and the track drying, the final lap, photo finishes, the winner, the podium and your result against your grid slot. No line is repeated in a race, big news cuts in ahead of chatter, and there are gaps of silence.
+
+Pick it in the menu: **Captions only** (the default), **Captions + voice** or **Off**. The choice is saved in the browser. Captions sit in a lower third with the speaker's name; press **V** to hide or show them. The voice uses your browser's built-in speech (nothing is downloaded or sent anywhere), two different voices where available, and the engine note dips while they talk. It only speaks when sound is on (**M**), so the game stays silent by default.
+
+## After the race: podium and replay
+
+When you cross the line the top three drive onto a podium in the pit lane (or beside the start straight)
+while confetti in their colours comes down, and the results slide in next to it. **Watch replay** plays the
+whole race back like a TV broadcast: the director cuts between 8 to 12 trackside cameras per circuit (placed on
+the outside of the bends and on the long straights, zooming to keep the car framed), a helicopter shot and an
+onboard camera. Follow the leader or yourself, play at ½×, 1× or 2×, drag the timeline, skip to the end or
+exit back to the results. Keys: Space play/pause, ← → jump 5 s, End skip to the end, Esc or P exit.
+
+The recorder keeps every car's position, heading, steering, wheel spin, brake light, bike lean, wheelie and
+crash state at 30 Hz in a ring buffer covering the last 5 minutes (about 12 MB with 12 cars). Weather and
+time of day aren't replayed: the replay shows the conditions at the finish.
+
+## Menu and HUD
+
+The menu shows the selected circuit as a large track map: the centre line is chalk where it's flat out and
+amber where you brake, corners are numbered in race order, and a marker laps it at four times the speed the
+computer drivers aim for. Pick the circuit from the thumbnails or the arrows; pick race type and vehicle from
+the cards. In the race the left side shows your position and lap and a running order with the interval to the
+leader (on short screens it shows the leaders plus you and the cars either side of you). Bottom right is
+the rev lights, gear and speed; the rev lights flash at the shift point. Animations are switched off when your
+system asks for reduced motion. With touch controls the speed moves to the bottom centre between the stick and
+the pedals, and on a phone held sideways the minimap takes the running order's place.
+
 ## Driving
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
@@ -92,9 +142,13 @@ Cars slide when pushed past the grip limit, and grip rises with downforce. Follo
 | R | Reset onto the track |
 | P / Esc | Pause |
 | M | Engine sound on/off (silent by default) |
+| V | Commentary captions on/off |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
+| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
 
-Your best lap on each circuit is saved in the browser.
+The touch controls appear on touch screens and hide again when you use a keyboard or gamepad.
+
+Your best lap on each circuit is saved in the browser, along with a ghost of it.
 
 ## Run it yourself
 
@@ -128,16 +182,23 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/skids.js` | Skid marks from lock-ups and slides (ring buffer, fades over time) |
 | `src/people.js` | Marshals with flags, photographers, pit crew and the starter |
 | `src/post.js` | Post-processing in core three.js: HDR scene target, bloom, per-region colour grade, vignette, speed blur, FXAA |
-| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density |
+| `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
+| `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
+| `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
+| `src/input.js` | Keyboard, gamepad and multi-touch controls |
+| `src/replay.js` | Replay recorder (30 Hz ring buffer, any grid size) and the TV director: trackside, helicopter and onboard cameras |
+| `src/podium.js` | Post-race podium: steps, backboard, confetti, camera swing |
 | `src/grid.js` | The 12-slot starting grid shared by the race, the painted grid boxes and the tests |
 | `src/lod.js` | Low graphics: only the 4 vehicles nearest the camera cast shadows, and small parts are hidden on vehicles beyond 120 m |
-| `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD, minimap |
+| `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine note made with Web Audio, following RPM through an 8-speed gearbox |
+| `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather).
+- `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
+- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay`, `?time=night`, `?mode=gp`, `?vehicle=bike`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather). `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
 ## Tests
 
@@ -147,6 +208,10 @@ node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid f
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
+node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
+node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
+node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
+node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 ```
 

@@ -3,8 +3,8 @@
 //   - only the NEAR_SHADOWS vehicles nearest the camera cast shadows;
 //   - beyond FAR metres the small parts (meshes under SMALL_R: nuts, valves, gloves, lights, mirrors,
 //     levers ...) are hidden: at that range they are a pixel or two. Bodies, wheels and riders stay.
-// Medium and High draw everything. Call once a frame after the vehicles' mesh updates (they set their own
-// wheel / wing / rider visibility each frame, which this then overrides for distant vehicles).
+// Medium, High and level 'full' draw everything. Call once a frame BEFORE the vehicles' mesh updates: a part
+// this restores is then re-hidden at once by the update if the update manages it (wheel valve, spokes, wing).
 export const LOD = { FAR: 120, NEAR_SHADOWS: 4, SMALL_R: 0.2 };   // SMALL_R: bounding radius (m) of a "small" part
 
 function prep(root) {
@@ -44,7 +44,7 @@ export function vehicleLod(meshes, camera, level) {
     if (far) {
       for (const o of L.small) if (o.visible) { o.visible = false; L.hidden.add(o); }
     } else if (L.hidden.size) {
-      for (const o of L.hidden) o.visible = true;   // the mesh updates re-set the parts they manage next frame
+      for (const o of L.hidden) o.visible = true;   // the mesh update that follows re-hides the parts it manages
       L.hidden.clear();
     }
     L.far = far;
