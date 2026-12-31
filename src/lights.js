@@ -252,7 +252,7 @@ export function createTunnelLights(scene, T, tun, opts = {}) {
   if (!ks.length) return null;
   const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
   const mat = lightBlend(new THREE.ShaderMaterial({ vertexShader: DECAL_VERT, fragmentShader: POOL_FRAG,
-    uniforms: { uColor: { value: new THREE.Color(1.0, 0.86, 0.62).multiplyScalar(opts.k ?? 1.4) }, uK: { value: 1 } } }));
+    uniforms: { uColor: { value: new THREE.Color(1.0, 0.86, 0.62).multiplyScalar(opts.k ?? 3.2) }, uK: { value: 1 } } }));
   const pools = instanced(g, mat, ks.length);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   ks.forEach((k, i) => {
