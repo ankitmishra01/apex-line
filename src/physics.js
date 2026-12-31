@@ -1,6 +1,7 @@
 // Open-wheel car physics. Units: metres, seconds, radians, kilograms.
 //
-// Two vehicle kinds share this model: the single-seater ('car') and a superbike ('bike'). Every
+// Three vehicle kinds share this model: the single-seater ('car'), a superbike ('bike') and a race truck
+// ('truck', TRUCK block below: speed limiter, brake fade, body roll; trucks race only trucks). Every
 // vehicle-specific number lives in a spec (SPECS.car === P, SPECS.bike); each vehicle carries its own
 // spec in c.spec, so cars and bikes can share a race. Bikes also get lean, wheelie, stoppie and tuck
 // values for the visuals, and they crash: a big hit throws the rider off (c.fallen), the bike slides on
@@ -114,7 +115,58 @@ const BIKE = {
   REMOUNT_GRACE: 1.5, // seconds after remounting before another crash can happen
   LEAN_MAX: 1.05,    // ~60 degrees
 };
-export const SPECS = { car: P, bike: { ...P, ...BIKE } };
+// ---- TRUCK class (race truck) ----
+// Cab-over race truck (tractor unit, no trailer): ~5,300 kg, ~1,100 kW of diesel torque, 160 km/h speed
+// limiter, 0-100 km/h in ~5 s, almost no downforce, ~1.1 g on its tyres, water-cooled brakes (~1 g, fade
+// when they get hot), 3.7 m wheelbase. Much more yaw inertia and slower steering than a car, and a high
+// centre of mass: the body rolls and pitches visibly (c.roll, c.pitch, see truckAttitude) and loaded-up
+// outer tyres cost a little grip (LLT_MU). The big frontal area means a strong slipstream.
+const TRUCK = {
+  KIND: 'truck',
+  MU: 1.2, DF: 0.00003,
+  VTOP: 44.45,        // the speed limiter: 160 km/h
+  LIMIT: 44.45,       // drive is cut above this (nitro in Arcade lifts it by 10%)
+  ENG0: 6.6,          // big torque off the line, traction-limited
+  ENGK: 0.33,
+  DRAG: 0.00058, ROLL: 0.3,   // 0.5 * rho * CdA / M with CdA ~5 m^2
+  BRAKE0: 9.6, BRAKEDF: 0,    // ~1 g from cold brakes
+  FADE: 0.15,         // up to 15% less braking once the brakes are hot (heat 0.5 -> 1)
+  HEAT_IN: 0.0021,    // brake heat per (m/s of speed x m/s^2 of braking) per second
+  HEAT_OUT: 0.18,     // cooling per second (the water spray roughly doubles it while braking)
+  WB: 3.7,
+  STEER0: 0.5, STEER1: 0.32, STEERV: 32,
+  STEER_RATE: 1.25,   // slow, heavy steering
+  HZ: 119,
+  WHEEL_R: 0.52,
+  M: 5300, A: 1.55, B: 2.15, // engine under the cab: ~58% of the weight on the front axle
+  KZ2: 4.0,           // yaw radius of gyration^2: much more inertia than a car (2.4)
+  MU_F: 1.0, MU_R: 1.12,
+  ALPHA_PEAK: 0.12, ALPHA_PEAK_R: 0.1,
+  FALL_F: 0.06, FALL_R: 0.08,
+  TRANSFER: 0.05, TRANSFER_CAP: 0.12,
+  BRAKE_LAT: 0.35,
+  TRACTION: 2.0, TC: 0.6, // no TC or ABS in the series; this light cut stands in for the driver feathering 5,500 Nm (keyboard / AI)
+  ASSIST: 3,
+  LLT_MU: 0.05,       // grip lost at full body roll (load piled onto the outside tyres)
+  ROLL_K: 0.0072,     // rad of body roll per m/s^2 of lateral acceleration (~4.5 deg at 1.1 g; target 3-5)
+  ROLL_MAX: 0.09,
+  ROLL_W: 11, ROLL_Z: 0.45,   // chassis roll / pitch ~1.75 Hz (target 1.5-2 Hz), damping ratio; the cab lags on its own
+                              // ~1.2 Hz spring in truckMesh.js. Rollover only if tripped: none in steady cornering
+  PITCH_K: 0.0045, PITCH_MAX: 0.05,
+  TOW_RANGE: 55, TOW_WIDTH: 3.5, TOW_DRAG: 0.42,  // a big hole in the air
+  DIRTY_GRIP: 0.02,
+  WET_MU: 0.28,
+  GRASS_MU: 0.45, GRASS_DF: 1, GRASS_DRIVE: 0.6,
+  DMG_V0: 5, DMG_V1: 60, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0, DMG_ENGINE: 0.15,
+  E_CAR: 0.1, E_WALL: 0.12, FR_CAR: 0.6,   // trucks lean on each other and push, they don't bounce
+  COLL_R: 1.3, COLL_OFF: 1.6,
+  CORNERS: [[2.95, 1.25], [2.95, -1.25], [-2.95, 1.25], [-2.95, -1.25], [0, 1.28], [0, -1.28]],
+  AI_MARGIN: 0.97, AI_FOLLOW_DECEL: 7,
+  AI_LOOK: 1.3, AI_GAP: 3.4, AI_ALONG: 7.5, AI_UNSTICK: 2.2,   // AI_UNSTICK: s crawling before it reverses (slow to get going)   // AI: look further ahead, leave wider gaps
+  AI_BRAKE: 0.7,      // the AI plans its braking zones on 70% of the brakes (car / bike 80%): brake early
+  SPIN_YAW: 1.5, SPIN_SLOW: 0.45, SPIN_T: 0.9, HOP_H: 0.5, // Arcade hits on 5.3 t: yaw capped at 1.5 rad/s per hit, still a big loss
+};
+export const SPECS = { car: P, bike: { ...P, ...BIKE }, truck: { ...P, ...TRUCK } };
 P.KIND = 'car';
 const specOf = (c) => c.spec || P;
 
@@ -135,7 +187,7 @@ function tyreCurve(x, fall) {
   return Math.sign(x) * (1 - fall * Math.min(1, (ax - 1) / 3));
 }
 
-// kind: 'car' (single-seater) or 'bike' (superbike).
+// kind: 'car' (single-seater), 'bike' (superbike) or 'truck' (race truck).
 export function makeCar(T, i, lat, kind = 'car') {
   const spec = SPECS[kind] || P;
   const c = {
@@ -150,6 +202,9 @@ export function makeCar(T, i, lat, kind = 'car') {
   if (spec.KIND === 'bike') {
     Object.assign(c, { lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallenT: 0, fallSide: 1,
       rider: null, crashes: 0, grace: 0, ay: 0 });
+  }
+  if (spec.KIND === 'truck') {   // TRUCK: body roll / pitch (rad, + = leaning right / nose up) and brake heat 0..1
+    Object.assign(c, { roll: 0, rollV: 0, pitch: 0, pitchV: 0, ay: 0, ax: 0, brakeHeat: 0, water: 0 });
   }
   return c;
 }
@@ -182,6 +237,7 @@ export function remount(c, T) {
   c.vy = 0; c.yawRate = 0; c.steer = 0; c.slipAngle = 0; c.lockup = 0;
   c.fallen = 0; c.rider = null; c.grace = S.REMOUNT_GRACE ?? 1.5;
   c.lean = 0; c.wheelie = 0; c.stoppie = 0; c.tuck = 0;
+  if (S.KIND === 'truck') { c.roll = 0; c.rollV = 0; c.pitch = 0; c.pitchV = 0; }
   c.onGrass = false; c.kerb = false;
   c._lx = c.x; c._lz = c.z;
 }
@@ -201,17 +257,18 @@ export function spinOut(c, s = 1) {
     return;
   }
   if (!c.fx) c.fx = {};
-  c.fx.spin = Math.max(c.fx.spin || 0, 1.2);
+  const S = specOf(c);   // TRUCK: a 5.3 t truck rotates less (SPIN_YAW) but still loses a lot of speed
+  c.fx.spin = Math.max(c.fx.spin || 0, S.SPIN_T ?? 1.2);
   const dir = Math.sign(c.yawRate || 0) || (Math.sign(c.vy || 0) || (c.pullDir || 1));
-  c.yawRate = (c.yawRate || 0) + dir * 6 * s;
-  c.v *= 1 - 0.6 * s;
+  c.yawRate = (c.yawRate || 0) + dir * (S.SPIN_YAW ?? 6) * s;
+  c.v *= 1 - (S.SPIN_SLOW ?? 0.6) * s;
 }
 
 // Arcade: a hop over a hazard: s * 0.6 s of airtime with no grip or steering. main reads c.airY.
 export function hop(c, s = 1) {
   s = clamp(s, 0, 1.5);
   c.airT = c.air = s * 0.6;
-  c.airH = 0.35 + 0.9 * s;
+  c.airH = (0.35 + 0.9 * s) * (specOf(c).HOP_H ?? 1);   // TRUCK: 5.3 t barely leaves the ground
 }
 
 // Speed along the car's direction of travel in the world frame.
@@ -320,12 +377,14 @@ function step(c, inp, dt, T) {
     const slideR = Math.abs(c.slipAngle || 0) / S.ALPHA_PEAK_R - 1;
     if (slideR > 0) drive *= Math.max(0.3, 1 - S.TC * slideR);
     if (c.onGrass) drive *= tarmacRunoff ? S.RUNOFF_DRIVE : S.GRASS_DRIVE + (1 - S.GRASS_DRIVE) * 0.6 * Math.max(0, 1 - sp / 20); // wheelspin off the track, less when crawling
+    if (S.LIMIT) drive *= clamp((S.LIMIT * (nitro ? 1.1 : 1) - sp) / 0.6, 0, 1);   // TRUCK: speed limiter
     a += drive;
   }
   if (brakeIn > 0) {
     if (airborne) { /* no tyre contact */ }
     else if (v > 0.5) {
       braking = brakeIn * brakeDecel(v, S) * (1 - 0.85 * WM * wetK);
+      if (S.FADE) braking *= 1 - S.FADE * clamp(((c.brakeHeat || 0) - 0.5) / 0.5, 0, 1);   // TRUCK: brake fade
       if (c.onGrass) braking *= tarmacRunoff ? S.RUNOFF_BRAKE : S.GRASS_BRAKE;   // wheels lock on grass
       a -= braking;
     }
@@ -346,6 +405,7 @@ function step(c, inp, dt, T) {
   mu *= 1 - WM * wetK;
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
+  if (S.LLT_MU) mu *= 1 - S.LLT_MU * Math.min(1, Math.abs(c.roll || 0) / S.ROLL_MAX);   // TRUCK: rolled onto the outside tyres
   const load = S.G + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1); // vertical load per unit mass
   const dF = clamp((a) * S.TRANSFER, -S.TRANSFER_CAP * load, S.TRANSFER_CAP * load); // + under power: load moves back
   const fzF = load * (S.B / S.WB) - dF, fzR = load * (S.A / S.WB) + dF;
@@ -407,6 +467,7 @@ function step(c, inp, dt, T) {
   c.slipAngle = Math.abs(c.v) > 2 || Math.abs(c.vy) > 2 ? aR : 0;
   c.slip = clamp(Math.max(exF * 0.8, exR * 1.2, c.lockup), 0, 1);
   if (S.KIND === 'bike') bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp);
+  if (S.KIND === 'truck') truckAttitude(c, S, dt, ay, airborne ? 0 : drive - braking, braking, sp);
 
   const loc = locate(T, c.x, c.z, c.idx);
   c.idx = loc.i; c.lat = loc.lat; c.s = loc.s;
@@ -434,6 +495,25 @@ function bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp) {
   c.stoppie = clamp(ease(c.stoppie, so, 4, 5), 0, 1);
   const tk = clamp((sp - 30) / 25, 0, 1) * clamp(1 - Math.abs(c.lean) / 0.35, 0, 1) * (throttle > 0.5 ? 1 : 0.4);
   c.tuck = clamp(ease(c.tuck, tk, 2, 3), 0, 1);
+}
+
+// ---- TRUCK: body roll and pitch on the suspension, brake heat and the water spray ----
+// Roll and pitch are damped springs driven by the lateral / longitudinal acceleration, so the body leans
+// out of a corner, overshoots a little on a quick direction change and settles; c.roll + = leaning right.
+// Brake heat rises with braking power and falls by itself; the water spray (c.water 0..1, an effect) runs
+// while the brakes are working hot and speeds up the cooling.
+function truckAttitude(c, S, dt, ay, ax, braking, sp) {
+  c.ay = ay; c.ax = ax;
+  const w = S.ROLL_W, z = S.ROLL_Z;
+  const rT = clamp(-S.ROLL_K * ay, -S.ROLL_MAX, S.ROLL_MAX);
+  c.rollV += (w * w * (rT - c.roll) - 2 * z * w * c.rollV) * dt;
+  c.roll = clamp(c.roll + c.rollV * dt, -S.ROLL_MAX * 1.25, S.ROLL_MAX * 1.25);
+  const pT = clamp(S.PITCH_K * ax, -S.PITCH_MAX, S.PITCH_MAX);
+  c.pitchV += (w * w * 1.4 * (pT - c.pitch) - 2 * z * w * 1.2 * c.pitchV) * dt;
+  c.pitch = clamp(c.pitch + c.pitchV * dt, -S.PITCH_MAX * 1.3, S.PITCH_MAX * 1.3);
+  const want = braking > 2 && sp > 16.7 && c.brakeHeat > 0.25 ? 1 : 0;   // spray works above ~60 km/h
+  c.water += (want - c.water) * Math.min(1, dt * (want ? 6 : 2.5));
+  c.brakeHeat = clamp(c.brakeHeat + (S.HEAT_IN * braking * sp - S.HEAT_OUT * (1 + c.water) * c.brakeHeat) * dt, 0, 1);
 }
 
 // A fallen bike: no rider input, it slides on its side and slows (harder on grass/gravel), still hits
@@ -536,7 +616,8 @@ export function collideCars(cars, dt = 1 / 120) {
       const SA = specOf(A), SB = specOf(B), same = SA === SB;
       const RR = SA.COLL_R + SB.COLL_R;   // contact distance (2R for two of a kind)
       const ddx = B.x - A.x, ddz = B.z - A.z, d2 = ddx * ddx + ddz * ddz;
-      if (d2 < P.TOW_RANGE * P.TOW_RANGE) { aero(A, B, ddx, ddz); aero(B, A, -ddx, -ddz); }
+      const TR = Math.max(SA.TOW_RANGE, SB.TOW_RANGE);
+      if (d2 < TR * TR) { aero(A, B, ddx, ddz); aero(B, A, -ddx, -ddz); }
       if (d2 > 64) continue;
       // A fallen bike's rider is off: the sliding bike is a low obstacle; still collide with it.
       for (const ka of [-SA.COLL_OFF, SA.COLL_OFF]) for (const kb of [-SB.COLL_OFF, SB.COLL_OFF]) {
@@ -563,7 +644,7 @@ export function collideCars(cars, dt = 1 / 120) {
         const ran = rax * uz - raz * ux, rbn = rbx * uz - rbz * ux;
         const K = same ? 2 / SA.M + (ran * ran + rbn * rbn) / IZ(A)
           : 1 / SA.M + 1 / SB.M + (ran * ran) / IZ(A) + (rbn * rbn) / IZ(B);
-        const jn = (-(1 + P.E_CAR) * vn) / K;
+        const jn = (-(1 + Math.min(SA.E_CAR, SB.E_CAR)) * vn) / K;   // car / bike: P.E_CAR; a truck in it: 0.1
         applyImpulse(A, -ux * jn, -uz * jn, rax, raz);
         applyImpulse(B, ux * jn, uz * jn, rbx, rbz);
         // friction
@@ -572,7 +653,8 @@ export function collideCars(cars, dt = 1 / 120) {
         const rat = rax * tz - raz * tx, rbt = rbx * tz - rbz * tx;
         let jt = -vt / (same ? 2 / SA.M + (rat * rat + rbt * rbt) / IZ(A)
           : 1 / SA.M + 1 / SB.M + (rat * rat) / IZ(A) + (rbt * rbt) / IZ(B));
-        jt = clamp(jt, -P.FR_CAR * jn, P.FR_CAR * jn);
+        const fr = Math.max(SA.FR_CAR, SB.FR_CAR);
+        jt = clamp(jt, -fr * jn, fr * jn);
         applyImpulse(A, -tx * jt, -tz * jt, rax, raz);
         applyImpulse(B, tx * jt, tz * jt, rbx, rbz);
         const closing = -vn;
@@ -588,14 +670,15 @@ export function collideCars(cars, dt = 1 / 120) {
 
 // Slipstream and dirty air on `c` from a car `o` at offset (dx, dz).
 function aero(c, o, dx, dz) {
+  const S = specOf(c);   // car and bike: P's values; TRUCK: longer, wider tow
   const ch = Math.cos(c.h), sh = Math.sin(c.h);
   const fwd = dx * ch + dz * sh, side = Math.abs(-dx * sh + dz * ch);
-  if (fwd < 3 || side > P.TOW_WIDTH) return;
-  const lat = 1 - 0.5 * (side / P.TOW_WIDTH);
-  const tow = clamp(1 - (fwd - 3) / (P.TOW_RANGE - 3), 0, 1) * lat;
+  if (fwd < 3 || side > S.TOW_WIDTH) return;
+  const lat = 1 - 0.5 * (side / S.TOW_WIDTH);
+  const tow = clamp(1 - (fwd - 3) / (S.TOW_RANGE - 3), 0, 1) * lat;
   if (tow > c.tow) c.tow = tow;
-  if (fwd < P.DIRTY_RANGE) {
-    const dirty = (1 - fwd / P.DIRTY_RANGE) * lat;
+  if (fwd < S.DIRTY_RANGE) {
+    const dirty = (1 - fwd / S.DIRTY_RANGE) * lat;
     if (dirty > c.dirty) c.dirty = dirty;
   }
 }

@@ -12,8 +12,9 @@ const F = {
   x: 0, z: 1, h: 2, airY: 3, steer: 4, wheelRot: 5, v: 6, brake: 7, throttle: 8, yawRate: 9,
   damage: 10, wingDamage: 11, laps: 12, lean: 13, wheelie: 14, stoppie: 15, tuck: 16, fallen: 17,
   fallSide: 18, rx: 19, ry: 20, rz: 21, rrot: 22, rvx: 23, rvz: 24, prog: 25, ammo: 26, s: 27,
+  roll: 28, pitch: 29,   // race trucks: body roll / pitch (the truck mesh's userData.pose)
 };
-const NF = 28;
+const NF = 30;
 const TAU = Math.PI * 2;
 
 export class ReplayRecorder {
@@ -48,6 +49,7 @@ export class ReplayRecorder {
       b[p + F.rrot] = r ? r.rot : 0; b[p + F.rvx] = r ? r.vx : 0; b[p + F.rvz] = r ? r.vz : 0;
       b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
+      b[p + F.roll] = c.roll || 0; b[p + F.pitch] = c.pitch || 0;
     }
     this.head = (this.head + 1) % this.cap;
     this.count = Math.min(this.cap, this.count + 1);
@@ -74,7 +76,7 @@ export function makeProxies(cars) {
   return cars.map((c) => ({
     kind: c.kind, livery: c.livery, name: c.name, player: c.player, t: 0,
     x: c.x, z: c.z, h: c.h, airY: 0, steer: 0, wheelRot: 0, v: 0, yawRate: 0, input: { brake: 0, throttle: 0 },
-    damage: 0, wingDamage: 0, laps: 0, lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallSide: 1,
+    damage: 0, wingDamage: 0, laps: 0, lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallSide: 1, roll: 0, pitch: 0,
     rider: null, onGrass: false, vy: 0, prog: 0, ammo: -1, s: 0,
   }));
 }
@@ -154,6 +156,7 @@ export class ReplayPlayer {
       c.input.brake = b[pa + F.brake]; c.input.throttle = b[pa + F.throttle];
       c.damage = b[pa + F.damage]; c.wingDamage = b[pa + F.wingDamage]; c.laps = b[pa + F.laps];
       c.lean = L(F.lean); c.wheelie = L(F.wheelie); c.stoppie = L(F.stoppie); c.tuck = L(F.tuck);
+      c.roll = L(F.roll); c.pitch = L(F.pitch);
       c.fallen = b[pa + F.fallen]; c.fallSide = b[pa + F.fallSide];
       // wheels: integrate distance so the spin looks right at any playback speed
       c.wheelRot = ((c._wr ?? b[pa + F.wheelRot]) + (this.playing ? (c.v * (this._dt || 0) * this.speed) / 0.33 : 0)) % TAU;
