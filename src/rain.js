@@ -14,44 +14,75 @@ const BOX = new THREE.Vector3(70, 34, 70);
 export function createRain(scene, count = 3000) {
   const lvl = quality().level;
   const n = Math.max(200, count | 0);
-  const pos = new Float32Array(n * 2 * 3), seed = new Float32Array(n * 2 * 4);
+  // Low: 1-pixel line streaks (no triangles). Medium/High: each drop is a thin camera-facing ribbon with soft
+  // edges, at least about a pixel wide at any distance, brighter when it is backlit by the sun or the sky
+  // (water scatters light forward), so a shower reads as a dense, glinting curtain rather than hairlines.
+  const quads = lvl !== 'low';
+  const vpd = quads ? 4 : 2;
+  const pos = new Float32Array(n * vpd * 3), seed = new Float32Array(n * vpd * 4);
   for (let i = 0; i < n; i++) {
     const s = [Math.random(), Math.random(), Math.random(), 0.75 + Math.random() * 0.5];
-    for (let e = 0; e < 2; e++) {
-      seed.set([s[0], s[1], s[2], s[3]], (i * 2 + e) * 4);
-      pos.set([0, e, 0], (i * 2 + e) * 3);   // y = 0 top of streak, 1 tail
+    for (let e = 0; e < vpd; e++) {
+      seed.set([s[0], s[1], s[2], s[3]], (i * vpd + e) * 4);
+      // x: side of the ribbon (-1, 1), y = 0 top of streak, 1 tail
+      pos.set(quads ? [(e & 1) ? 1 : -1, e >> 1, 0] : [0, e, 0], (i * vpd + e) * 3);
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
+  if (quads) {
+    const idx = new Uint32Array(n * 6);
+    for (let i = 0; i < n; i++) { const b = i * 4; idx.set([b, b + 2, b + 1, b + 1, b + 2, b + 3], i * 6); }
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  }
   const uniforms = {
     uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBox: { value: BOX.clone() },
     uDrift: { value: new THREE.Vector3(2, -24, 0.8) },   // m/s: wind + fall
     uLen: { value: 0.045 }, uAmount: { value: 0 }, uTint: { value: new THREE.Color(0xc8d2dc) }, uLight: { value: 1 },
-    uFlash: SKY_SHARED.uFlash,
+    uFlash: SKY_SHARED.uFlash, uSunDir: SKY_SHARED.uSunDir, uNight: SKY_SHARED.uNight, uWidth: { value: 0.0045 },
   };
   const mat = new THREE.ShaderMaterial({
-    uniforms, transparent: true, depthWrite: false, fog: false,
+    uniforms, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,   // ribbons face either way
+    defines: quads ? { RIBBON: '' } : {},
     vertexShader: `
-      attribute vec4 seed; uniform float uTime, uLen, uAmount; uniform vec3 uCam, uBox, uDrift;
-      varying float vA, vTail;
+      attribute vec4 seed; uniform float uTime, uLen, uAmount, uWidth, uNight; uniform vec3 uCam, uBox, uDrift, uSunDir;
+      varying float vA, vTail, vSide, vGlint;
       void main() {
         // each drop loops through a box that follows the camera
         vec3 p = seed.xyz * uBox + uDrift * seed.w * uTime;
         p = mod(p - uCam + uBox * 0.5, uBox) - uBox * 0.5 + uCam;
-        p -= uDrift * seed.w * uLen * position.y;   // the tail trails behind the drop's motion
+        vec3 tailV = -uDrift * seed.w * uLen;        // the tail trails behind the drop's motion
         float r = length((p - uCam).xz) / uBox.x;
         // near drops are few and faint (they would be huge blurs), most of the rain reads 3-20 m out
         vA = step(seed.x * 0.999, uAmount) * (1.0 - smoothstep(0.30, 0.5, r)) * smoothstep(0.015, 0.06, r);
         vTail = position.y;
+        vSide = position.x;
+        vec3 toCam = normalize(uCam - p);
+        vGlint = pow(max(dot(-toCam, normalize(uSunDir)), 0.0), 4.0) * (1.0 - uNight);   // looking toward the light
+        p += tailV * position.y;
+      #ifdef RIBBON
+        float dist = length(uCam - p);
+        float w = max(uWidth * (0.7 + 0.6 * seed.y), dist * 0.0011);
+        vA *= clamp(uWidth * 1.6 / w, 0.35, 1.0);    // widened far drops are fainter, not brighter
+        vec3 side = normalize(cross(normalize(tailV), toCam));
+        p += side * position.x * w;
+      #endif
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`,
     fragmentShader: `
-      uniform vec3 uTint; uniform float uLight, uFlash; varying float vA, vTail;
-      void main() { if (vA <= 0.0) discard; gl_FragColor = vec4(uTint * (uLight + uFlash * 1.5), vA * (0.42 - 0.32 * vTail)); }`,
+      uniform vec3 uTint; uniform float uLight, uFlash; varying float vA, vTail, vSide, vGlint;
+      void main() {
+        if (vA <= 0.0) discard;
+        float a = vA * (0.42 - 0.32 * vTail);
+      #ifdef RIBBON
+        a *= 1.0 - vSide * vSide;                      // soft edges across the ribbon
+        a *= 1.25;
+      #endif
+        gl_FragColor = vec4(uTint * (uLight * (1.0 + 0.9 * vGlint) + uFlash * 1.5), a * (1.0 + 0.6 * vGlint));
+      }`,
   });
-  const lines = new THREE.LineSegments(geo, mat);
+  const lines = quads ? new THREE.Mesh(geo, mat) : new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false; lines.renderOrder = 5; lines.visible = false;
   scene.add(lines);
 
@@ -87,10 +118,14 @@ export function createRain(scene, count = 3000) {
       uniform vec3 uTint; uniform float uLight; varying float vLife, vA;
       void main() {
         if (vA <= 0.0) discard;
-        vec2 q = (gl_PointCoord - 0.5) * vec2(1.0, 2.6);         // squashed: a crown seen from the side
+        vec2 q = (gl_PointCoord - 0.5) * vec2(1.0, 2.6);         // squashed: a ripple seen at a grazing angle
         float r = length(q);
-        float ring = smoothstep(0.5, 0.36, r) * smoothstep(0.08 + 0.25 * vLife, 0.3 + 0.12 * vLife, r);
-        float a = ring * (1.0 - vLife) * 0.65;
+        // a thin ripple ring spreading out and fading, and for the first instant a bright fleck where the drop hit
+        float rr = 0.12 + 0.34 * vLife;
+        float ring = smoothstep(0.06, 0.0, abs(r - rr)) * (1.0 - vLife) * 0.42;
+        vec2 qf = (gl_PointCoord - vec2(0.5, 0.56)) * vec2(1.0, 0.7);
+        float fleck = smoothstep(0.14, 0.0, length(qf)) * smoothstep(0.25, 0.0, vLife) * 0.8;
+        float a = ring + fleck;
         if (a < 0.01) discard;
         gl_FragColor = vec4(uTint * uLight * 1.1, a);
       }`,
@@ -175,7 +210,7 @@ export function createRain(scene, count = 3000) {
       uniforms.uLight.value = 0.35 + 0.65 * light;
       // streaks stretch toward the camera's own motion so rain rushes past at speed
       uniforms.uDrift.value.set(2 - camVel.x * 0.35, -24 - amount * 6, 0.8 - camVel.z * 0.35);
-      uniforms.uLen.value = 0.05 + amount * 0.035;
+      uniforms.uLen.value = 0.034 + amount * 0.024;   // shorter ribbons read as drops, not strings
       sU.uScale.value = (camera.isPerspectiveCamera ? 0.5 / Math.tan(camera.fov * Math.PI / 360) : 1) * 720;
       if (sheets) {
         for (const s of sheets) s.position.set(camera.position.x, s.scale.y * 0.5 - 2, camera.position.z);
