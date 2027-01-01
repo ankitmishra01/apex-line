@@ -324,7 +324,7 @@ export class PitLane {
       p.queued = busy;
       p.stopRel = p.boxRel - (busy ? PITS.QUEUE[kindOf(c)] : 0);
       if (p.phase === 'in' && rel >= p.stopRel - PITS.APP[kindOf(c)] - 10) p.phase = 'box';
-      if (p.phase === 'box' && !busy && rel > p.stopRel - 0.6 && rel < p.stopRel + 3 && Math.abs(c.v) < 0.8) this._startService(c, t);
+      if (p.phase === 'box' && !busy && rel > p.stopRel - 0.6 && rel < p.stopRel + 8 && Math.abs(c.v) < 0.8) this._startService(c, t);   // + 8: a car that slid a few metres long (ice, low gravity) is still served
     } else if (p.phase === 'service') {
       p.el += dt; p.left = Math.max(0, p.sv.total - p.el);
       if (p.left <= 0) {
@@ -450,7 +450,9 @@ export class PitLane {
       if (rel < g.limIn) vt = Math.min(vt, Math.sqrt(LIM * LIM + 2 * B * Math.max(0, g.limIn - rel - 6)));
       if (rel > g.rE0 && rel < g.limIn) vt = Math.min(vt, 30 + Math.max(0, g.limIn - rel) * 0.5);   // the entry road is narrow
     } else vt = LIM;
-    if (!p.served) vt = Math.min(vt, Math.sqrt(2 * (k === 'truck' ? 3 : 3.5) * Math.max(0, p.stopRel - rel - 0.25)) + (p.stopRel - rel > 0.6 ? 0.6 : 0));
+    // SPACE: low gravity and ice give less braking, so stop for the box sooner
+    const gS = clamp((T.gravity ?? 1) * (T.mu ? T.mu[c.idx] ?? 1 : 1), 0.15, 1);
+    if (!p.served) vt = Math.min(vt, Math.sqrt(2 * (k === 'truck' ? 3 : 3.5) * gS * Math.max(0, p.stopRel - rel - 0.25)) + (p.stopRel - rel > 0.6 ? 0.6 : 0));
     else if (p.phase === 'out') vt = Math.min(vt, 9);
     // never into the back of a slower car in the lane
     for (const o of this.cars) {

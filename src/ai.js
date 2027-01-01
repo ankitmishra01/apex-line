@@ -147,7 +147,7 @@ export function aiInput(c, T, drv, cars) {
     st.zone = true;
     st.bv = (rng(st) * 2 - 1) * Math.max(0.004, 1.03 - skill) * 0.12;
     // DAMAGE: a damaged car is harder to place: more mistakes, mostly running wide
-    const hurt = Math.max(0, (c.damage || 0) - 0.3) * 0.25 + (c.wingDamage || 0) * 0.08 + (c.partsFx?.wobble || 0) * 12;
+    const hurt = (Math.max(0, (c.damage || 0) - 0.3) * 0.25 + (c.wingDamage || 0) * 0.08 + (c.partsFx?.wobble || 0) * 12) * Math.min(1, gF);   // SPACE: on ice / in low gravity a wide moment already costs far more
     const pm = Math.max(0, 0.95 - skill) * 0.8 + hurt;
     if (!st.mistake && rng(st) < pm) {
       st.mistake = rng(st) < 0.5 + hurt * 2 || corner.minV > 45 ? 'wide' : 'lock';
@@ -158,7 +158,7 @@ export function aiInput(c, T, drv, cars) {
     // often: ~14% of braking zones on Easy rivals, ~5% on Hard). Same LCG as rng(), on its own seed.
     st.tseed = (st.tseed * 1664525 + 1013904223) >>> 0;
     const pl = st.tseed / 4294967296;
-    if (st.lockPlan !== 2) { st.lockPlan = pl < clamp((0.99 - skill) * 0.9, 0.004, 0.25) ? 1 : 0; st.lockT = 0; }
+    if (st.lockPlan !== 2) { st.lockPlan = gF >= 1 && pl < clamp((0.99 - skill) * 0.9, 0.004, 0.25) ? 1 : 0; st.lockT = 0; }   // SPACE: no planned lock-ups in low gravity (a locked wheel on ice slides off for good)
   } else if (!brakingSoon && corner.minV > v + 4) { st.zone = false; st.defended = false; }
   if (st.mistake) { st.mistakeT -= dt; if (st.mistakeT <= 0) st.mistake = null; }
   if (st.mistake === 'wide') off += st.wideSide * 2.2;
@@ -338,7 +338,9 @@ export function aiInput(c, T, drv, cars) {
 // barrier, pinned in a pile-up) is put back on the track pointing the right way, like the player's R key.
 export function autoRecover(c, T, dt, after = 3) {
   if (c.finished || (c.fallen || 0) > 0 || (c.air || 0) > 0) { c.stuckT = 0; return false; }
-  c.stuckT = Math.abs(c.v) < 2 ? (c.stuckT || 0) + dt : 0;
+  // stuck: nearly stopped, or off the track and crawling (on ice a stranded car rocks back and forth above 2 m/s)
+  const slow = Math.abs(c.v) < 2 || (c.onGrass && Math.abs(c.v) < 6 && Math.abs(c.lat || 0) > T.hw + 1);
+  c.stuckT = slow ? (c.stuckT || 0) + dt : 0;
   if (c.stuckT < after) return false;
   c.stuckT = 0;
   remount(c, T);
