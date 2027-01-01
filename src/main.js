@@ -128,7 +128,8 @@ let recordBase = recordKey0;
 const recordKeyFor = (kind = vehicleKind(el.vehicleSel?.value)) => (kind === 'car' ? recordBase : `${recordBase}-${kind}`);
 const showRecord = () => {
   const r = +localStorage.getItem(recordKeyFor());
-  el.recordLine.textContent = r ? `Your best lap: ${fmt(r)}` : 'No lap record yet';
+  const v = { car: 'in a single-seater', bike: 'on a superbike', truck: 'in a race truck' }[vehicleKind(el.vehicleSel?.value)];
+  el.recordLine.textContent = r ? `Your best lap here ${v}: ${fmt(r)}` : `No lap record here ${v} yet`;
 };
 showRecord();
 

@@ -28,5 +28,5 @@ export function controlsList({ touch = false, arcade = false, full = false } = {
   return rows;
 }
 
-export const controlsHtml = (opts) =>
-  `<dl class="keys">${controlsList(opts).map(([k, d]) => `<div><dt>${k}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
+export const controlsHtml = (opts = {}) =>
+  `<dl class="keys${opts.touch ? ' touch' : ''}">${controlsList(opts).map(([k, d]) => `<div><dt>${k}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
