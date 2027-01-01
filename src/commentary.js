@@ -500,6 +500,22 @@ const B = {
     'Timing those items is an art. {A} waited for the perfect moment.',
     'Hold a shield in reserve and that would never have happened.',
   ],
+  intro_dust: [
+    '{circuit} is under a dust storm. {n} {field}, {laps}, and the visibility is poor.',
+    'Dust in the air at {circuit}. {pole} on pole, but nobody can see far ahead.',
+  ],
+  intro_ash: [
+    'Ash is falling on {circuit}. {n} {field}, {laps}, and a gritty track.',
+    'An ash storm at {circuit}. {pole} on pole, and grip will be hard to find.',
+  ],
+  spin_dust: ['{A} lost it in the dust {where}. Spun!', 'No grip on that dusty surface for {A}. A spin {where}.'],
+  spin_ash: ['{A} caught out by the ash {where}. Spun!', 'The ash bites {A} {where}. Round they go.'],
+  clouds_dust: ['A dust front is building on the horizon at {circuit}.', 'The sky is turning brown. A dust storm could be on the way.'],
+  clouds_ash: ['The volcano is throwing up more ash over {circuit}.', 'The sky is going dark with ash. It could start falling soon.'],
+  storm_dust: ['Here comes the dust storm! Grip and visibility are both dropping.', 'Dust is blowing across {circuit}. This changes everything.'],
+  storm_ash: ['Ash is coming down at {circuit}! The track is getting gritty.', 'An ash fall! Grip is dropping all round {circuit}.'],
+  clear_dust: ['The dust storm is passing. The track should clean up now.', 'The dust is settling at {circuit}.'],
+  clear_ash: ['The ash fall is easing. The racing line will clear first.', 'No more ash falling at {circuit}.'],
   clouds: [
     'The clouds are getting darker over {circuit}.',
     'The sky is turning grey. Rain could be on the way.',
@@ -824,10 +840,13 @@ export class Commentary {
     this.player = cars.find((c) => c.player) || null;
     this.ready = true;
     if (!this.enabled) return;
-    const wet = (weather?.wet || 0) > 0.4;
-    const bank = wet ? 'intro_wet' : night && this.rng() < 0.6 ? 'intro_night' : 'intro';
+    const wet = (weather?.wet || 0) > 0.4, px = this._px();
+    const bank = wet ? (px ? 'intro_' + px : 'intro_wet') : night && this.rng() < 0.6 ? 'intro_night' : 'intro';
     this._say(bank, { pri: 6, ttl: 4, vars: {} });
   }
+
+  // dust or ash storms on space circuits use their own lines, never the rain ones
+  _px() { const p = this.weather?.precip; return p && p !== 'rain' && p !== 'none' ? p : null; }
 
   _prog(c) { return (c.laps ?? -1) * this.T.L + c.s; }
   // running order into this.raw, in place (insertion sort: the order barely changes between ticks)
@@ -1103,7 +1122,7 @@ export class Commentary {
       if (off > 1.4 && Math.abs(c.v) > 3 && I.spinCool <= 0 && c.kind !== 'bike') {
         I.spinCool = 12; I.trouble = this.raceT;
         if (this.raceT > 4 && this.raceT - (I.hitT ?? -99) > 2)
-          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? 'spin_wet' : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: 'c_spin', fp: 0.3 });
+          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? (this._px() ? 'spin_' + this._px() : 'spin_wet') : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: 'c_spin', fp: 0.3 });
       }
       // front wing
       if ((c.wingDamage || 0) >= 0.9 && !I.wingSaid) {
@@ -1219,7 +1238,13 @@ export class Commentary {
 
   _watchWeather() {
     const w = this.weather; if (!w) return;
-    const s = this.wx;
+    const s = this.wx, px = this._px();
+    if (px) {                                       // dust / ash: storm in, storm out; no rain, spray or dry-line talk
+      if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds_' + px, { pri: 3, ttl: 8 }); }
+      if (!s.rain && w.rain > 0.12) { s.rain = true; s.everWet = true; this._say('storm_' + px, { pri: 8, ttl: 10 }); }
+      if (s.rain && w.rain < 0.05) { s.rain = false; this._say('clear_' + px, { pri: 6, ttl: 12 }); }
+      return;
+    }
     if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 8 }); }
     if (!s.rain && w.rain > 0.12) {
       s.rain = true; s.clearing = false; s.dryLine = false; s.everWet = true;
@@ -1326,7 +1351,7 @@ export class Commentary {
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
-    if (countdown && q.bank !== 'intro' && q.bank !== 'intro_wet' && q.bank !== 'intro_night') return;
+    if (countdown && !/^intro/.test(q.bank)) return;
     // rate limit: a gap after every line (longer after long lines); big news can cut in sooner;
     // chatter waits for a proper silence
     const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession: take a breath

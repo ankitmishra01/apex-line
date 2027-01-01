@@ -314,14 +314,15 @@ export function launchRider(r, type, x, z, vx, vz, outX, outZ, sp) {
   return r;
 }
 // One step of the rider's centre and limbs. mu: ground friction here (tarmac / grass).
-export function riderStep(r, dt, mu = RIDER.MU) {
+// gF: the world's gravity as a fraction of Earth's (space circuits)
+export function riderStep(r, dt, mu = RIDER.MU, gF = 1) {
   r.t = (r.t || 0) + dt;
-  r.vy -= G * dt; r.y += r.vy * dt;
+  r.vy -= G * gF * dt; r.y += r.vy * dt;
   const gy = RIDER.GROUND_Y;
   const onGround = r.y <= gy;
   if (onGround) { r.y = gy; if (r.vy < 0) r.vy = -r.vy * RIDER.BOUNCE; if (r.vy < 0.8) r.vy = 0; }
   const rs = Math.hypot(r.vx, r.vz);
-  if (onGround && rs > 0) { const k = Math.max(0, rs - mu * G * dt) / rs; r.vx *= k; r.vz *= k; }
+  if (onGround && rs > 0) { const k = Math.max(0, rs - mu * G * gF * dt) / rs; r.vx *= k; r.vz *= k; }
   r.x += r.vx * dt; r.z += r.vz * dt;
   // tumbling: free in the air, rolls die on the ground (2-3 rolls on a lowside, more on a highside)
   r.spin *= onGround ? Math.exp(-(r.type === 'highside' ? 1.2 : 2.2) * dt) : 1;

@@ -9,6 +9,9 @@ import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
+import { createSpaceSky } from './spacesky.js';
+import { buildSpaceWorld } from './space.js';
+import { buildAliens } from './aliens.js';
 import { GRID_SLOTS, gridSlot } from './grid.js';
 import { pitGeometry } from './pits.js';   // PITS: entry / exit roads and the gaps in the pit wall
 
@@ -292,7 +295,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const span = Math.max(maxX - minX, maxZ - minZ);
 
   // Sky, sun, clouds and time of day
-  const sky = createSky(scene, theme);
+  const sky = theme.space ? createSpaceSky(scene, theme, { heading: Math.atan2(T.tz[0], T.tx[0]) * 180 / Math.PI }) : createSky(scene, theme);   // space circuits: spacesky.js
   tuneShadows(sky.sun);
 
   // Ground
@@ -1231,7 +1234,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     inst.castShadow = hi; inst.receiveShadow = true; scene.add(inst);
   }
 
-  const crowd = buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  // space circuits: alien spectators (aliens.js) in place of people, and their own scenery (space.js)
+  const crowd = theme.aliens ? buildAliens(scene, fanSpots, theme.aliens) : buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  const space = theme.space ? buildSpaceWorld(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, ground, placedStands }) : null;
+  if (space) updaters.push((dt) => space.update(dt));
   const lmCtx = { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) };
   const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, lmCtx) : null;
   if (lmCtx.tunnel) createTunnelLights(scene, T, lmCtx.tunnel, { width: 2 * (WALL + 0.7) });   // lit road under the tunnel lamps
@@ -1354,7 +1360,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
-  if (!theme.street) {
+  if (!theme.street && theme.tufts !== false) {
     const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5, 1, true); tuftGeo.translate(0, 0.4, 0);   // PERF: open base (it sits under the ground): half the triangles
     const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
     const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
@@ -1407,6 +1413,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const dryMats = wetMats.map(([m]) => ({ m, color: m.color.clone() }));
   function setWet(k) {
     k = Math.max(0, Math.min(1, +k || 0));
+    if (space && space.setWet(k, roadMat)) return;     // dust or ash on the space circuits, not water
     if (wetK >= 0 && Math.abs(k - wetK) <= 0.01 && !(k === 0 && wetK !== 0) && !(k === 1 && wetK !== 1)) return;
     wetK = k;
     const env = sky.envIntensity ?? 1;
@@ -1454,5 +1461,5 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     x: T.px[i] + T.nx[i] * side * (WALL + 9), z: T.pz[i] + T.nz[i] * side * (WALL + 9) }));
   const surfaceZone = (k, lat) => ['grass', 'runoff', 'gravel'][zone[sideIx(lat)][((k % n) + n) % n]] || 'grass';
   return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone },
-    pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT } };
+    pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT }, setWeather: (w) => space?.setWeather(w) };
 }

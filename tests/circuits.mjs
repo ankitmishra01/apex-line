@@ -4,13 +4,16 @@ import { buildTrack } from '../src/track.js';
 import { makeCar, stepCar, collideCars } from '../src/physics.js';
 import { aiInput } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
+import { THEMES as THEME_DEFS } from '../src/themes.js';
 import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
 
 const THEMES = ['alpine', 'desert-night', 'harbour-city', 'tropical-coast', 'autumn-forest', 'outback', 'south-asia', 'cape-coast',
-  'nordic-fjord', 'patagonia', 'savanna', 'med-island'];
+  'nordic-fjord', 'patagonia', 'savanna', 'med-island',
+  // space circuits (group 'space')
+  'red-planet', 'ice-moon', 'lava-world', 'crystal-forest', 'orbital-station', 'asteroid'];
 const LAPS = 2;
 const summary = [];
 
@@ -25,7 +28,7 @@ for (const c of CIRCUITS) {
   check(typeof c.blurb === 'string' && c.blurb.length > 20, 'has a blurb');
 
   const T = buildTrack(c.layout, c);
-  const street = c.theme === 'harbour-city';
+  const street = !!THEME_DEFS[c.theme]?.street;   // street circuits (harbour, Aegean town, Meridian Station deck) may be tighter
 
   // Size: lap length and bounding box.
   check(T.L >= 2600 && T.L <= 5500, `lap length ${T.L.toFixed(0)} m`);
@@ -75,6 +78,12 @@ for (const c of CIRCUITS) {
     for (const car of cars) {
       stepCar(car, aiInput(car, T, car.drv, cars), dt, T);
       if (car.onGrass) car.grassT += dt;
+      // crest landings (space circuits): count grass in the 3 s after touching down, unless another car hit it
+      // since (contact sets car.bump; collideCars runs after this loop, so a hit shows up on the next step)
+      if (car.air > 0) { car.flew = true; car.landT = -1; } else if (car.flew) { car.flew = false; car.landT = t; car.jumps = (car.jumps || 0) + 1; }
+      if (car.landT >= 0 && car.bump > 0) car.landT = -1;
+      car.bump = 0;
+      if (car.landT >= 0 && t - car.landT < 3 && car.onGrass) car.landGrass = (car.landGrass || 0) + dt;
       if (car.hitCool === 0.25) car.wallHits++;
       if (car.s > T.L * 0.4 && car.s < T.L * 0.6) car.check = true;
       if (car.prevS > T.L * 0.8 && car.s < T.L * 0.2 && car.check) {
@@ -94,6 +103,10 @@ for (const c of CIRCUITS) {
     check(car.laps >= LAPS, `car ${k} finished ${LAPS} laps`);
     check(car.grassT < 2 * LAPS, `car ${k} mostly on track (grass ${car.grassT.toFixed(1)} s)`);
   });
+  if (T.crests) {
+    const jumps = cars.reduce((n, car) => n + (car.jumps || 0), 0), lg = Math.max(...cars.map((car) => car.landGrass || 0));
+    check(jumps > 0 && lg < 0.2, `crest landings stay on the asphalt (${jumps} jumps, worst ${lg.toFixed(2)} s on the grass within 3 s of a clean landing)`);
+  }
   const worstDmg = Math.max(...cars.map((car) => car.damage || 0)), firstLap = Math.max(...cars.map((car) => car.lapTimes[0] || Infinity));
   check(worstDmg < 0.5, `no heavy crashes from the ${GRID_SLOTS}-car start (worst damage ${worstDmg.toFixed(2)})`);
   check(firstLap < Math.min(...bests) * 1.5, `whole field through lap 1 without a pile-up (slowest first lap ${firstLap.toFixed(1)} s)`);

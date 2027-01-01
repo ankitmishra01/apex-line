@@ -191,7 +191,11 @@
   #c-map { width: 100%; height: 100%; min-height: 0; display: block; }
   .cpick { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
   .cpick > button { width: 34px; height: 34px; border-radius: 3px; border: 1px solid var(--rule); background: rgba(26,36,49,.9); color: var(--chalk); font-size: 20px; line-height: 1; }
-  #c-thumbs { display: flex; gap: 6px; }
+  #c-thumbs { display: flex; flex-direction: column; gap: 5px; }
+  #c-thumbs .c-grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #c-thumbs .c-grp-lbl { width: 46px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--graphite); }
+  #c-thumbs .c-grp[data-g="Space"] button path { stroke: #9c8fd8; }
+  #c-thumbs .c-grp[data-g="Space"] button[aria-pressed="true"] path { stroke: var(--amber); }
   #c-thumbs button { width: 58px; height: 44px; padding: 3px; border: 1px solid var(--rule); background: rgba(16, 23, 32, .8); border-radius: 3px; }
   #c-thumbs button svg { width: 100%; height: 100%; display: block; }
   #c-thumbs button path { fill: none; stroke: var(--graphite); stroke-width: 2.2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -450,7 +454,7 @@
     <section class="setup" aria-label="Race setup">
       <header class="brand">
         <h1 class="wordmark">Apex Line<svg viewBox="0 0 290 40" aria-hidden="true"><path d="M2 6 C 60 8, 110 30, 150 30 S 236 12, 288 2" fill="none" stroke="#ffb21f" stroke-width="2.5" stroke-linecap="round"/><circle cx="150" cy="30" r="4" fill="#ffb21f"/></svg></h1>
-        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world. You start from the back of the grid.</p>
+        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world and six on other worlds. You start from the back of the grid.</p>
       </header>
       <div>
         <span class="flabel" id="mode-l">Race type</span>

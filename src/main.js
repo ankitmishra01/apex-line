@@ -18,7 +18,7 @@ import { forceCrash } from './forceCrash.js';   // WP-B hook: test-only crash tr
 import { buildWorld } from './world.js';
 import { gridSlot } from './grid.js';
 import { vehicleLod, lodStats } from './lod.js';
-import { CIRCUITS } from './circuits.js';
+import { CIRCUITS, circuitGroup } from './circuits.js';
 import { THEMES } from './themes.js';
 import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
@@ -161,7 +161,11 @@ function loadCircuit(id) {
   theme = THEMES[circuit.theme];
   arcade?.dispose(); arcade = null;
   assist?.clear();   // ASSIST: its line, chevrons and apex dot are disposed with the old circuit
-  scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); }); });
+  // free the old world: geometry, materials and every texture a material holds (map, emissiveMap, normalMap ...)
+  scene.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) [].concat(o.material).forEach((m) => { for (const k in m) if (m[k]?.isTexture) m[k].dispose(); m.dispose(); });
+  });
   scene = new THREE.Scene();
   T = buildTrack(circuit.layout, circuit);
   world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
@@ -177,6 +181,16 @@ function loadCircuit(id) {
   makeArcade();
   recordBase = circuit.id === CIRCUITS[0].id ? recordKey0 : `${recordKey0}-${circuit.id}`;
   el.blurb.textContent = circuit.blurb;
+  // airless worlds have no weather: only Dry; dust and ash worlds call the wet option a storm
+  if (el.weatherSel) {
+    const none = circuit.precip === 'none', words = { dust: 'Dust storm', ash: 'Ash fall' }[circuit.precip] || 'Wet';
+    for (const o of el.weatherSel.options) {
+      if (o.value !== 'dry') o.disabled = none;
+      if (o.value === 'wet') o.textContent = words;
+    }
+    if (none && el.weatherSel.value !== 'dry') { el.weatherSel.dataset.prev = el.weatherSel.value; el.weatherSel.value = 'dry'; }
+    else if (!none && el.weatherSel.dataset.prev) { el.weatherSel.value = el.weatherSel.dataset.prev; delete el.weatherSel.dataset.prev; }
+  }
   el.place.textContent = `${circuit.name}, ${(T.L / 1000).toFixed(2)} km`;
   drawMenuPreview();
   applyTime(0);
@@ -284,8 +298,9 @@ function resetRace() {
   const seedP = params.get('seed');
   weather = createWeather({
     mode: el.weatherSel?.value || 'changeable', seed: seedP ? +seedP : undefined,
-    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35,
+    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35, precip: circuit.precip || 'rain',
   });
+  world.setWeather?.(weather);
   if (params.get('rain') === 'soon' && weather.plan) { weather.plan.start = 8; weather.plan.end = Infinity; }
   T.wet = weather.wet; T.lineDry = weather.lineDry;
   cars.forEach((c, k) => seedTyres(c, (weather.seed ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0));   // TYRES: puncture odds seeded per race
@@ -377,8 +392,8 @@ function update(dt) {
   {
     const ev = weather.update(dt, state === 'race');
     T.wet = weather.wet; T.lineDry = weather.lineDry;
-    if (ev === 'rain') flash('Rain! Grip is dropping', 2.4);
-    else if (ev === 'clearing') flash('Rain easing: a dry line will form', 2.2);
+    if (ev === 'rain') flash(weather.words.start, 2.4);
+    else if (ev === 'clearing') flash(weather.words.clear, 2.2);
   }
   const human = readInput(dt);
   for (const c of cars) {
@@ -500,8 +515,8 @@ function updateCamera(dt) {
 
 function updateHud() {
   if (el.wx) {
-    const lbl = weather.rain > 0.12 ? 'Rain' : weather.label();
-    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
+    const lbl = weather.rain > 0.12 ? weather.words.now : weather.label();
+    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${weather.precip !== 'rain' && lbl !== 'Dry' ? '≋' : lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
     el.wx.className = lbl === 'Dry' ? '' : 'wet';
   }
   const c = player; if (!c) return;
@@ -989,13 +1004,16 @@ function setupMenuCards() {
   sync();
   // circuit thumbnails from the layout control points
   const thumbs = $('c-thumbs');
-  thumbs.innerHTML = CIRCUITS.map((c) => {
+  const thumb = (c) => {
     const pts = c.layout; let a = Infinity, b = -Infinity, d = Infinity, e = -Infinity;
     for (const [x, z] of pts) { a = Math.min(a, x); b = Math.max(b, x); d = Math.min(d, z); e = Math.max(e, z); }
     const path = pts.map(([x, z], k) => `${k ? 'L' : 'M'}${(x - a).toFixed(0)} ${(z - d).toFixed(0)}`).join('') + 'Z';
     const p = Math.max(b - a, e - d) * 0.08;
     return `<button type="button" data-v="${c.id}" title="${c.name}" aria-label="${c.name}, ${c.region}"><svg viewBox="${(-p).toFixed(0)} ${(-p).toFixed(0)} ${(b - a + 2 * p).toFixed(0)} ${(e - d + 2 * p).toFixed(0)}"><path d="${path}"/></svg></button>`;
-  }).join('');
+  };
+  // grouped: Earth, then Space (circuits.js circuitGroup)
+  const groups = [...new Set(CIRCUITS.map(circuitGroup))];
+  thumbs.innerHTML = groups.map((g) => `<div class="c-grp" data-g="${g}" role="group" aria-label="${g} circuits"><span class="c-grp-lbl">${g}</span>${CIRCUITS.filter((c) => circuitGroup(c) === g).map(thumb).join('')}</div>`).join('');
   const pick = (id) => { if (state !== 'menu' || id === el.circuitSel.value) return; el.circuitSel.value = id; el.circuitSel.dispatchEvent(new Event('change')); };
   thumbs.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(b.dataset.v); });
   const step = (d) => { const i = CIRCUITS.findIndex((c) => c.id === el.circuitSel.value); pick(CIRCUITS[(i + d + CIRCUITS.length) % CIRCUITS.length].id); };
@@ -1204,12 +1222,15 @@ function ghostFrame() {
 }
 
 // ================= CHAMPIONSHIP: a season of Grand Prix races (src/championship.js) =================
-// Mode "Championship": every circuit in CIRCUITS order (or 4 of them for a short season), Grand Prix rules, points
-// for every finishing position (the table scales with the grid size), saved in localStorage.
+// Mode "Championship": every Earth circuit in CIRCUITS order (or 4 of them for a short season), Grand Prix rules,
+// points for every finishing position (the table scales with the grid size), saved in localStorage. The space
+// worlds (low gravity, dust and ash) stay one-off races: CHAMP_IDS is the one calendar the label, the saved-season
+// check and a new season all use.
+const CHAMP_IDS = CIRCUITS.filter((c) => circuitGroup(c) === 'Earth').map((c) => c.id);
 const cEl = { box: $('champ'), status: $('champ-status'), len: $('champ-len'), cont: $('champ-continue'), fresh: $('champ-new'), results: $('champ-results'), next: $('champ-next'), again: $('again') };
-let season = (() => { try { return loadSeason(localStorage, CIRCUITS.map((c) => c.id), DRIVERS.map((d) => d.name)); } catch { return null; } })();
+let season = (() => { try { return loadSeason(localStorage, CHAMP_IDS, DRIVERS.map((d) => d.name)); } catch { return null; } })();
 let champRace = false, champApplied = false;
-if (cEl.len?.options[0]) cEl.len.options[0].textContent = `Full season: ${CIRCUITS.length} races`;
+if (cEl.len?.options[0]) cEl.len.options[0].textContent = `Full season: ${CHAMP_IDS.length} races`;
 const champOn = () => el.modeSel.value === 'championship';
 const champStore = (s) => { try { saveSeason(localStorage, s); } catch {} };
 const cName = (id) => CIRCUITS.find((c) => c.id === id)?.name || id;
@@ -1227,12 +1248,12 @@ function champMenu() {
       `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${({ bike: 'Superbikes', truck: 'Race trucks' })[season.vehicle] || 'Single-seaters'}, ${season.laps} laps`;
   } else if (season) {
     cEl.status.textContent = `Last season's champion: ${standings(season)[0].name}. Start a new season.`;
-  } else cEl.status.textContent = 'Race every circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
+  } else cEl.status.textContent = 'Race every Earth circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
 }
 function champNew() {
   const diff = +el.diffSel.value;
   season = newSeason({
-    circuits: CIRCUITS.map((c) => c.id), drivers: DRIVERS.map((d) => ({ name: d.name, color: d.livery.main, player: !!d.player })),
+    circuits: CHAMP_IDS, drivers: DRIVERS.map((d) => ({ name: d.name, color: d.livery.main, player: !!d.player })),
     short: cEl.len?.value === 'short', vehicle: vehicleKind(el.vehicleSel.value),
     laps: +el.lapsSel.value || 3, difficulty: diff > 0 ? diff : 0.96,
   });
@@ -1293,7 +1314,7 @@ function handleKeys() {
   if (p.has('KeyR') && state === 'race' && player && !player.finished && !['box', 'service', 'release', 'out'].includes(player.pit?.phase)) {
     pits.cancel(player);   // PITS
     const i = player.idx;
-    if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
+    if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0, air: 0, airT: 0, airY: 0 });
   }
 }
 $('start').addEventListener('click', startCountdown);
@@ -1314,7 +1335,11 @@ $('quit')?.addEventListener('click', () => {
 });
 
 // ---------- main loop ----------
-el.circuitSel.innerHTML = CIRCUITS.map((c) => `<option value="${c.id}">${c.name} (${c.region})</option>`).join('');
+{ // circuits grouped: Earth, then Space
+  const opt = (c) => `<option value="${c.id}">${c.name} (${c.region})</option>`;
+  const groups = [...new Set(CIRCUITS.map(circuitGroup))];
+  el.circuitSel.innerHTML = groups.map((g) => `<optgroup label="${g}">${CIRCUITS.filter((c) => circuitGroup(c) === g).map(opt).join('')}</optgroup>`).join('');
+}
 const savedCircuit = params.get('circuit') || (() => { try { return localStorage.getItem('apex-line-circuit'); } catch { return null; } })();
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
 if (params.get('time')) el.timeSel.value = params.get('time');
@@ -1407,14 +1432,15 @@ function frame(now) {
   {
     // weather visuals: rain, darker sky, wet road, spray, rain lights, umbrellas in the stands
     const night = world.sky.state.night || 0;
-    rainFx.update(paused ? 0 : real, camera, weather.rain, 1 - 0.8 * night);
+    const rainK = weather.precip === 'rain' ? weather.rain : 0;    // dust and ash storms draw their own particles (space.js)
+    rainFx.update(paused ? 0 : real, camera, rainK, 1 - 0.8 * night);
     world.sky.setOvercast?.(weather.overcast);
     world.setWet?.(weather.wet * (1 - 0.35 * weather.lineDry));
-    fx.setWet?.(weather.wet);
+    fx.setWet?.(weather.precip === 'rain' ? weather.wet : 0);
     setRainLights?.(weather.rain > 0.1 || weather.wet > 0.5, night);
-    setCrowdRain(weather.rain);
-    world.updateLights?.(cars, player, weather.rain);   // floodlight pools, headlights, wet reflections (lights.js)
-    post.rain = camMode === 'cockpit' ? weather.rain : 0;
+    setCrowdRain(rainK);
+    world.updateLights?.(cars, player, rainK);   // floodlight pools, headlights, wet reflections (lights.js); dust and ash are not rain
+    post.rain = camMode === 'cockpit' ? rainK : 0;
   }
   post.night = world.sky.state.night || 0;
   const kmh = player && state === 'race' ? Math.max(0, player.v) * 3.6 : 0;

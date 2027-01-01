@@ -141,8 +141,8 @@ Pick **Single-seater**, **Superbike** or **Race truck** in the menu. Bikes lean 
 
 ## Championship
 
-Pick **Championship** in the Mode menu to race a season: every circuit in a fixed order (or a short
-season of four spread through the calendar), under Grand Prix rules. On the full 12-car grid the top ten score
+Pick **Championship** in the Mode menu to race a season: the 12 Earth circuits in a fixed order (or a
+short season of four spread through the calendar), under Grand Prix rules. The space circuits stay one-off races. On the full 12-car grid the top ten score
 25-18-15-12-10-8-6-4-2-1 (the table scales with the grid: a six-car grid would score 10-8-6-5-4-3).
 After each race the results screen shows the season standings (points and wins) and a **Next race** button;
 after the last race it crowns the champion. The season is saved in your browser, so **Continue season**
@@ -394,6 +394,9 @@ node tools/readme-circuits.mjs                                # refresh the circ
 | `src/terrain.js` | Sculpted far terrain: warped ridged noise, carved valleys and thermal erosion. Mountains, hills, dunes and mesas are kinds in a registry (`registerTerrain`). Colour comes from height, slope and curvature. The shader adds triplanar rock detail with bump, cloud shadows and aerial perspective (height fog that turns bluer with distance). Circuit kinds also include the Cape's flat-topped mountain and the fort hill, fjord cliffs, granite spires with a glacier, the savanna plain and its volcano, the Aegean hill |
 | `src/crowd.js` | Up to 2,400 fans: sculpted bodies (men, women, children; varied height, build and skin tone), heads with a face atlas, hair styles, caps, beanies and sun hats, sunglasses on sunny circuits, jackets, hoodies, scarves and team merch with fabric folds. They breathe, sway, clap, wave, fly flags, turn their heads to follow the cars, and stand up and cheer when the leader or the player goes by. Full detail near the camera, a lighter body further off and a single merged mesh in the distance, per 36 m cell |
 | `src/landmarks.js` | Local scenery: the Rajasthan fort, Cape Town, fjord waterfalls and timber houses, Andes wind-bent shrubs and flags, savanna acacias, termite mounds and herds, the Aegean town, tunnel and harbour |
+| `src/spacesky.js` | Skies of the space circuits: one dome shader with stars, nebula, suns, lit moons and planets (gas bands, oceans, rings with shadows, atmosphere rims) and the station ring; lights and fog per world |
+| `src/space.js` | Scenery of the space circuits: dunes, mesas and the shield volcano, ice fissures and geysers, lava lakes and eruptions, crystal spires, station modules and tunnels, asteroids and jump ramps; dust and ash storms |
+| `src/aliens.js` | Alien spectators for the space circuits: six original species, instanced, animated in the vertex shader |
 | `src/weather.js` | Dry / wet / changeable weather: rain, track water, drying line, cloud cover (seeded) |
 | `src/rain.js` | Rain computed on the GPU: streaks round the camera, splashes on the ground, rain sheets in the middle distance (Medium/High) and lightning in heavy storms |
 | `src/lights.js` | After dark: floodlight light pools on the track, real spot lights with shadows for the nearest towers (Medium 1, High 2), headlight cones and tail-light glows on every vehicle (`setLightProfile(kind, …)` for new vehicle kinds), light streaks on a wet track |

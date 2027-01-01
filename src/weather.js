@@ -13,9 +13,17 @@ function mulberry(seed) {
 }
 
 // raceSecs: rough race length, so rain lands part-way through rather than after the flag.
-export function createWeather({ mode = 'changeable', seed = (Math.random() * 2 ** 32) >>> 0, raceSecs = 300, chance = 0.35 } = {}) {
+// precip (space circuits): 'rain' (default), 'dust' or 'ash' (storms that use the same state machine: rain = how
+// hard it blows, wet = grit on the track) or 'none' (airless worlds: always dry).
+export const PRECIP_WORDS = {
+  rain: { now: 'Rain', on: 'Wet', some: 'Damp', start: 'Rain! Grip is dropping', clear: 'Rain easing: a dry line will form' },
+  dust: { now: 'Dust storm', on: 'Dusty', some: 'Dusty', start: 'Dust storm! Visibility and grip dropping', clear: 'Storm passing: the line will clear' },
+  ash: { now: 'Ash storm', on: 'Ash', some: 'Ashy', start: 'Ash storm! Grip is dropping', clear: 'Ash settling: the line will clear' },
+};
+export function createWeather({ mode = 'changeable', seed = (Math.random() * 2 ** 32) >>> 0, raceSecs = 300, chance = 0.35, precip = 'rain' } = {}) {
+  if (precip === 'none') mode = 'dry';
   const rng = mulberry(seed);
-  const w = { mode, seed, rain: 0, wet: 0, lineDry: 0, overcast: 0, target: 0, plan: null, t: 0 };
+  const w = { precip, words: PRECIP_WORDS[precip] || PRECIP_WORDS.rain, mode, seed, rain: 0, wet: 0, lineDry: 0, overcast: 0, target: 0, plan: null, t: 0 };
   if (mode === 'wet') {
     w.rain = w.target = 0.65 + rng() * 0.3; w.wet = 1; w.overcast = 1;
     w.plan = { start: 0, end: Infinity, peak: w.rain };
@@ -49,6 +57,6 @@ export function createWeather({ mode = 'changeable', seed = (Math.random() * 2 *
   };
   // grip multiplier on the racing line (what the AI plans with)
   w.grip = (WM = 0.32) => 1 - WM * w.wet * (1 - 0.7 * w.lineDry);
-  w.label = () => (w.wet < 0.08 ? 'Dry' : w.wet < 0.45 || w.lineDry > 0.6 ? 'Damp' : 'Wet');
+  w.label = () => (w.wet < 0.08 ? 'Dry' : w.wet < 0.45 || w.lineDry > 0.6 ? (w.precip === 'rain' || !w.words ? 'Damp' : w.words.some) : (w.precip === 'rain' || !w.words ? 'Wet' : w.words.on));
   return w;
 }

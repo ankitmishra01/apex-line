@@ -222,7 +222,8 @@ for (const circ of CIRCUITS) {
   const ratio = tb / cb;
   ratios.push(ratio);
   const grass = Math.max(...trucks.map((c) => c.grassT)), dmg = Math.max(...trucks.map((c) => c.damage)), rec = trucks.reduce((a, c) => a + c.rec, 0);
-  for (const c of trucks) { rollMin = Math.min(rollMin, c.maxRoll); rollMax = Math.max(rollMax, c.maxRoll); }
+  // body roll follows lateral g: on the low-gravity space circuits it is small by design, so judge it on Earth
+  if ((circ.gravity ?? 1) >= 1) for (const c of trucks) { rollMin = Math.min(rollMin, c.maxRoll); rollMax = Math.max(rollMax, c.maxRoll); }
   console.log(`  ${circ.name.padEnd(15)} car ${cb.toFixed(2)} s  bike ${bb.toFixed(2)} s  truck ${tb.toFixed(2)} s (x${ratio.toFixed(2)}, ${((ratio - 1) * 100).toFixed(0)}% slower, avg ${(T.L / tb * 3.6).toFixed(0)} km/h)  grass ${grass.toFixed(1)} s  damage ${dmg.toFixed(2)}  recoveries ${rec}`);
   const ref = REF[circ.id];
   if (ref) check(Math.abs(cb - ref[0]) < 0.006 && Math.abs(bb - ref[1]) < 0.006, `${circ.id}: car and bike best laps unchanged (${ref[0]} / ${ref[1]} s)`);
