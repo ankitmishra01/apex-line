@@ -306,3 +306,55 @@ export function buildBridges(scene, T, ctx) {
   for (const m of meshes) { m.castShadow = !lo; m.receiveShadow = true; m.name = 'footbridge'; m.userData.spots = picks.map((k) => [T.px[k], T.pz[k], k]); scene.add(m); }
   return { count: picks.length, at: picks.map((k) => T.s[k]) };
 }
+
+// Floodlit circuits: the light pools (lights.js) sit on the track in front of each tower, so the run-off on the
+// outside of a corner (gravel, tyre walls: where a car goes when it gets a corner wrong) fell into the dark.
+// Extra towers stand on the outside of every corner, at most every ~45 m along it, and each throws a pool
+// across the run-off itself: a ground decal that brightens what is under it (light, not paint), lit at night.
+// ctx: { runs, WALL, hw, barLat(o, k), clearance(x, z), towers: [{ x, z }] already standing }.
+// Returns { spots: [{ x, z, i, side }] new tower positions, setNight(k) }.
+export function buildCornerLights(scene, T, ctx) {
+  const n = T.n, m1 = 1 / T.ds, wrapK = (k) => ((k % n) + n) % n;
+  const { runs, WALL, hw, barLat, clearance } = ctx;
+  const have = ctx.towers.map((t) => [t.x, t.z]);
+  const spots = [], pools = [];
+  for (const r of runs) {
+    if (r.len * T.ds < 10) continue;
+    const o = r.out, span = r.len + Math.round(24 * m1), step = Math.max(1, Math.round(Math.min(45, span * T.ds / 2) * m1));
+    for (let j = -Math.round(12 * m1); j <= span - Math.round(12 * m1); j += step) {
+      const k = wrapK(r.k0 + j);
+      if (Math.abs(T.curvS[k]) < 0.003) continue;
+      // the pool across the run-off, centred between the kerb and the barrier
+      pools.push({ k, o });
+      // a tower behind the barrier unless one already stands close by
+      const lat = barLat(o, k) + o * 3.2, x = T.px[k] + T.nx[k] * lat, z = T.pz[k] + T.nz[k] * lat;
+      if (clearance(x, z) < WALL + 1.5) continue;
+      if (have.some(([hx, hz]) => (hx - x) ** 2 + (hz - z) ** 2 < 32 * 32)) continue;
+      have.push([x, z]); spots.push({ x, z, i: k, side: o });
+    }
+  }
+  const uK = { value: 0 };
+  if (pools.length) {
+    const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uK, uColor: { value: new THREE.Color(1.0, 0.92, 0.78).multiplyScalar(0.95) } },
+      vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform vec3 uColor; uniform float uK; varying vec2 vUv;
+        void main() { vec2 p = vUv * 2.0 - 1.0; float f = pow(clamp(1.0 - dot(p, p), 0.0, 1.0), 1.4); gl_FragColor = vec4(uColor * f * uK, 1.0); }`,
+      transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, toneMapped: false, fog: false,
+    });
+    const inst = new THREE.InstancedMesh(g, mat, pools.length);
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+    pools.forEach(({ k, o }, i) => {
+      const w = WALL - hw + 6, lat = o * (hw + (WALL - hw) * 0.55);
+      Q.setFromAxisAngle(UP, -T.ang[k]);
+      M.compose(P.set(T.px[k] + T.nx[k] * lat, 0.12, T.pz[k] + T.nz[k] * lat), Q, S.set(56, 1, w)); inst.setMatrixAt(i, M);
+    });
+    inst.renderOrder = 4; inst.visible = false; inst.name = 'corner-light-pools';
+    scene.add(inst);
+    return { spots, setNight: (k) => { uK.value = k; inst.visible = k > 0.02; } };
+  }
+  return { spots, setNight: () => {} };
+}
