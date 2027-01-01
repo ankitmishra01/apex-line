@@ -319,6 +319,8 @@
   body.touch #keys, body.touch #place, body.touch #dbg { display: none; }
   /* damage diagram: just right of the centred speed box, clear of Brake */
   body.touch #dmgmap { right: auto; left: calc(50% + 96px); bottom: 8px; width: 30px; height: 54px; padding: 6px 8px; }
+  /* narrow phones (under ~740px): the right of the speed box runs into Brake, so the diagram moves to its left */
+  @media (max-width: 740px) { body.touch #dmgmap { left: calc(50% - 140px); } }
   body.touch #br { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; width: 176px; padding: 7px 10px; }
   body.touch #ammo { bottom: 92px; } body.touch #ammo small { display: none; }
   body.touch #damage { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; white-space: nowrap; }
