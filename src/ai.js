@@ -270,7 +270,9 @@ export function aiInput(c, T, drv, cars) {
   if (st.mistake === 'lock' && v > 15) { brake = 1; throttle = 0; }
   // Running out of road on the outside of a corner: lift, and brake a little if it is getting worse.
   const outward = -Math.sign(T.curvS[c.idx] || 0);
-  if (outward && Math.sign(c.lat) === outward && Math.abs(c.lat) > T.hw - 1.2 && Math.abs(T.curvS[c.idx]) > 0.003) {
+  // JAM: only at speed. At walking pace the 0.2 cap kept a car in the outside runoff below 2 m/s, so the
+  // unstick reverse fired again and again (reverse, creep, reverse) until race control remounted it.
+  if (outward && v > 6 && Math.sign(c.lat) === outward && Math.abs(c.lat) > T.hw - 1.2 && Math.abs(T.curvS[c.idx]) > 0.003) {
     throttle = Math.min(throttle, 0.2);
     if (Math.abs(c.lat) > T.hw - 0.3 && v > target - 3 && v > 15) brake = Math.max(brake, 0.2);
   }
