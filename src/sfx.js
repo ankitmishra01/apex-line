@@ -353,6 +353,34 @@ export class Sfx {
     this.lastPos = pos; this.lastLeader = leader; this.lastFinished = !!player.finished;
   }
 
+  // TYRES: a tyre letting go (any car; distance-attenuated): a sharp pop and a low thump. Silent while muted;
+  // the one-shots count against the shared budget like every other burst.
+  puncture(c, listener) {
+    const e = this.engine;
+    if (!c || !e.ctx || !this.built || e.masterTarget <= 0) return;
+    const lis = listener || this._listener || c;
+    const d = c.player ? 1 : Math.hypot(c.x - (lis.x ?? c.x), c.z - (lis.z ?? c.z));
+    const att = c.player ? 1 : distanceGain(d, 10);
+    if (att < 0.05) return;
+    const t = e.ctx.currentTime, base = dbToGain(-8) * att;
+    e.burst({ t, dur: 0.05, type: 'bandpass', f: Math.min(1800, absorptionCutoff(d)), q: 0.8, gain: base });
+    e.tone({ t, dur: 0.12, f: 70, f1: 45, gain: base * 0.9 });
+  }
+  // TYRES: the player's punctured tyre flapping round: a soft thump per wheel turn (capped at ~12 a second)
+  tyreFlap(c, dt) {
+    const e = this.engine, ty = c && c.tyres;
+    if (!ty || !e.ctx || !this.built || e.masterTarget <= 0) return;
+    let p = -1; for (let w = 0; w < ty.n; w++) if (ty.punct[w]) { p = w; break; }
+    if (p < 0 || c.fallen > 0) return;
+    const sp = Math.abs(c.v || 0); if (sp < 2) return;
+    this._flapT = (this._flapT || 0) - dt;
+    if (this._flapT > 0) return;
+    const R = c.kind === 'truck' ? 0.52 : c.kind === 'bike' ? 0.31 : 0.36;
+    this._flapT = Math.max(1 / 12, (2 * Math.PI * R) / sp);
+    const shred = ty.puncT[p] > 2.5, t = e.ctx.currentTime, g = dbToGain(shred ? -22 : -18) * clamp(sp / 30, 0.3, 1);
+    if (shred) e.burst({ t, dur: 0.02, type: 'highpass', f: 2500, q: 0.7, gain: g * 0.7 });   // rim on tarmac
+    else e.tone({ t, dur: 0.04, f: 55, gain: g });
+  }
   // Contact sound from c.impact. Tolerates {strength, x, z, kind} and {vn, vt, nx, nz, part, barrier, sev, band}.
   impact(c, im, listener) {
     const e = this.engine;

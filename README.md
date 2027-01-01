@@ -335,6 +335,7 @@ node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll and cab lag, contact, 12-truck races, lap ratio vs cars, Arcade, mesh
 node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide
+node tests/tyres.mjs        # tyres: smooth-lap wear, lock-up flat spots (car, truck, bike), seeded punctures under abuse, speed cap and pull, AI wear and lock-ups by skill, puncture share, replay round trip
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage

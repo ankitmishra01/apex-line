@@ -15,6 +15,7 @@
 // The cockpit camera in main.js sits at (-0.15, 0.92, 0): that point is inside the
 // driver's helmet (all of it closer than the camera's near plane), with the halo and wheel below the eye line.
 import * as THREE from '../vendor/three.module.js';
+import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { BodyMotion } from './springs.js';
@@ -1106,4 +1107,5 @@ export function updateCarMesh(mesh, c) {
     d._fire = 0;
   }
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
+  poseTyres(mesh, c, THREE);   // TYRES: a punctured tyre squashes, shreds and runs on the rim
 }

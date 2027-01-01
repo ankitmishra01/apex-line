@@ -21,6 +21,7 @@
 // emitTruckFx(fx, c) is the truck's per-step particle call (in place of Effects.tyre): diesel smoke from
 // the stacks on throttle, the water-cooled brakes' spray, plus the usual tyre smoke, dust and rain spray.
 import * as THREE from '../vendor/three.module.js';
+import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { RAIN, rainPulse, addGrime, bake, mergeGeos, loft } from './carMesh.js';
 import { gearAndRpm } from './audio.js';
@@ -515,6 +516,7 @@ export function updateTruckMesh(mesh, c) {
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
   const lost = Array.isArray(c.partsLost) ? c.partsLost.length : 0;   // panels are baked: lost parts read as dirt/scuffs
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09 + lost * 0.08, 0, 0.85);
+  poseTyres(mesh, c, THREE);   // TYRES: a punctured tyre squashes, shreds and runs on the rim
 }
 
 // World position of the driver's eyes (for the cockpit camera).

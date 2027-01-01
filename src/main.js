@@ -33,6 +33,8 @@ import { createPodium } from './podium.js';
 import { Recorder, ghostKey, loadGhost, saveGhostIfBest, sampleGhost, ghostTimeAt, ghostify, ghostBytes } from './ghost.js';
 import { newSeason, applyResult, standings, saveSeason, loadSeason, seasonDone, nextCircuit, pointsTable } from './championship.js';
 import { Commentary, CommentaryUI } from './commentary.js';
+// TYRES: wear, flat spots and punctures for every driver (physics hooks in physics.js; this file: seed, HUD, captions, fx)
+import { seedTyres, tyreState, wheelLabel, emitTyreFx, withTyres, tyreClass, forcePuncture } from './tyres.js';
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
@@ -268,6 +270,8 @@ function resetRace() {
   });
   if (params.get('rain') === 'soon' && weather.plan) { weather.plan.start = 8; weather.plan.end = Infinity; }
   T.wet = weather.wet; T.lineDry = weather.lineDry;
+  cars.forEach((c, k) => seedTyres(c, (weather.seed ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0));   // TYRES: puncture odds seeded per race
+  tyreCapT = -99;
   arcade?.reset(cars);
   el.feed && (el.feed.innerHTML = '');
   raceT = 0;
@@ -389,6 +393,7 @@ function update(dt) {
     if (c.impact) { const im = c.impact; c.impact = null; feelImpact(c, im); sfx.impact(c, im, player); }   // FEEL: effects, shake, hit-stop, crash cam; AUDIO HOOK
     feelParts(c);                                                                // FEEL: parts off -> debris
     fx.damage(c);                                                                // DAMAGE: smoke / sparks, every driver
+    tyreEvents(c, dt);                                                          // TYRES: captions, commentary, sound, particles
     if (c.kind === 'bike') {
       emitBikeFx(fx, c);
       if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
@@ -504,6 +509,7 @@ function updateHud() {
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
   feelHud(c);   // FEEL: damage diagram
+  tyreHud(c);   // TYRES: tyre marks on the same diagram
   engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown', c.kind);
   engine.updateFrom(c, undefined);   // AUDIO HOOK: virtual gearbox + per-class voice
 
@@ -651,7 +657,7 @@ function feelReplayCam() {
   }
 }
 // HUD damage diagram: the player's vehicle from above, parts tinted by damage, lost parts outlined
-const dmgDiag = { box: $('dmgmap'), kind: '', key: '', lost: null, t: 0, els: null };
+const dmgDiag = { box: $('dmgmap'), kind: '', key: '', lost: null, t: 0, els: null, tyEls: null, flEls: null, tyT: 0, tyKey: '', tyHurt: false };   // TYRES: ty* fields
 function feelHud(c) {
   if (!dmgDiag.box) return;
   if (performance.now() < dmgDiag.t) return;
@@ -659,8 +665,9 @@ function feelHud(c) {
   const kind = DIAGRAM_PARTS[c.kind] ? c.kind : 'car';
   if (kind !== dmgDiag.kind) {
     dmgDiag.kind = kind; dmgDiag.key = '';
-    dmgDiag.box.innerHTML = diagramSvg(kind);
+    dmgDiag.box.innerHTML = withTyres(diagramSvg(kind), kind);   // TYRES: tyre outlines + flat-spot bars on top
     dmgDiag.els = [...dmgDiag.box.querySelectorAll('[data-p]')];
+    dmgDiag.tyEls = [...dmgDiag.box.querySelectorAll('[data-t]')]; dmgDiag.flEls = [...dmgDiag.box.querySelectorAll('[data-f]')]; dmgDiag.tyKey = '';
   }
   // repairs (Arcade lap fix) scale the diagram down with the overall damage
   const P = c._feelParts || (c._feelParts = {});
@@ -679,7 +686,7 @@ function feelHud(c) {
     worst = Math.max(worst, lost ? 1 : lvl);
     if (el.getAttribute('class') !== st) el.setAttribute('class', st);
   }
-  if (key !== dmgDiag.key) { dmgDiag.key = key; dmgDiag.box.classList.toggle('hurt', worst >= 0.12); }
+  if (key !== dmgDiag.key) { dmgDiag.key = key; dmgDiag.box.classList.toggle('hurt', worst >= 0.12 || dmgDiag.tyHurt); }
 }
 // physics-side part health if WP-A provides it: c.partDamage[name] (0..1) or c.parts[name].health (1 = fine)
 function partLevel(c, p) {
@@ -689,6 +696,45 @@ function partLevel(c, p) {
 }
 function partIsLost(c, p) { const pp = c.parts?.[p]; return !!(pp && (pp.lost || pp.detached)); }
 // ======================= end FEEL =======================
+
+// ======================= TYRES (src/tyres.js) =======================
+// Physics wears, flat-spots and punctures every vehicle's tyres. Here: the player's captions ("Lock-up! Flat spot
+// front-left", debounced; "Puncture! Rear-right"), the booth for anyone's puncture, the puncture sound (sfx: muted
+// unless M, one-shot budget), lock-up puffs, shredded rubber and rim sparks (every car), and the HUD tyre marks.
+let tyreCapT = -99;
+function tyreEvents(c, dt) {
+  const ty = c.tyres;
+  if (!ty) return;
+  if (ty.evFlat >= 0) {
+    if (c === player && raceT - tyreCapT > 4) { tyreCapT = raceT; flash(`Lock-up! Flat spot ${wheelLabel(c.kind, ty.evFlat).toLowerCase()}`, 1.4); }
+    ty.evFlat = -1;
+  }
+  if (ty.evPunct >= 0) {
+    const w = ty.evPunct; ty.evPunct = -1;
+    if (c === player) { flash(`Puncture! ${wheelLabel(c.kind, w)}`, 2.6); tyreCapT = raceT; }
+    commentary.event({ type: 'puncture', target: c, wheel: wheelLabel(c.kind, w).toLowerCase() });
+    sfx.puncture?.(c, player);
+  }
+  if (c === player) sfx.tyreFlap?.(c, dt);
+  if (!(c.fallen > 0)) emitTyreFx(fx, c, quality().level === 'low');
+}
+function tyreHud(c) {
+  if (!dmgDiag.tyEls || performance.now() < dmgDiag.tyT) return;
+  dmgDiag.tyT = performance.now() + 120;
+  const ty = c.tyres; if (!ty) return;
+  let key = '', hurt = false;
+  for (let k = 0; k < dmgDiag.tyEls.length; k++) {
+    const el = dmgDiag.tyEls[k], w = +el.dataset.t, cls = tyreClass(ty, w), fl = ty.flat[w] > 0.12 && !ty.punct[w] ? 'on' : '';
+    key += cls + fl;
+    if (cls !== 'tw0' || fl) hurt = true;
+    if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
+    const f = dmgDiag.flEls[k];
+    if (f && f.getAttribute('class') !== fl) f.setAttribute('class', fl);
+  }
+  dmgDiag.tyHurt = hurt;
+  if (key !== dmgDiag.tyKey) { dmgDiag.tyKey = key; if (hurt) dmgDiag.box.classList.add('hurt'); }
+}
+// ======================= end TYRES =======================
 
 // ======================= HUD: position tower, revs (any grid size) =======================
 // Interval timing: the track is cut into SPLITS pieces a lap; a car's gap is how long after the first car
@@ -960,6 +1006,7 @@ function replayFrame(real) {
   const info = replay.camera(camera, proxies, meshes, real);
   replayFocus = info.target;
   feelReplayCam();   // FEEL: cut to the crash spot as the replay passes a Big crash
+  if (replay.playing) for (const p of proxies) emitTyreFx(fx, p, quality().level === 'low');   // TYRES: puffs, rubber, rim sparks
   rpUiT -= real;
   if (rpUiT <= 0) {
     rpUiT = 0.1;
@@ -1349,6 +1396,10 @@ window.__apex = {
     c.partsFx = partEffects(c); return { damage: c.damage, wing: c.wingDamage, fx: { ...c.partsFx } }; },
   // FEEL debug: a hard hit from another vehicle throws the player's bike rider off (physics classifies lowside/highside)
   crashBike: (vn = 30) => { if (!player || player.kind !== 'bike') return null; const ok = crashBike(player, vn); player.impact = { strength: vn / 30, vn, kind: 'car', barrier: null, x: player.x, z: player.z }; return ok && player.crashType; },
+  // TYRES: state of a car's tyres, and forcing one for screenshots / tests (who: car index, default the player)
+  tyres: (who) => { const c = who != null ? cars[who] : player; return c && { ...tyreState(c), wear: [...c.tyres.wear], flat: [...c.tyres.flat], punct: [...c.tyres.punct], puncT: [...c.tyres.puncT] }; },
+  puncture: (w = 0, who) => { const c = who != null ? cars[who] : player; if (c) forcePuncture(c, w); },
+  setTyres: (o = {}, who) => { const c = who != null ? cars[who] : player; if (!c) return; for (const k of ['wear', 'flat']) if (o[k]) o[k].forEach((x, w) => { if (w < c.tyres.n) c.tyres[k][w] = x; }); },
   tyreSpots: () => (world.feel?.tyres?.spots || []).map((s) => s.slice()),
   surfaceAt: (k, side) => world.feel?.surfaceAt?.(k, side),
 };
