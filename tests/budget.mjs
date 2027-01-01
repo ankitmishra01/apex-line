@@ -20,13 +20,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
 
-async function measure(id) {
+async function measure(id, box = {}) {
   const PORT = 9333 + Math.floor(Math.random() * 500);
   mkdirSync(tmpdir(), { recursive: true });
   const prof = mkdtempSync(join(tmpdir(), 'apex-budget-'));
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
     '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,760',
     '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+  box.kill = () => { chrome.kill('SIGKILL'); setTimeout(() => rmSync(prof, { recursive: true, force: true }), 1000); };
   try {
     let targets;
     for (let k = 0; k < 75; k++) {
@@ -60,7 +61,9 @@ async function measure(id) {
 
 console.log(`Triangle budget on ${Q}: cap ${CAP}${Q === 'low' ? `, target ${TRI_BUDGET.lowTarget}` : ''}`);
 for (const id of ids) {
-  const t = await measure(id);
+  // a hung page (heavily loaded machine, SwiftShader) must not stall the run: retry once, then fail the circuit
+  const once = () => { const box = {}; return Promise.race([measure(id, box), sleep(+(process.env.BUDGET_TIMEOUT_MS || 480000)).then(() => { box.kill?.(); console.log(`  ${id}: timed out, retrying`); return 0; })]); };
+  const t = (await once()) || (await once());
   check(t > 0 && t <= CAP, `${id}: ${t} triangles${Q === 'low' && t > TRI_BUDGET.lowTarget ? ' (over the 500k target)' : ''}`);
 }
 console.log(fails ? `${fails} FAILED` : 'all circuits within budget');
