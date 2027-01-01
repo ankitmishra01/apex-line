@@ -14,7 +14,7 @@ export function moodOf(bank, pri = 4, speaker = 'lead', prev = null) {
   if (has(bank, 'player_lost_lead', 'start_steal_you', 'wall_big_you', 'crash_bike_you')) { mood = 'heartbreak'; heat = 3; }
   else if (has(bank, 'player_passed', 'start_player_down', 'lap1_player_down', 'spin_you', 'puncture_you', 'wall_you', 'contact_you', 'wing_you', 'pit_in_you', 'hit_on_you', 'you_result_down')
     || (bank.startsWith('dmg_') && you)) { mood = 'heartbreak'; heat = 2; }
-  else if (has(bank, 'winner_you', 'podium_you1', 'player_lead', 'lap_lead_you', 'final_lap_you_lead')) { mood = 'joy'; heat = 3; }
+  else if (has(bank, 'winner_you', 'photo_you', 'podium_you1', 'player_lead', 'lap_lead_you', 'final_lap_you_lead', 'you_result_win', 'you_result_pole')) { mood = 'joy'; heat = 3; }
   else if (bank === 'player_pass' || has(bank, 'player_pass_multi', 'podium_you', 'start_player_up', 'lap1_player_up', 'you_pb', 'fastest_lap_you', 'start_hold_you', 'you_result_up', 'hit_by_you', 'idle_you_closing')) { mood = 'joy'; heat = 2; }
   else if (has(bank, 'ack', 'q_chat', 'c_chat')) { mood = 'calm'; heat = 1; }
   else if (has(bank, 'wall_big', 'contact_big', 'crash_bike')) { mood = 'shock'; heat = 3; }

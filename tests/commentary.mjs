@@ -105,29 +105,34 @@ function checks(label, r, want) {
   console.log(`  ${label}: ${log.length} lines; banks: ${[...banks].join(' ')}`);
   check(r.countdownLines <= 1 && (!log[0] || /intro/.test(log[0].bank)), `${label}: only the intro before the lights (${r.countdownLines})`);
   check(has('lights'), `${label}: lights out is called`);
-  // REALTIME: race news is spoken within 2.5 s of the moment it happened
-  const news = log.filter((l) => !l.reply && l.pri >= 5 && !/^(pit|rain|dry|clear|dust|ash|storm|intro|lights|weather|final|lap|winner|podium|you_result|finish)/.test(l.bank));
+  // REALTIME: race news is spoken (and captioned) within about 1 s of the moment it happened;
+  // status summaries (your start, your last lap, the podium, your result) wait for the first gap
+  const news = log.filter((l) => l.live);
   const worst = news.reduce((m, l) => Math.max(m, l.late ?? 0), 0);
-  check(worst <= 2.5, `${label}: race news is live, said at most ${worst.toFixed(2)} s after it happened (${news.length} calls)`);
+  check(news.length > 10 && worst <= 1.05, `${label}: race news is live, said at most ${worst.toFixed(2)} s after it happened (${news.length} calls)`);
+  const status = log.filter((l) => !l.live && !l.reply && !/^intro/.test(l.bank));
+  const worstS = status.filter((l) => !/^(podium|you_result)/.test(l.bank)).reduce((m, l) => Math.max(m, l.late ?? 0), 0);
+  const worstF = status.filter((l) => /^(podium|you_result)/.test(l.bank)).reduce((m, l) => Math.max(m, l.late ?? 0), 0);
+  check(worstS <= 6 && worstF <= 12, `${label}: status summaries wait at most ${worstS.toFixed(2)} s for a gap, the podium and your result ${worstF.toFixed(2)} s (${status.length})`);
   check(has('start_hold', 'start_steal', 'start_player_up', 'start_player_down', 'start_player_same'), `${label}: the getaway is called`);
   if (want.pass) check(has('pass', 'pass_again', 'pass_trouble', 'player_pass', 'player_pass_multi', 'player_passed'), `${label}: an overtake is called`);
   if (want.lead) check(has('lead_change', 'player_lead', 'player_lost_lead', 'start_steal'), `${label}: a lead change is called`);
   if (want.rain) check(has('rain'), `${label}: rain arriving is called`);
   if (want.final) check(has('final_lap', 'final_lap_close', 'final_lap_you', 'final_lap_you_lead'), `${label}: the final lap is called`);
-  check(has('winner', 'winner_you'), `${label}: the winner is called`);
+  check(has('winner', 'winner_you', 'photo', 'photo_you'), `${label}: the winner is called`);
   if (want.podium) check([...banks].some((b) => b.startsWith('podium')), `${label}: the podium is called`);
-  check(has('you_result_up', 'you_result_down', 'you_result_same', 'winner_you'), `${label}: the player's result vs grid is called`);
+  check(has('you_result_up', 'you_result_down', 'you_result_same', 'winner_you', 'photo_you'), `${label}: the player's result vs grid is called`);
   const texts = log.map((l) => l.text);
   const dup = texts.filter((t, k) => texts.indexOf(t) !== k);
   check(dup.length === 0, `${label}: no line repeats${dup.length ? ': ' + dup[0] : ''}`);
-  // rate limit: never two lines within 1.2 s of talk time, and at most 8 lines in any 20 s
+  // rate limit: news may cut in once a line has had 0.6 s to land; at most 10 lines in any 20 s
   let minGap = Infinity, maxWin = 0;
   for (let k = 1; k < log.length; k++) minGap = Math.min(minGap, log[k].talkT - log[k - 1].talkT);
   for (let k = 0; k < log.length; k++) maxWin = Math.max(maxWin, log.filter((l) => l.talkT >= log[k].talkT && l.talkT < log[k].talkT + 20).length);
-  check(minGap >= 1.2 && maxWin <= 8, `${label}: rate limit holds (closest gap ${minGap.toFixed(2)} s, busiest 20 s: ${maxWin} lines)`);
+  check(minGap >= 0.6 && maxWin <= 10, `${label}: rate limit holds (closest gap ${minGap.toFixed(2)} s, busiest 20 s: ${maxWin} lines)`);
   check(log.every((l) => l.speaker === 'lead' || l.speaker === 'colour') && log.some((l) => l.speaker === 'colour'), `${label}: both voices speak (${log.filter((l) => l.speaker === 'colour').length} analyst lines)`);
-  const replies = log.map((l, k) => [l, log[k - 1]]).filter(([l]) => l.speaker === 'colour' && !/^c_idle/.test(l.bank));
-  check(replies.every(([l, p]) => p && p.speaker === 'lead' && l.talkT - p.talkT < 8), `${label}: analyst replies come straight after the line they answer (${replies.length})`);
+  const replies = log.map((l, k) => [l, log[k - 1]]).filter(([l]) => l.speaker === 'colour');
+  check(replies.every(([l, p]) => l.reply && p && p.speaker === 'lead' && p.pri >= 6 && l.talkT - p.talkT < 8), `${label}: Marisol only answers Callum's big calls, straight after them (${replies.length})`);
   check(log.every((l) => !/\{\w+\}|undefined|NaN|\byou (has|is|was|goes|takes)\b/i.test(l.text)), `${label}: every line renders cleanly`);
   return banks;
 }

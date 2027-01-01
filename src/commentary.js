@@ -8,14 +8,22 @@
 // every physics step, and forwards Arcade events to commentary.event(). Everything else
 // (positions, passes, battles, laps, spins, damage, weather) is read straight off the car and
 // weather state, so the rest of the game does not need to know the booth exists.
+//
+// Live, like TV: race news is said and captioned within LIVE_TTL (1 s) of the moment it happened or
+// dropped; bigger news cuts off chatter, replies and lesser calls (CUT_MIN after they start); status
+// summaries (your start, your lap, the podium, your result) wait for the first gap; chatter waits for
+// a proper silence. No line is said twice in a race. Corners come from the track's curvature
+// (mapCorners), so passes and incidents are placed: "into Turn 4", "at the Turn 8 hairpin",
+// "down the back straight".
 
 // ---------------------------------------------------------------------------------------------
 // The booth (original characters)
 import { moodOf, humanize, prosody } from './booth-voice.js';
+import { MORE } from './commentary-lines.js';
 
 export const CREW = {
-  lead: { id: 'lead', name: 'Callum Reade', role: 'Commentary' },
-  colour: { id: 'colour', name: 'Marisol Vey', role: 'Analysis' },
+  lead: { id: 'lead', name: 'Callum Reade', role: 'Play-by-play' },   // calls every moment as it happens
+  colour: { id: 'colour', name: 'Marisol Vey', role: 'Analyst' },      // adds an opinion a beat later, after the big moments only
 };
 
 // Tiny event bus, so other modules can talk to the booth (or listen to it) without imports.
@@ -684,26 +692,6 @@ const B = {
     'Mm. Good point.',
     'Well, we will find out soon enough!',
   ],
-  q_chat: [
-    'Marisol, how do you see this one playing out?',
-    'Marisol, can anyone catch {A} today?',
-    'So Marisol, what is {B} thinking right now, {gap} seconds behind?',
-    'Marisol, is {A} doing anything special out there?',
-    'What would you be doing in {B}\'s seat right now, Marisol?',
-    'Marisol, where is this race going to be won?',
-  ],
-  c_chat: [
-    'Honestly, Callum? {A} looks comfortable. But one mistake and {B} is right there.',
-    'It is all about the exits, Callum. {A} is getting on the power earlier than anyone.',
-    'If I were {B}, I would be patient. Wait for the last lap and pounce.',
-    'Callum, the gap says {A}, but the tyres might have the final say.',
-    'I think {B} is saving something. Watch this space.',
-    'Smooth hands, no drama. {A} is making it look easy, and it is not easy.',
-  ],
-  c_chat_you: [
-    'Callum, I want to see what our driver in {pos} can do. There is pace there.',
-    'I tell you what, keep an eye on {pos}. That car is flying.',
-  ],
   idle_you_closing: [
     'You are reeling in {B}! {gap} seconds now, and closing.',
     'Look at you go: {gap} seconds to {B}, and the gap is coming down every corner.',
@@ -728,21 +716,25 @@ const B = {
     '{pos} for you right now. {B} is {gap} seconds up the road.',
     'Your target is {B}, {gap} seconds ahead in {posB}.',
   ],
-  c_idle: [
+  // Callum alone in the quiet moments (Marisol only speaks after the big ones)
+  idle_chat: [
     '{circuit} rewards a good exit far more than a late brake.',
     'The quick drivers here are the ones who are patient on the throttle.',
     'You can lose a race in one corner here and never get it back.',
     'Track temperature is climbing. The tyres will start to feel it.',
     'Look at the crowd. They have come a long way for this.',
   ],
-  c_idle_fastest: [
+  idle_fastest: [
     '{A} still holds the fastest lap of the race, a {time}.',
   ],
-  c_idle_hits: [
+  idle_hits: [
     '{A} has landed {n} hits today, more than anyone.',
     'Top gun so far: {A}, with {n} hits.',
   ],
 };
+// the big pools: every kind of moment gets plenty of fresh lines (src/commentary-lines.js)
+for (const [k, v] of Object.entries(MORE)) B[k] = [...(B[k] || []), ...v.filter((t) => !(B[k] || []).includes(t))];
+export const BANKS = B;   // read-only view for tests
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -769,6 +761,14 @@ function sameOrder(x, y) {
 function copyInto(dst, src) { dst.length = src.length; for (let k = 0; k < src.length; k++) dst[k] = src[k]; return dst; }
 const DETECT_DT = 0.05;      // detectors run at 20 Hz; only impacts are sampled every physics step
 const DROPPED_MAX = 200;
+// REALTIME: race news is said (and captioned) within LIVE_TTL s of the moment it happened, or dropped.
+const LIVE_TTL = 1.0;
+const CUT_MIN = 0.6;        // news may cut off the line being said once it has had this long to land
+const STATUS_TTL = 6;      // status summaries are said within 6 s or dropped...
+const FINISH_TTL = 12;     // ...except the podium and your result, said once the winner call and its reply are done
+const BIG_PRI = 6;          // the analyst only answers lines at least this important
+// status lines: summaries that wait for the first gap rather than being dropped (they stay true for a while)
+const STATUS = /^(intro|pit_|lap_lead|lap1_|final_lap_you$|start_player_|podium|you_result|idle|clouds|ack)/;
 
 function mulberry(seed) {
   let a = seed >>> 0;
@@ -809,15 +809,16 @@ function mapCornersAt(T, TH) {
   for (let k = 0; k < n; k++) {
     const i = (i0 + k) % n, c = T.curvS[i];
     if (Math.abs(c) > TH) {
-      if (cur && Math.sign(c) === cur.sign && k - cur.endK <= Math.round(30 / ds)) { cur.endK = k; cur.ang += c * ds; }
-      else { cur = { startK: k, endK: k, sign: Math.sign(c), ang: c * ds }; segs.push(cur); }
+      if (cur && Math.sign(c) === cur.sign && k - cur.endK <= Math.round(30 / ds)) { cur.endK = k; cur.ang += c * ds; cur.pk = Math.max(cur.pk, Math.abs(c)); }
+      else { cur = { startK: k, endK: k, sign: Math.sign(c), ang: c * ds, pk: Math.abs(c) }; segs.push(cur); }
     }
   }
   const corners = segs.filter((g) => Math.abs(g.ang) > 0.3).map((g) => {
     const s0 = T.s[(i0 + g.startK) % n], s1 = T.s[(i0 + g.endK) % n];
     const a = Math.abs(g.ang);
-    const kind = a > 2.3 ? 'hairpin' : a > 1.2 ? (g.sign > 0 ? 'right-hander' : 'left-hander') : 'kink';
-    return { s0, s1: s1 < s0 ? s1 + T.L : s1, ang: g.ang, kind };
+    // a hairpin: the track turns back on itself, or turns a long way on a tight radius (under ~28 m)
+    const kind = a > 2.3 || (a > 1.5 && g.pk > 1 / 28) ? 'hairpin' : a > 1.2 ? (g.sign > 0 ? 'right-hander' : 'left-hander') : 'kink';
+    return { s0, s1: s1 < s0 ? s1 + T.L : s1, ang: g.ang, kind, radius: Math.round(1 / Math.max(1e-4, g.pk)) };
   }).sort((a, b) => a.s0 - b.s0);
   corners.forEach((c, k) => { c.num = k + 1; c.name = `Turn ${k + 1}`; });
   // straights between corners; the one through s = 0 is the main straight, the longest other is the back straight
@@ -872,7 +873,7 @@ export class Commentary {
     this.rng = mulberry(this.seed + (this.log.length * 7919));
     this.cars = cars; this.T = T; this.circuit = circuit; this.totalLaps = totalLaps; this.weather = weather; this.arcade = arcade;
     this.map = mapCorners(T);
-    this.log = []; this.queue = []; this.dropped = []; this.used = new Set(); this.usedText = new Set();
+    this.log = []; this.queue = []; this.dropped = []; this.used = new Set(); this.usedText = new Set(); this.usedThrow = new Set(); this.recentReact = []; this.lastDur = 0; this._ev = null;
     this.raceT = 0; this.talkT = 0; this.lastSaidT = -99; this.nextFree = 0; this.lastPri = 0;
     this.state = 'countdown'; this.started = false;
     this.info = new Map();
@@ -985,7 +986,10 @@ export class Commentary {
       return;
     }
     this.candT += dt;
-    if (this.candT < 0.4 || sameOrder(raw, this.order)) return;
+    // REALTIME: a change that holds for 0.3 s is a real pass (not two cars swapping for a frame);
+    // the line is timed from the moment it happened, so the confirmation eats into its 1 s window
+    if (this.candT < 0.3 || sameOrder(raw, this.order)) return;
+    const evT = this.raceT - this.candT;
     // a confirmed change (rare): allocation is fine from here on
     const old = this.order; this.order = raw.slice();
     const moves = [];
@@ -994,7 +998,7 @@ export class Commentary {
       if (now >= was) continue;
       // PITS: a car dropping back in the pit lane is not being overtaken, and one in the pits passes nobody
       const beaten = old.slice(0, was).filter((b) => raw.indexOf(b) > now && !b.finished && !b.pit?.phase);
-      if (beaten.length && !a.finished && !a.pit?.phase) moves.push({ a, beaten, now: now + 1, oldLead: old[0] });
+      if (beaten.length && !a.finished && !a.pit?.phase) moves.push({ a, beaten, now: now + 1, oldLead: old[0], evT });
     }
     if (!moves.length) return;
     // count passes
@@ -1019,6 +1023,11 @@ export class Commentary {
   }
 
   _pass(m) {
+    this._ev = m.evT;
+    try { this._passSay(m); } finally { this._ev = null; }
+  }
+
+  _passSay(m) {
     const { a, now } = m;
     const P = this.player;
     // name the car that mattered: the old leader for a lead change, else the player, else the first one passed
@@ -1102,8 +1111,10 @@ export class Commentary {
       const vars = { A: lead, B: second, gap: gap.toFixed(1), lap: ll, laps: this.totalLaps, left: this._lapsLeft(ll) };
       if (ll === this.totalLaps && this.totalLaps > 1 && !this.finalSaid) {
         this.finalSaid = true;
-        if (lead.player) this._say('final_lap_you_lead', { pri: 9, ttl: 9, vars });
-        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 9, ttl: 9, vars });
+        // the final lap is always called: it outranks other big news, and if it still cannot get in it is tried again
+        const retry = () => { if (!lead.finished && (lead.laps ?? 0) + 1 === ll && lead.s < this.T.L * 0.5) { this.finalSaid = false; this.leaderLap = ll - 1; } };
+        if (lead.player) this._say('final_lap_you_lead', { pri: 9.5, vars, retry });
+        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 9.5, vars, retry });
         if (P && P !== lead && !P.finished) this._say('final_lap_you', { pri: 6, ttl: 8, delay: 2, vars: { pos: `P${this._pos(P)}`, posw: ordw(this._pos(P)) } });
       } else if (ll >= 2 && ll < this.totalLaps) { this._say(lead.player ? 'lap_lead_you' : 'lap_lead', { pri: 3, ttl: 6, vars }); this.lastGapT = this.talkT; }
     }
@@ -1136,15 +1147,20 @@ export class Commentary {
     if (this.finished.length >= this.cars.length) this.allDone = true;
     const k = fo ? fo.indexOf(c) + 1 || this.finished.length : this.finished.length;
     if (k === 1) {
-      const second = this.order.find((x) => x !== c);
-      const gap = second ? this._gap(c, second) : 9;
-      if (second && gap < 0.3) this._say('photo', { pri: 10, ttl: 4, vars: { A: c, B: second, gap: gap.toFixed(2) } });
-      this._say(c.player ? 'winner_you' : 'winner', { pri: 10, ttl: 6, vars: { A: c }, follow: c.player ? null : 'c_result', fp: 0.6, fvars: { A: c, colA: colourWord(c.livery?.main ?? 0xffffff) } });
+      // the gap on the road (main.js ranks finished cars by finishing order, so measure laps + s directly)
+      let second = null, best = -Infinity;
+      for (const x of this.cars) { if (x === c) continue; const p = (x.laps ?? -1) * this.T.L + x.s; if (p > best) { best = p; second = x; } }
+      const gap = second ? Math.max(0, ((c.laps ?? 0) * this.T.L + c.s - best) / Math.max(15, Math.abs(second.v || 0))) : 9;
+      // a photo finish is the winner call (one breath: who won, and by how little)
+      const photo = second && gap < 0.3;
+      if (photo) this._say(c.player ? 'photo_you' : 'photo', { pri: 10, ttl: 4, vars: { A: c, B: second, gap: gap.toFixed(2) }, follow: c.player ? null : 'c_result', fp: 0.6, fvars: { A: c, colA: colourWord(c.livery?.main ?? 0xffffff) } });
+      else this._say(c.player ? 'winner_you' : 'winner', { pri: 10, ttl: 6, vars: { A: c }, follow: c.player ? null : 'c_result', fp: 0.6, fvars: { A: c, colA: colourWord(c.livery?.main ?? 0xffffff) } });
     }
     if (c.player) {
       const g = this.info.get(c).grid;
       const vars = { pos: `P${k}`, posw: ordw(k), gridw: ordw(g), n: places(Math.abs(g - k)) };
       if (k > 1) this._say(k < g ? 'you_result_up' : k > g ? 'you_result_down' : 'you_result_same', { pri: 9, ttl: 20, vars });
+      else this._say(g > 1 ? 'you_result_win' : 'you_result_pole', { pri: 9, ttl: 20, vars });   // a win, measured against the grid too
     }
     if (this.finished.length === 3 && !this.podiumSaid) {
       this.podiumSaid = true;
@@ -1183,7 +1199,7 @@ export class Commentary {
       // front wing
       if ((c.wingDamage || 0) >= 0.9 && !I.wingSaid) {
         I.wingSaid = true; I.trouble = this.raceT;
-        this._say(c.player ? 'wing_you' : 'wing', { pri: 7, ttl: 5, vars: { A: c }, follow: this.arcade ? 'c_wing_arcade' : 'c_wing', fp: 0.6 });
+        this._say(c.player ? 'wing_you' : 'wing', { pri: 7, ttl: 5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: this.arcade ? 'c_wing_arcade' : 'c_wing', fp: 0.6 });
       }
       if ((c.wingDamage || 0) < 0.5) I.wingSaid = false;
       this._watchDamage(c, I);   // DAMAGE
@@ -1214,7 +1230,10 @@ export class Commentary {
     const recent = this.raceT - (I.trouble ?? -99) < 3;
     const say = (bank, pri) => {
       I.trouble = this.raceT; this.dmgCool = this.raceT + 7;
-      this._say(c.player ? bank + '_you' : bank, { pri: c.player ? pri + 1 : pri, ttl: 14, vars: { A: c }, follow: c.player ? null : 'c_dmg', fp: 0.3 });
+      const flag = bank === 'dmg_smoke' ? 'dmgSmokeSaid' : bank === 'dmg_slow' ? 'dmgSlowSaid' : 'dmgWheelSaid';
+      // the damage is still there: if the call could not get in live, try again at the next chance
+      this._say(c.player ? bank + '_you' : bank, { pri: c.player ? pri + 1 : pri, vars: { A: c }, follow: c.player ? null : 'c_dmg', fp: 0.3,
+        retry: () => { I[flag] = false; if (flag === 'dmgSmokeSaid') I.dmgSlowSaid = false; this.dmgCool = 0; } });
     };
     if (d >= 0.85 && !I.dmgSmokeSaid) { if (!recent) { I.dmgSmokeSaid = I.dmgSlowSaid = true; say('dmg_smoke', 7); } return; }
     if (d >= 0.5 && !I.dmgSlowSaid) { if (!recent) { I.dmgSlowSaid = true; say('dmg_slow', 6); } return; }
@@ -1236,7 +1255,8 @@ export class Commentary {
       if (!tg) continue;
       if (by && this.info.has(by)) this.info.get(by).hits += list.length;
       for (const x of list) if (this.info.has(x.target)) { const Ix = this.info.get(x.target); Ix.hitsTaken++; Ix.hitT = this.raceT; Ix.trouble = this.raceT; }
-      const vars = { A: by, B: tg, item: ITEM_NAME[e.item] || 'item', n: numw(list.length) };
+      const vars = { A: by, B: tg, item: ITEM_NAME[e.item] || 'item', n: numw(list.length), where: placeName(this.map, tg.s, this.T.L) };
+      this._ev = e.t;
       const top = this._pos(tg) === 1 || (by && this._pos(by) === 1);
       if (e.type === 'blocked') {
         this._say(tg.player ? 'shield_you' : 'shield', { pri: tg.player ? 6 : 4, ttl: 2.5, vars });
@@ -1252,6 +1272,7 @@ export class Commentary {
       else if (this.raceT < 7 && !top) continue;      // the opening scramble is busy enough
       else if (B[`hit_${e.item}`]) this._say(`hit_${e.item}`, { pri: top ? 7 : 4, ttl: 2.5, vars, follow, fp: 0.3, fvars });
     }
+    this._ev = null;
   }
 
   // PITS: into the pits, and the stop's length + where the car rejoins (a moment after, once the order settles)
@@ -1284,11 +1305,12 @@ export class Commentary {
       Ib.btlT = gap < 0.6 ? Ib.btlT + dt : Math.max(0, Ib.btlT - dt * 2);
       if (Ib.btlT < 6 || this.raceT - (Ib.btlSaid.get(a) ?? -99) < 40) continue;
       Ib.btlSaid.set(a, this.raceT);
-      const vars = { A: a, B: b, gap: gap.toFixed(1), pos: `P${k + 1}` };
-      if (b.player) this._say('battle_you_behind', { pri: 5, ttl: 4, vars: { ...vars, pos: `P${k + 1}` } });
-      else if (a.player) this._say('battle_you_ahead', { pri: 5, ttl: 4, vars });
-      else if (k === 0) this._say('battle_lead', { pri: 5, ttl: 4, vars, follow: 'c_battle', fp: 0.5 });
-      else this._say('battle', { pri: 3, ttl: 4, vars, follow: 'c_battle', fp: 0.25 });
+      const retry = () => { if (Ib.btlAhead === a) Ib.btlSaid.delete(a); };   // still fighting: call it at the next gap
+      const vars = { A: a, B: b, gap: gap.toFixed(1), pos: `P${k + 1}`, where: placeName(this.map, b.s, this.T.L) };
+      if (b.player) this._say('battle_you_behind', { pri: 5, vars: { ...vars, pos: `P${k + 1}` }, retry });
+      else if (a.player) this._say('battle_you_ahead', { pri: 5, vars, retry });
+      else if (k === 0) this._say('battle_lead', { pri: 6, vars, follow: 'c_battle', fp: 0.5, retry });
+      else this._say('battle', { pri: k < 3 ? 5 : 3, vars, follow: 'c_battle', fp: 0.25, retry });
     }
   }
 
@@ -1296,20 +1318,21 @@ export class Commentary {
     const w = this.weather; if (!w) return;
     const s = this.wx, px = this._px();
     if (px) {                                       // dust / ash: storm in, storm out; no rain, spray or dry-line talk
-      if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds_' + px, { pri: 3, ttl: 8 }); }
-      if (!s.rain && w.rain > 0.12) { s.rain = true; s.everWet = true; this._say('storm_' + px, { pri: 8, ttl: 10 }); }
-      if (s.rain && w.rain < 0.05) { s.rain = false; this._say('clear_' + px, { pri: 6, ttl: 12 }); }
+      if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds_' + px, { pri: 3, ttl: 5 }); }
+      if (!s.rain && w.rain > 0.12) { s.rain = true; s.everWet = true; this._say('storm_' + px, { pri: 8, retry: () => { s.rain = false; } }); }
+      if (s.rain && w.rain < 0.05) { s.rain = false; this._say('clear_' + px, { pri: 7, retry: () => { s.rain = true; } }); }
       return;
     }
-    if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 8 }); }
+    if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 5 }); }
     if (!s.rain && w.rain > 0.12) {
       s.rain = true; s.clearing = false; s.dryLine = false; s.everWet = true;
-      this._say('rain', { pri: 9, ttl: 16, follow: 'c_rain', fp: 0.8 });
+      this._say('rain', { pri: 9, follow: 'c_rain', fp: 0.8, retry: () => { s.rain = false; } });
     }
-    if (s.rain && !s.deep && w.wet > 0.55 && w.rain > 0.2) { s.deep = true; this._say('wet_deep', { pri: 5, ttl: 12 }); }
-    if (s.rain && w.rain < 0.05) { s.rain = false; s.clearing = true; this._say('clearing', { pri: 6, ttl: 12 }); }
-    if (!s.dryLine && s.everWet && w.wet > 0.08 && w.lineDry > 0.5 && w.rain < 0.2) { s.dryLine = true; this._say('dry_line', { pri: 5, ttl: 12, follow: 'c_dry_line', fp: 0.4 }); }
-    if (s.everWet && !s.rain && w.wet < 0.06 && !s.dryAgain) { s.dryAgain = true; this._say('dry', { pri: 4, ttl: 8 }); }
+    // the weather lasts: a call that could not get in live is made again at the next chance, while it is still true
+    if (s.rain && !s.deep && w.wet > 0.55 && w.rain > 0.2) { s.deep = true; this._say('wet_deep', { pri: 5, retry: () => { s.deep = false; } }); }
+    if (s.rain && w.rain < 0.05) { s.rain = false; s.clearing = true; this._say('clearing', { pri: 7, retry: () => { if (!s.rain) { s.rain = true; s.clearing = false; } } }); }
+    if (!s.dryLine && s.everWet && w.wet > 0.08 && w.lineDry > 0.5 && w.rain < 0.2) { s.dryLine = true; this._say('dry_line', { pri: 6, follow: 'c_dry_line', fp: 0.4, retry: () => { s.dryLine = false; } }); }
+    if (s.everWet && !s.rain && w.wet < 0.06 && !s.dryAgain) { s.dryAgain = true; this._say('dry', { pri: 6, retry: () => { s.dryAgain = false; } }); }
   }
 
   _idle() {
@@ -1320,11 +1343,6 @@ export class Commentary {
     const sinceIdle = this.talkT - (this.lastIdle ?? -99);
     if (sinceIdle < 10) return;
     this.lastIdle = this.talkT;
-    if (r < 0.22 && second && this.talkT - (this.lastChatT ?? -99) > 40) {
-      this.lastChatT = this.talkT;
-      this._say('q_chat', { pri: 3, ttl: 3, vars: { A: lead, B: second, gap: this._gap(lead, second).toFixed(1) }, follow: P && P !== lead && this._pos(P) <= 6 && this.rng() < 0.35 ? 'c_chat_you' : 'c_chat', fp: 1, fvars: { pos: P ? `P${this._pos(P)}` : 'the midfield' } });
-      return;
-    }
     if (r < 0.4 && second && this.talkT - (this.lastGapT ?? -99) > 30) {
       this.lastGapT = this.talkT;
       this._say('idle_gap', { pri: 2, ttl: 3, vars: { A: lead, B: second, gap: this._gap(lead, second).toFixed(1), left: this._lapsLeft(this.leaderLap) } });
@@ -1341,12 +1359,12 @@ export class Commentary {
       else this._say('idle_you_alone', { pri: 2, ttl: 3, vars });
       return;
     } else if (r < 0.72 && this.fastestBy && !this.fastestBy.player) {
-      this._say('c_idle_fastest', { pri: 2, ttl: 3, vars: { A: this.fastestBy, time: fmtLap(this.fastest) } });
+      this._say('idle_fastest', { pri: 2, ttl: 3, vars: { A: this.fastestBy, time: fmtLap(this.fastest) } });
     } else if (r < 0.85 && this.arcade) {
       let top = null, n = 0;
       for (const [c, I] of this.info) if (I.hits > n) { n = I.hits; top = c; }
-      if (top && n >= 2 && !top.player) this._say('c_idle_hits', { pri: 2, ttl: 3, vars: { A: top, n: numw(n) } });
-    } else this._say('c_idle', { pri: 2, ttl: 3 });
+      if (top && n >= 2 && !top.player) this._say('idle_hits', { pri: 2, ttl: 3, vars: { A: top, n: numw(n) } });
+    } else this._say('idle_chat', { pri: 2, ttl: 3 });
     this.lastIdleWasRace = true;
   }
 
@@ -1361,29 +1379,36 @@ export class Commentary {
   }
 
   // Queue a line from a bank. pri 0..10. ttl: seconds of talk time before it is stale.
-  _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false } = {}) {
+  // REALTIME: race news ("live" banks) is timed from the moment it happened (evT, race time) and is said
+  // within LIVE_TTL of it or not at all. Status lines (the intro, pit stops, lap and result summaries,
+  // idle chat) keep their own longer window. retry(): called if a live call is dropped, so a state that
+  // is still true (rain, a smoking car) can be called again at the next chance instead of late.
+  _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false, evT = null, retry = null } = {}) {
     if (!this.enabled) return;
     const list = B[bank]; if (!list) return;
-    // REALTIME: race news is said within a couple of seconds of the event or not at all;
-    // a pit stop or the weather lasts a while, so those keep their own window
-    if (!isFollow && !/^(pit|rain|dry|clear|dust|ash|storm|intro|lights|weather|final|lap|winner|podium|you_result|finish)/.test(bank)) ttl = Math.min(ttl, pri >= 8 ? 2.5 : pri >= 5 ? 2 : 3);
-    if (isFollow || bank === 'ack') pri = Math.min(pri, bank === 'ack' ? 5 : 7);   // replies never count as big news; banter gives way to any news   // replies and banter never count as big news   // big news waits for a gap in the chat rather than being lost
+    const live = !isFollow && !STATUS.test(bank);
+    if (live) ttl = LIVE_TTL;
+    else if (!isFollow && bank !== 'ack') ttl = Math.min(ttl, /^(podium|you_result)/.test(bank) ? FINISH_TTL : STATUS_TTL);
+    if (isFollow || bank === 'ack') pri = Math.min(pri, bank === 'ack' ? 5 : 7);   // replies and banter never count as big news
     const speaker = bank.startsWith('c_') ? 'colour' : 'lead';
     const c = this.circuit || {};
+    const lapn = Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1));
     const all = {
       circuit: c.name || 'the circuit', region: (c.region || 'here').split(',')[0], laps: `${numw(this.totalLaps)} lap${this.totalLaps === 1 ? '' : 's'}`,
       n: numw(this.cars?.length || 0), field: ({ bike: 'bikes', truck: 'trucks', stock: 'stock cars' })[this.cars?.[0]?.kind] || 'cars', pole: this.pole,
-      t1: this.map?.corners[0]?.name || 'the first corner',
+      t1: this.map?.corners[0]?.name || 'the first corner', lapn, lapsn: this.totalLaps, left: this._lapsLeft(lapn),
       ...vars,
     };
     if (vars.laps !== undefined) all.laps = vars.laps;
     if (all.A && typeof all.A === 'object' && all.A.livery) all.colA = all.colA || colourWord(all.A.livery.main);
-    // fresh template first; a used template only for important lines; never the same text twice
-    const fresh = list.map((t, k) => k).filter((k) => !this.used.has(`${bank}:${k}`));
+    // fresh template first; a used template only for important lines; never the same text twice in a race
+    let fresh = list.map((t, k) => k).filter((k) => !this.used.has(`${bank}:${k}`));
+    // name the corner whenever we know it: "into Turn 4", "at the Turn 8 hairpin", "down the back straight"
+    if (typeof vars.where === 'string' && /Turn \d|straight/.test(vars.where)) { const w = fresh.filter((k) => list[k].includes('{where}')); if (w.length) fresh = w; }
     let pick = null, text = null;
     // third-person lines never get the player dropped in ("you has..."): player banks handle that
     const youOK = /you|player/.test(bank);
-    const hasYou = (tpl) => !youOK && /\{(\w+)\}/g.test(tpl) && [...tpl.matchAll(/\{(\w+)\}/g)].some(([, k]) => all[k] && typeof all[k] === 'object' && all[k].player);
+    const hasYou = (tpl) => !youOK && [...tpl.matchAll(/\{(\w+)\}/g)].some(([, k]) => all[k] && typeof all[k] === 'object' && all[k].player);
     const tryIdx = (idxs) => {
       const pool = [...idxs];
       while (pool.length) {
@@ -1400,13 +1425,15 @@ export class Commentary {
     if (!got && pri >= 5) got = tryIdx(list.map((t, k) => k));
     if (!got) { this._drop(bank, 'no fresh line'); return; }
     [pick, text] = got;
-    text = text.charAt(0).toUpperCase() + text.slice(1);
+    text = (text.charAt(0).toUpperCase() + text.slice(1)).replace(/([.!?] )([a-z])/g, (m, p, ch) => p + ch.toUpperCase());   // "...seconds. Three laps"
     // high-priority news pushes out stale chatter still waiting
     if (pri >= 8) this.queue = this.queue.filter((q) => q.pri >= 5);
     // the booth follows YOU first: player lines win ties with the rest of the race
     if (/you|player/.test(bank) && pri < 10) pri += 1;
-    const at = this.talkT + delay;
-    this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow });
+    const ev = evT ?? this._ev ?? this.raceT;
+    const since = live ? Math.max(0, (this.raceT - ev) / this.pace) : 0;   // detection delay counts against the window
+    const at = this.talkT - since + delay;
+    this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow, live, retry });
   }
 
   _drop(bank, why) { if (this.dropped.length < DROPPED_MAX) this.dropped.push({ bank, why, t: this.raceT }); }
@@ -1415,7 +1442,7 @@ export class Commentary {
     if (!this.queue.length) return;
     const now = this.talkT;
     let stale = false;
-    for (const q of this.queue) if (q.until < now) { this._drop(q.bank, 'stale'); stale = true; }
+    for (const q of this.queue) if (q.until < now) { this._drop(q.bank, 'stale'); stale = true; if (q.retry) { try { q.retry(); } catch {} } }
     if (stale) this.queue = this.queue.filter((q) => q.until >= now);
     if (!this.queue.length) return;
     // during the countdown only the intro, and nothing once the lights start coming on
@@ -1424,20 +1451,25 @@ export class Commentary {
     for (let k = 0; k < this.queue.length; k++) {
       const x = this.queue[k];
       if (x.at > now) continue;
-      const r = x.isFollow ? Math.min(x.pri + 0.5, 5.9) : x.pri;   // REALTIME: a reply never holds up race news
+      // live race news first, then a reply to what was just said, then summaries and chatter: a status line never holds up news
+      const r = x.isFollow ? Math.min(x.pri + 0.5, 5.9) : x.live && x.pri >= 5 ? x.pri + 10 : x.pri;
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
     if (countdown && !/^intro/.test(q.bank)) return;
-    // rate limit: a gap after every line (longer after long lines); big news can cut in sooner;
-    // chatter waits for a proper silence
-    const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession: take a breath
-    const gapNeeded = q.pri >= 8 || q.isFollow ? 0 : (q.pri >= 5 ? 0.4 : 3) + (busy ? 2.5 : 0);
+    // pauses: a breath after every line; chatter waits for a proper silence (longer after a busy spell)
+    const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession
+    const gapNeeded = q.pri >= 8 || q.isFollow ? 0 : q.pri >= 5 ? 0.3 : 3 + (busy ? 2.5 : 0);
+    const last = this.log[this.log.length - 1];
+    const talking = !!last && now < this.lastSaidT + (this.lastDur || 0);
+    let cut = false;
     if (now < this.nextFree + gapNeeded) {
-      // REALTIME: news cuts in over chatter or a reply at once, and big news over lesser news
-      const cut = (q.pri >= 6 && (this.lastPri < 6 || this.log[this.log.length - 1]?.reply) && now - this.lastSaidT >= 1.2)
-        || (q.pri >= 8 && q.pri > this.lastPri && now - this.lastSaidT >= 1.2);
-      if (!cut) return;
+      // REALTIME: news does not wait. Once the last line has had CUT_MIN to land, news cuts in over chatter,
+      // a reply, or anything less important; with the last line already finished, news goes at once
+      const news = q.live && q.pri >= 5;   // summaries never cut anyone off
+      const ok = news && (!talking || (now - this.lastSaidT >= CUT_MIN && (q.pri > this.lastPri || last.reply || this.lastPri < 5)));
+      if (!ok) return;
+      cut = talking;
     }
     this.queue.splice(this.queue.indexOf(q), 1);
     // a reply that did not get in straight away is out of context now
@@ -1448,14 +1480,14 @@ export class Commentary {
     const { mood, heat } = moodOf(q.bank, q.pri, q.speaker, q.isFollow ? prevLine : null);
     this.recentReact = this.recentReact || [];
     const hum = this.humanize === false ? { text: q.text, used: [] } : humanize(q.text, { mood, heat, speaker: q.speaker, rng: this.rng, recent: this.recentReact, bank: q.bank });
-    // a TV booth: the analyst answers most of the big calls (more often than the template asked for)
-    q.willFollow = !!q.follow && this.rng() < Math.min(0.95, q.fp + (q.follow === 'ack' ? 0 : 0.45));
-    if (q.willFollow && q.speaker === 'lead' && q.follow.startsWith('c_') && q.bank !== 'q_chat' && q.pri < 9 && this.rng() < 0.3 && !/\?$/.test(q.text)) {
+    // Marisol Vey, the analyst, gives an opinion a beat later, sometimes, and only after the big moments
+    const big = q.pri >= BIG_PRI;
+    q.willFollow = !!q.follow && (q.follow === 'ack' || (big && q.follow.startsWith('c_'))) && this.rng() < Math.min(0.9, q.fp + (q.follow === 'ack' ? 0 : 0.15));
+    if (q.willFollow && q.speaker === 'lead' && q.follow.startsWith('c_') && q.pri < 9 && this.rng() < 0.3 && !/\?$/.test(q.text)) {
       const thr = ['Marisol?', 'What did you make of that, Marisol?', 'Marisol, your thoughts?', 'Talk us through it, Marisol.', 'How about that, Marisol?', 'Did you see that, Marisol?', 'Marisol, help me out here.'];
-      const pickT = thr.filter((x) => !(this.recentReact || []).includes(x));
-      const th = pickT[Math.floor(this.rng() * pickT.length)] || thr[0];
-      (this.recentReact = this.recentReact || []).push(th);
-      q.throwTo = th;
+      const pickT = thr.filter((x) => !(this.recentReact || []).includes(x) && !this.usedThrow?.has(x));
+      const th = pickT[Math.floor(this.rng() * pickT.length)];
+      if (th) { (this.usedThrow = this.usedThrow || new Set()).add(th); this.recentReact.push(th); q.throwTo = th; }
     }
     const baseWords = q.text.split(/\s+/).length;
     q.text = hum.text + (q.throwTo ? ` ${q.throwTo}` : '');
@@ -1463,21 +1495,23 @@ export class Commentary {
     // roughly how long it takes to say; shouted reactions come out fast, so they cost less time
     const words = baseWords + 0.45 * Math.max(0, q.text.split(/\s+/).length - baseWords);
     const dur = 0.9 + words * 0.32;
-    this.lastSaidT = now; this.lastPri = q.pri;
+    // a status summary can be talked over by any race news; a live call only by bigger news
+    this.lastSaidT = now; this.lastPri = q.live || q.isFollow ? q.pri : Math.min(q.pri, 4.9); this.lastDur = dur;
     this.nextFree = now + dur + 0.6;
     const line = {
       t: +this.raceT.toFixed(2), talkT: +now.toFixed(2), speaker: q.speaker, name: CREW[q.speaker].name,
       text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2), late: +(now - q.at).toFixed(2), mood, heat, reply: !!q.isFollow, pre: hum.used[0] && q.text.startsWith(hum.used[0]) ? hum.used[0] : null,
-      lap: Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1)),
+      lap: Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1)), live: !!q.live, cut,
     };
     this.log.push(line);
     bus.emit('line', line);
     if (this.onLine) { try { this.onLine(line); } catch {} }
     if (q.willFollow) {
-      // the other voice picks it up once this one has finished the sentence
+      // the other voice picks it up a beat after this one finishes the sentence
       const next = q.follow;
-      const back = next.startsWith('c_') && next !== 'c_chat_you' && this.rng() < 0.5 ? 'ack' : null;   // Callum answers her back
-      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 4 : 2.5, vars: q.fvars, delay: dur + 0.3, isFollow: true, follow: back, fp: 1 });
+      const back = next.startsWith('c_') && this.rng() < 0.5 ? 'ack' : null;   // Callum answers her back
+      const beat = 0.35 + this.rng() * 0.55;
+      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 4 : 2.5, vars: q.fvars, delay: dur + beat, isFollow: true, follow: back, fp: 1 });
     }
   }
 }
@@ -1617,7 +1651,8 @@ export class CommentaryUI {
   _speak(line) {
     const s = this.synth;
     // keep the queue short: big news cuts off chatter; chatter is skipped if the booth is busy
-    if ((s.speaking || s.pending) && !line.reply && line.pri >= 6 && (this.curPri ?? 0) < line.pri) s.cancel();   // REALTIME
+    // REALTIME: a line the booth used to cut in (line.cut) stops the voice mid-sentence, like a commentator breaking off
+    if ((s.speaking || s.pending) && !line.reply && (line.cut || (line.pri >= 6 && (this.curPri ?? 0) < line.pri))) s.cancel();
     else if ((s.speaking || s.pending) && line.pri < 6 && !line.reply) return;   // a reply is part of the conversation: it waits its turn
     if (!this.voices) this._pickVoices();
     // the shouted reaction ("OH MY WORD!") goes out hotter than the sentence after it
