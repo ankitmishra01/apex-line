@@ -813,7 +813,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       }, 3, (k) => z[k] === 2 && t[k] > 0.02));
     }
     if (gAcc.count) { const gm = new THREE.Mesh(gAcc.geo(), gravelMat); gm.receiveShadow = true; scene.add(gm); }
-    {
+    if (!lo) {   // PERF: not on Low
       const sAcc = new Acc();
       for (const o of [-1, 1]) {
         const si = sideIx(o), z = zone[si], t = zoneT[si];
@@ -1656,7 +1656,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
   if (!theme.street && theme.tufts !== false) {
-    const tuftGeo = grassClump(5, 0.38, 0.85, 11); tuftGeo.translate(0, -0.03, 0);   // PERF: 5 blades = the old 5-sided cone's triangle count
+    const tuftGeo = grassClump(lo ? 4 : 5, 0.38, 0.85, 11); tuftGeo.translate(0, -0.03, 0);   // PERF: 5 blades = the old cone's 5 triangles; 4 on Low
     const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
     const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
     const tuftBase = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, side: THREE.DoubleSide });
