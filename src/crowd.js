@@ -29,6 +29,58 @@ export const HAIR_COLS = [0x16110d, 0x221812, 0x2f2017, 0x45301f, 0x5e432b, 0x80
 const SHOES = [0xf2f2f0, 0xe8e8e8, 0x1b1b1d, 0x2a2a2c, 0x5a4030, 0x3a4a6a, 0xc23a2a, 0x8a8a8a];
 // team colours of the field (main, accent), for merch shirts, caps and scarves
 const TEAMS = [[0x0fb5a6, 0xf4f4f4], [0x1d3f9a, 0xffc72c], [0xd6336c, 0x111111], [0x8bc926, 0x1b1b1b], [0x6b3fd1, 0xf0f0f0], [0xff6a13, 0x161616]];
+// CROWDVAR: more looks. Dyed hair (a few young fans), headscarf and turban colours, resting arm poses for pose 9
+// ([az, ax, elbow, ay] per arm, left then right, solved with handLocal), the pose mixes by where a fan is.
+const DYED = [0xc8407e, 0x2f9fb8, 0xe6ddd0, 0x7a3ac0, 0xd06a2a];
+const SCARVES = [0x1e1e22, 0x2b2f36, 0x7a1f1f, 0x3d5a80, 0xd8c8b8, 0x9b3a48, 0x6b8f71, 0xe9e4d8, 0xc2a0c8, 0x1f5fb4, 0x5a4a6a, 0xc9b79c];
+const TURBANS = [0xff9a1a, 0xe8463c, 0xd6336c, 0xf2b01e, 0x1f5fb4, 0xf4f4f4, 0x1e1e22, 0x2a3a8a, 0x2f8a5a];
+const RELAX = [0.1, 0.05, 0.2, 0];
+const REST = {
+  akimbo: [[0.05, -1.02, 1.8, -1.02], [0.05, -1.02, 1.8, -1.02]],
+  behind: [[-0.4, -0.69, 1.45, -1.29], [-0.4, -0.69, 1.45, -1.29]],
+  drink: [RELAX, [0.1, -0.44, 2.12, -0.43]],
+  point: [RELAX, [-0.62, 1.6, 0.67, -0.01]],
+};
+const POSES_STAND = [0, 0, 1, 1, 6, 6, 6, 7, 8, 9, 9];
+const POSES_SEATED = [0, 0, 1, 6, 6, 6, 7, 8, 9];
+const POSES_FENCE = [0, 1, 1, 6, 6, 7, 8, 9, 9, 9];
+// Dress by circuit (theme key): climate; skin-tone lean (SKIN indices) and how strong it is; hair colouring
+// ('dark' | 'mixed' | 'fair') and the share of coily hair; top patterns [PATTERN id, weight]; extra top colours;
+// headwear odds (scarf: share of women, turban: share of men, the rest of everyone). Everyday clothes of the
+// place, as a crowd there would wear them; no costumes.
+const REGION = {
+  alpine: { climate: 'cool', skin: [0, 1, 10, 11, 2, 3], local: 0.65, hair: 'mixed', coily: 0.08, pats: [[11, 3], [6, 2], [1, 2], [8, 2], [7, 1], [15, 1]],
+    cols: [0x7a1f1f, 0x2d4a2d, 0xc9a227, 0x3d5a80], hats: { cap: 0.16, beanie: 0.1, bucket: 0.03, sun: 0.03 } },
+  'desert-night': { climate: 'mild', skin: [2, 3, 4, 5, 6, 11], local: 0.6, hair: 'dark', coily: 0.08, pats: [[9, 3], [8, 2], [4, 2], [1, 1], [3, 1]],
+    cols: [0xf4f1ea, 0xe9e4d8, 0xc9b79c, 0x1e1e22, 0x3a3a40], hats: { cap: 0.14, scarf: 0.32, bucket: 0.02 }, tunicWhite: 0.22 },
+  'harbour-city': { climate: 'hot', skin: [2, 3, 4, 5, 11, 1], local: 0.6, hair: 'dark', coily: 0.03, pats: [[9, 3], [8, 2], [12, 2], [1, 1], [3, 1], [15, 1]],
+    cols: [0xf2c230, 0xd6336c, 0x0fb5a6, 0xf4f4f4], hats: { cap: 0.2, bucket: 0.12, scarf: 0.14 } },
+  'tropical-coast': { climate: 'hot', skin: [6, 7, 8, 9, 5], local: 0.65, hair: 'dark', coily: 0.6, pats: [[12, 3], [2, 2], [9, 2], [8, 1], [13, 1], [3, 1]],
+    cols: [0xffd21f, 0x33b36b, 0xff7a1a, 0x2f7de1, 0xd6336c], hats: { cap: 0.2, sun: 0.08, bucket: 0.1 }, singlet: 0.25 },
+  'autumn-forest': { climate: 'cool', skin: [0, 1, 10, 11, 2, 6, 7, 8], local: 0.4, hair: 'mixed', coily: 0.15, pats: [[6, 4], [9, 2], [7, 2], [1, 1], [10, 2]],
+    cols: [0x7a1f1f, 0xb5541c, 0x2d4a2d, 0xc9a227], hats: { cap: 0.26, beanie: 0.12 } },
+  outback: { climate: 'hot', skin: [0, 1, 10, 11, 2, 3, 7], local: 0.6, hair: 'mixed', coily: 0.08, pats: [[9, 2], [2, 2], [8, 2], [6, 1], [1, 1]],
+    cols: [0x1d3f9a, 0xc2b28f, 0x6b8f71], hats: { cap: 0.26, sun: 0.18, bucket: 0.12 }, singlet: 0.3 },
+  'south-asia': { climate: 'hot', skin: [3, 4, 5, 6, 7, 2], local: 0.7, hair: 'dark', coily: 0.03, pats: [[14, 5], [9, 2], [8, 1], [5, 1], [3, 1]],
+    cols: [0xff9a1a, 0xd6336c, 0xf2b01e, 0x2a3a8a, 0x1f8a5a, 0xe8463c], hats: { cap: 0.12, turban: 0.16, scarf: 0.16 },
+    scarves: [0xff9a1a, 0xd6336c, 0xf2b01e, 0x2a3a8a, 0x1f8a5a, 0xe8463c, 0xc2a0c8, 0xf4f1ea] },
+  'cape-coast': { climate: 'mild', skin: [1, 3, 5, 6, 7, 8, 9, 10], local: 0.55, hair: 'mixed', coily: 0.4, pats: [[8, 2], [9, 2], [4, 2], [1, 1], [13, 1], [10, 1]],
+    cols: [0x007a4d, 0xffb612, 0x2f7de1], hats: { cap: 0.2, bucket: 0.08, beanie: 0.05, scarf: 0.05 } },
+  'nordic-fjord': { climate: 'cold', skin: [0, 1, 10, 11], local: 0.7, hair: 'fair', coily: 0.05, pats: [[11, 5], [1, 1], [8, 2], [7, 1], [10, 2]],
+    cols: [0x1d3f9a, 0xb03a48, 0xe9e4d8, 0x2b2f36], hats: { beanie: 0.34, cap: 0.08 } },
+  patagonia: { climate: 'cold', skin: [1, 2, 3, 4, 5, 11], local: 0.6, hair: 'dark', coily: 0.05, pats: [[2, 3], [11, 2], [6, 2], [8, 1], [10, 1]],
+    cols: [0xb03a48, 0x3d5a80, 0xc9a227, 0x6b3a2a], hats: { beanie: 0.26, cap: 0.12 } },
+  savanna: { climate: 'hot', skin: [6, 7, 8, 9], local: 0.75, hair: 'dark', coily: 0.85, pats: [[13, 4], [9, 2], [8, 2], [6, 1], [4, 1]],
+    cols: [0xe8463c, 0x1d3f9a, 0xf2c230, 0x33b36b, 0xff7a1a], hats: { cap: 0.16, bucket: 0.06, scarf: 0.08 } },
+  'med-island': { climate: 'hot', skin: [0, 1, 2, 3, 10, 11, 4], local: 0.6, hair: 'mixed', coily: 0.08, pats: [[1, 4], [8, 1], [9, 2], [12, 1], [3, 1]],
+    cols: [0xf4f4f4, 0x1f5fb4, 0xe9e4d8], hats: { cap: 0.18, sun: 0.12, bucket: 0.06 } },
+};
+const REGION_DEFAULT = { climate: null, skin: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], local: 0, hair: 'mixed', coily: 0.2, pats: [[1, 2], [8, 2], [9, 2], [2, 1], [7, 1], [6, 1]],
+  cols: [], hats: { cap: 0.2, beanie: 0.06, sun: 0.06, bucket: 0.06, scarf: 0.05 } };
+const gauss = (m, sd) => m + sd * Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.283 * Math.random());
+const wpick = (list) => { let t = 0; for (const [, w] of list) t += w; let r = Math.random() * t; for (const [v, w] of list) { r -= w; if (r < 0) return v; } return list[0][0]; };
+const colLum = (h) => (0.299 * ((h >> 16) & 255) + 0.587 * ((h >> 8) & 255) + 0.114 * (h & 255)) / 255;
+const colDist = (a, b) => Math.hypot(((a >> 16) & 255) - ((b >> 16) & 255), ((a >> 8) & 255) - ((b >> 8) & 255), (a & 255) - (b & 255)) / 441.7;
 
 // ---------------- proportions (metres, adult at scale 1, feet at y = 0, facing -z) ----------------
 // Head about 1/7.5 of standing height: chin 1.527, crown 1.763.
@@ -125,20 +177,23 @@ function bannerAtlas() {
   return t;
 }
 
-// ---- face atlas: 4 x 2 cells, each the whole head wrapped round a sphere (face at u = 0.75, local -z) ----
+// ---- face atlas: 4 x 4 cells, each the whole head wrapped round a sphere (face at u = 0.75, local -z) ----
 // Cells: 0 man, 1 man with beard, 2 older man with stubble, 3 woman, 4 woman (lighter brows), 5 man in
-// sunglasses, 6 woman in sunglasses, 7 child. Colour texture plus a mask: white where the fan's skin tone
-// tints the texel, black for eyes, teeth, beards and sunglasses, which keep their own colour.
-export const FACE = { MAN: [0, 1, 2], WOMAN: [3, 4], SUN_M: 5, SUN_W: 6, CHILD: 7 };
+// sunglasses, 6 woman in sunglasses, 7 child; CROWDVAR: 8 man in glasses, 9 woman in glasses, 10 man with a
+// moustache, 11 older man with a grey beard, 12 older woman in glasses, 13 child with freckles, 14 man with a
+// goatee, 15 young woman with freckles. Colour texture plus a mask: white where the fan's skin tone tints the
+// texel, black for eyes, teeth, beards, frames and sunglasses, which keep their own colour.
+export const FACE = { MAN: [0, 1, 2], WOMAN: [3, 4], SUN_M: 5, SUN_W: 6, CHILD: 7,
+  GLASSES_M: 8, GLASSES_W: 9, MOUSTACHE: 10, ELDER_M: 11, ELDER_W: 12, CHILD2: 13, GOATEE: 14, WOMAN2: 15 };
 let ATLAS = null;
 export function faceAtlas(cell = quality().level === 'low' ? 256 : 512) {
   if (!hasDoc()) return null;
   if (ATLAS && ATLAS.cell === cell) return ATLAS;
-  const W = cell * 4, H = cell * 2;
+  const W = cell * 4, H = cell * 4;
   const col = canvas(W, H), msk = canvas(W, H), g = col.getContext('2d'), m = msk.getContext('2d');
   g.fillStyle = '#efe9e6'; g.fillRect(0, 0, W, H);
   m.fillStyle = '#ffffff'; m.fillRect(0, 0, W, H);
-  for (let k = 0; k < 8; k++) drawFace(g, m, (k % 4) * cell, Math.floor(k / 4) * cell, cell, k);
+  for (let k = 0; k < 16; k++) drawFace(g, m, (k % 4) * cell, Math.floor(k / 4) * cell, cell, k);
   const map = new THREE.CanvasTexture(col); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
   const mask = new THREE.CanvasTexture(msk); mask.anisotropy = 4;
   ATLAS = { map, mask, cell };
@@ -154,7 +209,8 @@ function drawFace(g, m, ox, oy, S, kind) {
   };
   const both = (fn) => { fn(g, false); fn(m, true); };
   const ell = (c, X, Y, rx, ry, rot = 0) => { const [x, y] = P(X, Y); c.beginPath(); c.ellipse(x, y, rx * 530 * k / 2, ry * 690 * k / 2, rot, 0, 7); };
-  const female = kind === 3 || kind === 4 || kind === 6, child = kind === 7, older = kind === 2;
+  const female = [3, 4, 6, 9, 12, 15].includes(kind), child = kind === 7 || kind === 13, older = kind === 2 || kind === 11 || kind === 12;
+  const glasses = kind === 8 || kind === 9 || kind === 12, freckles = kind === 13 || kind === 15;
   g.save(); m.save();
   g.beginPath(); g.rect(ox, oy, S, S); g.clip(); m.beginPath(); m.rect(ox, oy, S, S); m.clip();
   // skin: faint mottling and pores
@@ -202,9 +258,9 @@ function drawFace(g, m, ox, oy, S, kind) {
       const [x, y] = P(X, Y); g.fillStyle = `rgba(50,40,35,${a})`; g.fillRect(x, y, 1.2 * k, 1.2 * k);
     }
   }
-  if (kind === 1) {
+  if (kind === 1 || kind === 11) {
     const beard = (c, isMask) => {
-      c.fillStyle = isMask ? '#000' : '#2a1d15';
+      c.fillStyle = isMask ? '#000' : kind === 11 ? '#a29c94' : '#2a1d15';
       c.beginPath();
       const pts = [[-0.058, -0.02], [-0.05, -0.07], [-0.03, -0.1], [0, -0.112], [0.03, -0.1], [0.05, -0.07], [0.058, -0.02], [0.045, -0.03], [0.03, -0.058], [0.02, -0.05], [0.026, -0.046],
         [0.012, -0.043], [0, -0.045], [-0.012, -0.043], [-0.026, -0.046], [-0.02, -0.05], [-0.03, -0.058], [-0.045, -0.03]];
@@ -214,14 +270,22 @@ function drawFace(g, m, ox, oy, S, kind) {
       c.fillStyle = isMask ? '#fff' : '#efe9e6'; ell(c, 0, -0.061, 0.03, 0.009); c.fill();
     };
     both(beard);
-    for (let i = 0; i < 900 * k; i++) { const [x, y] = P((Math.random() - 0.5) * 0.11, -0.05 - Math.random() * 0.06); g.fillStyle = 'rgba(90,70,55,.25)'; g.fillRect(x, y, 1.4 * k, 2.4 * k); }
+    const fleck = kind === 11 ? 'rgba(235,232,226,.3)' : 'rgba(90,70,55,.25)';
+    for (let i = 0; i < 900 * k; i++) { const [x, y] = P((Math.random() - 0.5) * 0.11, -0.05 - Math.random() * 0.06); g.fillStyle = fleck; g.fillRect(x, y, 1.4 * k, 2.4 * k); }
+  }
+  if (kind === 10 || kind === 14) {
+    // moustache (10), moustache and a chin goatee (14)
+    const col = ['#2a1d15', '#3a2618', '#1c1410'][Math.floor(Math.random() * 3)];
+    const poly = (c, isMask, pts) => { c.fillStyle = isMask ? '#000' : col; c.beginPath(); pts.forEach(([X, Y], i) => { const [x, y] = P(X, Y); if (i) c.lineTo(x, y); else c.moveTo(x, y); }); c.closePath(); c.fill(); };
+    both((c, isMask) => poly(c, isMask, [[-0.03, -0.056], [-0.024, -0.046], [-0.01, -0.043], [0, -0.045], [0.01, -0.043], [0.024, -0.046], [0.03, -0.056], [0.018, -0.052], [0, -0.053], [-0.018, -0.052]]));
+    if (kind === 14) both((c, isMask) => poly(c, isMask, [[-0.018, -0.074], [0.018, -0.074], [0.02, -0.092], [0.008, -0.108], [-0.008, -0.108], [-0.02, -0.092]]));
   }
   // lips
   const lip = female ? 'rgba(178,72,82,.85)' : child ? 'rgba(205,120,115,.7)' : 'rgba(170,100,95,.65)';
   g.fillStyle = lip;
   ell(g, 0, -0.058, female ? 0.042 : 0.044, 0.008); g.fill();
   ell(g, 0, -0.066, female ? 0.034 : 0.032, female ? 0.011 : 0.009); g.fill();
-  const smiling = kind === 3 || kind === 7 || kind === 0;
+  const smiling = [0, 3, 7, 10, 13, 15].includes(kind);
   if (smiling) {   // a smile showing the top teeth (mask black: teeth stay white)
     const half = (c, X, Y, rx, ry) => { const [x, y] = P(X, Y); c.beginPath(); c.ellipse(x, y, rx * 265 * k, ry * 345 * k, 0, 0, Math.PI); };
     both((c, isMask) => { c.fillStyle = isMask ? '#000' : '#3a1414'; half(c, 0, -0.06, 0.034, 0.011); c.fill(); });
@@ -249,7 +313,7 @@ function drawFace(g, m, ox, oy, S, kind) {
     }
   }
   // brows (tinted by skin so they read darker on every tone)
-  g.strokeStyle = female ? 'rgba(70,45,35,.85)' : kind === 4 ? 'rgba(140,100,70,.8)' : 'rgba(55,35,25,.9)';
+  g.strokeStyle = kind === 4 || kind === 15 ? 'rgba(140,100,70,.8)' : kind === 12 || kind === 11 ? 'rgba(150,140,130,.8)' : female ? 'rgba(70,45,35,.85)' : 'rgba(55,35,25,.9)';
   g.lineWidth = (female ? 2.6 : 4.2) * k; g.lineCap = 'round';
   for (const s of [-1, 1]) {
     const [a, b] = P(s * 0.016, 0.019), [c2, d] = P(s * 0.032, female ? 0.027 : 0.024), [e, f] = P(s * 0.047, 0.018);
@@ -263,6 +327,23 @@ function drawFace(g, m, ox, oy, S, kind) {
       for (const s of [-1, 1]) { const [x0, y0] = P(s * 0.05, 0.006); const ex = s > 0 ? ox + 128 * k : ox + 256 * k; c.fillRect(Math.min(x0, ex), y0 - 1.5 * k, Math.abs(ex - x0), 3 * k); }
     });
     g.fillStyle = 'rgba(170,190,220,.35)'; for (const s of [-1, 1]) { ell(g, s * 0.027, 0.008, 0.014, 0.006); g.fill(); }
+  }
+  if (glasses) {   // clear glasses: thin frames (dark, tortoiseshell or metal) round the eyes, a bridge, arms to the ears
+    const fc = ['#16161a', '#5a3a22', '#8d8f94', '#2a3a6a'][Math.floor(Math.random() * 4)];
+    both((c, isMask) => {
+      c.strokeStyle = isMask ? '#000' : fc; c.lineWidth = 2.6 * k;
+      for (const s of [-1, 1]) { ell(c, s * 0.031, 0.001, 0.034, 0.022); c.stroke(); }
+      const [a, b] = P(-0.013, 0.005), [c2] = P(0.013, 0.005); c.beginPath(); c.moveTo(a, b); c.lineTo(c2, b); c.stroke();
+      for (const s of [-1, 1]) { const [x0, y0] = P(s * 0.05, 0.004); const ex = s > 0 ? ox + 128 * k : ox + 256 * k; c.beginPath(); c.moveTo(x0, y0); c.lineTo(ex, y0 + 2 * k); c.stroke(); }
+    });
+    g.fillStyle = 'rgba(255,255,255,.12)'; for (const s of [-1, 1]) { ell(g, s * 0.024, 0.008, 0.012, 0.005); g.fill(); }
+  }
+  if (freckles) {
+    for (let i = 0; i < 70; i++) {
+      const X = (Math.random() - 0.5) * 0.1, Y = -0.045 + Math.random() * 0.04;
+      if (Math.abs(X) < 0.008 && Y < -0.03) continue;
+      g.fillStyle = `rgba(140,80,50,${0.25 + Math.random() * 0.25})`; ell(g, X, Y, 0.0018, 0.0015); g.fill();
+    }
   }
   g.restore(); m.restore();
 }
@@ -279,7 +360,8 @@ export function faceTex(style = 0) {
 //        skin), 10 hand, 11 belt, 12 hair (far mesh), 13 face (far mesh), 14 white trim
 //   rig  0 body, 1 left upper arm, 2 right upper arm, 3 thigh, 4 shin + shoe, 5 left forearm + hand,
 //        6 right forearm + hand, 7 head (far mesh)
-//   variant 0 always; 1 jacket, 2 hoodie, 4 scarf (bits of the fan's mask)
+//   variant 0 always; 1 jacket, 2 hoodie, 4 scarf, 8 a drink in the right hand (full detail only) (bits of the
+//   fan's mask)
 function tag(geo, part, rig, variant, tileU = 2, tileV = 1) {
   if (geo.index === null) geo = mergeIdx(geo);
   const n = geo.attributes.position.count, a = new Float32Array(n * 3);
@@ -345,11 +427,11 @@ function buildBody(lod) {
   };
   const pelvis = [[0.155, 1.03], [0.163, 0.99], [0.163, 0.93], [0.135, 0.885], [0.07, 0.85], [0.0, 0.845]];
   const torso = [[0.0, 1.5], [0.062, 1.496], [0.1, 1.476], [0.148, 1.442], [0.168, 1.405], [0.174, 1.35], [0.172, 1.29], [0.161, 1.22], [0.149, 1.13], [0.145, 1.06], [0.151, 0.99]];
-  P.push(tag(sculpt(lathe(far ? [pelvis[0], pelvis[2], pelvis[5]] : full ? pelvis : [pelvis[0], pelvis[2], pelvis[4], pelvis[5]], seg, 0.62), torsoZ), 1, 0, 0));
+  P.push(tag(sculpt(lathe(far ? [pelvis[0], pelvis[5]] : full ? pelvis : [pelvis[0], pelvis[2], pelvis[4], pelvis[5]], seg, 0.62), torsoZ), 1, 0, 0));
   P.push(tag(sculpt(lathe(far ? [torso[0], torso[3], torso[6], torso[10]] : full ? torso : [0, 2, 3, 5, 7, 10].map((i) => torso[i]), seg, 0.62), torsoZ), 0, 0, 0, 3, 2));
   if (full) P.push(tag(sculpt(lathe([[0.157, 1.015], [0.159, 0.99]], seg, 0.62), torsoZ), 11, 0, 0));          // belt
   // neck
-  P.push(tag(lathe([[0.056, 1.6], [0.058, 1.52], [0.066, 1.46]], lim, 0.92, 0, 0.008), 2, 0, 0));
+  P.push(tag(lathe(far ? [[0.056, 1.6], [0.066, 1.46]] : [[0.056, 1.6], [0.058, 1.52], [0.066, 1.46]], lim, 0.92, 0, 0.008), 2, 0, 0));   // CROWDVAR: far neck one ring (Low budget)
   for (const s of [-1, 1]) {
     const ua = s < 0 ? 1 : 2, fa = s < 0 ? 5 : 6, x = s * SX;
     // legs: thigh, knee, calf and ankle, then a shoe
@@ -394,12 +476,15 @@ function buildBody(lod) {
   P.push(tag(new THREE.TorusGeometry(0.072, 0.03, full ? 4 : 3, full ? 8 : 5).rotateX(Math.PI / 2).scale(1.1, 1, 1).translate(0, 1.5, 0.004), 3, 0, 4));
   P.push(tag(new THREE.BoxGeometry(0.05, 0.26, 0.012).rotateX(-0.12).translate(-0.035, 1.35, -0.122), 3, 0, 4));
   if (full) P.push(tag(new THREE.BoxGeometry(0.05, 0.2, 0.012).rotateX(-0.14).translate(0.04, 1.38, -0.126), 3, 0, 4));
+  // CROWDVAR: a cup held in the right hand (full detail only, so Low costs nothing)
+  if (full) P.push(tag(new THREE.CylinderGeometry(0.032, 0.025, 0.1, 6, 1).translate(SX + 0.012, 0.83, -0.05), 14, 6, 8));
   return merge(P, ['position', 'normal', 'uv', 'aV']);
 }
 
 // ---------------- shared shader code ----------------
 // Up to four cars the fans react to: (x, z, cheer weight, present). Shared by every crowd and people.js.
 const CARS = { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) };
+export const CROWD_CARS = CARS;   // CROWDVAR: aliens.js reacts to the same cars (leader first, then the player)
 // After dark (0 day .. 1 night): a floodlight fill on every fan and trackside person, so the stands read as a
 // lit mass from the track and faces read close up. Zero by day; one multiply-add in the fragment shader.
 const NIGHT = { value: 0 };
@@ -504,12 +589,62 @@ const SEAT = (seated, exAt) => `
 //   aMisc  = (umbrella threshold, poncho threshold, variant mask, excite threshold)  thresholds > 1 = never
 //   aCols  = (shirt, trousers, skin, accessory) colours as 0xRRGGBB
 //   aArm   = (left az, right az, packAng(left ax, elbow, ay), packAng(right ax, elbow, ay)) for pose 4
-//   aBuild = (female 0..1, build 0 slim .. 1 heavy, hair colour, shoe colour)
+//   aBuild = (female 0..1, build 0 slim .. 1 heavy, hair colour (far mesh: whatever tops the head), shoe colour)
+//   aLook  = (second top colour, top pattern (see PATTERN), far hair-cap bulk 0..1, flags: 1 sleeveless) CROWDVAR;
+//            all zero = a plain top, as before (people.js marshals and crews)
 // Poses: 0 relaxed (arms up when excited), 1 waving, 2 holding a flag up, 3 child on shoulders, 4 arms from
-//        aArm (marshals, crews), 5 holding a camera to the eye, 6 clapping, 7 arms folded, 8 filming on a phone.
+//        aArm (marshals, crews), 5 holding a camera to the eye, 6 clapping, 7 arms folded, 8 filming on a phone,
+//        9 resting arms from aArm (hands on hips, behind the back, a drink, pointing) that still cheer.
+// CROWDVAR: top patterns, drawn from the rest-pose body position in the second top colour (vTop2).
+//   0 plain, 1 thin stripes, 2 wide hoops, 3 vertical stripes, 4 team jersey (contrast sleeves and side panels,
+//   a number on the back), 5 sash, 6 checks (flannel), 7 raglan (contrast sleeves and yoke), 8 colour block,
+//   9 graphic tee (a roundel on the chest), 10 gilet over a shirt, 11 knitted yoke, 12 printed shirt (scattered
+//   motifs), 13 bold geometric wax print, 14 long tunic (kurta: over the thighs, a placket and a trimmed
+//   neckline), 15 chevron.
+export const PATTERN = { PLAIN: 0, STRIPES: 1, HOOPS: 2, VSTRIPES: 3, JERSEY: 4, SASH: 5, CHECKS: 6, RAGLAN: 7, BLOCK: 8, GRAPHIC: 9,
+  GILET: 10, KNIT: 11, PRINT: 12, WAX: 13, KURTA: 14, CHEVRON: 15 };
+const PATTERN_GLSL = `
+      if (vPat > 0.5 && vPrint < 0.5 && vCloth > 0.5) {
+        vec3 L = vLoc;
+        float torso = step(vPart, 0.5) + step(abs(vPart - 7.0), 0.5);
+        float sleeve = step(abs(vPart - 5.0), 0.5) + step(abs(vPart - 9.0), 0.5);
+        float leg = step(abs(vPart - 1.0), 0.5);
+        float ang = atan(L.x, -L.z);
+        float m = 0.0;
+        if (vPat < 1.5) m = (torso + sleeve) * step(0.5, fract(L.y * 17.0));
+        else if (vPat < 2.5) m = (torso + sleeve) * step(0.6, fract(L.y * 5.5 + 0.15));
+        else if (vPat < 3.5) m = torso * step(0.62, fract(L.x * 15.0 + 0.3));
+        else if (vPat < 4.5) {
+          float iy = (L.y - 1.13) / 0.2;
+          float box = step(abs(L.x), 0.075) * step(0.0, iy) * step(iy, 1.0) * step(0.04, L.z);
+          float inner = step(abs(L.x), 0.045) * step(0.2, iy) * step(iy, 0.8);
+          float digit = box * max(1.0 - inner, step(abs(iy - 0.5), 0.07));
+          m = sleeve + torso * (step(0.128, abs(L.x)) + step(1.41, L.y) + digit);
+        }
+        else if (vPat < 5.5) m = torso * step(abs(L.x * 0.95 + (L.y - 1.2)), 0.05);
+        else if (vPat < 6.5) m = (torso + sleeve) * 0.5 * (step(0.55, fract(ang * 2.6)) + step(0.55, fract(L.y * 9.0)));
+        else if (vPat < 7.5) m = sleeve + torso * step(1.39, L.y + abs(L.x) * 0.5);
+        else if (vPat < 8.5) m = torso * step(1.25, L.y) + sleeve;
+        else if (vPat < 9.5) { float r = length(vec2(L.x, L.y - 1.3)); m = torso * step(L.z, -0.04) * (step(r, 0.07) - step(r, 0.05) + step(r, 0.028)); }
+        else if (vPat < 10.5) m = torso * (1.0 - step(abs(L.x), 0.006) * step(L.z, 0.0)) * step(L.y, 1.44);
+        else if (vPat < 11.5) {
+          float band = step(1.3, L.y) * step(L.y, 1.43) * (torso + sleeve);
+          float d = abs(fract(ang * 3.0) - 0.5) * 2.0, yy = abs(fract((L.y - 1.3) * 15.0) - 0.5) * 2.0;
+          m = band * step(d + yy, 0.9) + (torso + sleeve) * step(abs(L.y - 1.275), 0.01);
+        }
+        else if (vPat < 12.5) { vec2 q = vec2(ang * 2.2, L.y * 12.0); vec2 f = fract(q) - 0.5; m = (torso + sleeve) * step(length(f + 0.18 * sin(floor(q) * vec2(3.1, 1.7))), 0.2); }
+        else if (vPat < 13.5) {
+          vec2 q = vec2(ang * 1.6, L.y * 8.0); vec2 f = fract(q) - 0.5; float alt = mod(floor(q.x) + floor(q.y), 2.0);
+          m = (torso + sleeve) * mix(step(0.5, fract(length(f) * 4.0)), step(0.5, fract((abs(f.x) + abs(f.y)) * 4.0)), alt);
+        }
+        else if (vPat < 14.5) m = torso * step(L.z, 0.0) * (step(abs(L.x), 0.01) * step(1.26, L.y) + step(1.455, L.y)) + (torso + leg) * step(abs(L.y - 0.66), 0.012);
+        else m = torso * step(abs(L.y - 1.2 - abs(L.x) * 0.8), 0.035);
+        c = mix(c, vTop2, clamp(m, 0.0, 1.0));
+      }`;
 export function personMaterial(uniforms) {
-  const decl = `attribute vec3 aV; attribute vec4 aStyle, aMisc, aCols, aArm, aBuild;
+  const decl = `attribute vec3 aV; attribute vec4 aStyle, aMisc, aCols, aArm, aBuild, aLook;
     varying vec3 vPartCol; varying vec3 vAcc; varying vec3 vLoc; varying float vPart; varying float vPrint; varying float vCloth;
+    varying vec3 vTop2; varying float vPat;
     float gAz, gAx, gEb, gAy, gArmS, gFore, gShift, gSa, gTw, gLook, gLegX; float gRig;
     vec3 bodyXf(vec3 p, float P, float yo) {
       if (gArmS != 0.0) {
@@ -571,6 +706,8 @@ export function personMaterial(uniforms) {
         az = mix(az, 0.45, cl); ax = mix(ax, 0.25, cl); eb = mix(eb, 1.79, cl); ay = mix(ay, -0.3 - 0.24 * clap, cl);
       } else if (pose > 6.5 && pose < 7.5) {
         az = 0.05; ax = 0.15; eb = s < 0.0 ? 1.45 : 1.62; ay = -1.0;
+      } else if (pose > 8.5) {
+        az = s < 0.0 ? aArm.x : aArm.y; vec3 xb = unpackAng3(s < 0.0 ? aArm.z : aArm.w); ax = xb.x; eb = xb.y; ay = xb.z;
       } else if (pose > 7.5) {
         az = mix(az, 0.55, act); ax = mix(ax, 1.24, act); eb = mix(eb, 1.45, act); ay = mix(ay, -0.02, act);
       }
@@ -593,7 +730,10 @@ export function personMaterial(uniforms) {
     vec3 shirt = mix(cShirt, pc, pon);
     vec3 col = shirt;
     float cloth = 1.0;
-    if (part > 0.5 && part < 1.5) col = mix(cPants, pc, pon * step(2.5, rig) * step(rig, 3.5));
+    float sleeveless = mod(aLook.w, 2.0) * (1.0 - pon) * (1.0 - longS);
+    float kurta = step(13.5, aLook.y) * step(aLook.y, 14.5) * (1.0 - pon);
+    if (part < 0.5 && rig > 0.5 && rig < 2.5 && sleeveless > 0.5) { col = cSkin; cloth = 0.0; }
+    else if (part > 0.5 && part < 1.5) col = kurta > 0.5 && yo > 0.6 ? shirt : mix(cPants, pc, pon * step(2.5, rig) * step(rig, 3.5));
     else if (part > 1.5 && part < 2.5) { col = cSkin; cloth = 0.0; }
     else if (part > 2.5 && part < 3.5) col = cAcc;
     else if (part > 3.5 && part < 4.5) col = unpackHex(aBuild.w);
@@ -601,13 +741,14 @@ export function personMaterial(uniforms) {
     else if (part > 5.5 && part < 6.5) col = mix(cAcc, pc, pon);
     else if (part > 6.5 && part < 7.5) col = shirt * 0.72;
     else if (part > 7.5 && part < 8.5) { col = mix(cPants, cSkin, shorts); cloth = 1.0 - shorts; }
-    else if (part > 8.5 && part < 9.5) { float sl = max(max(longS, pon), step(0.5, mod(floor(aMisc.z + 0.01), 4.0))); col = mix(cSkin, shirt, sl); cloth = sl; }
+    else if (part > 8.5 && part < 9.5) { float sl = max(max(longS, pon), step(0.5, mod(floor(aMisc.z + 0.01), 4.0))) * (1.0 - sleeveless); col = mix(cSkin, shirt, sl); cloth = sl; }
     else if (part > 9.5 && part < 10.5) { col = cSkin; cloth = 0.0; }
     else if (part > 10.5 && part < 11.5) col = vec3(0.025);
     else if (part > 11.5 && part < 12.5) { col = unpackHex(aBuild.z); cloth = 0.0; }
     else if (part > 12.5 && part < 13.5) { col = cSkin; cloth = 0.0; }
     else if (part > 13.5) col = vec3(0.8);
-    vPartCol = col; vAcc = cAcc; vLoc = position; vPart = part; vPrint = prt * (1.0 - pon); vCloth = cloth;`;
+    vPartCol = col; vAcc = cAcc; vLoc = position; vPart = part; vPrint = prt * (1.0 - pon); vCloth = cloth;
+    vTop2 = unpackHex(aLook.x); vPat = aLook.y * (1.0 - pon);`;
   const body = `
     {
       vec3 p = transformed;
@@ -622,13 +763,15 @@ export function personMaterial(uniforms) {
         p.z *= 1.0 + (0.018 * sin(uTime * 1.7 + ph)) * exp(-pow((y - 1.27) / 0.12, 2.0));
         if (pon > 0.5 && part < 7.5) p.xz *= 1.12;
       }
+      // far mesh: the hair cap grows into an afro, a turban or a hat's crown
+      if (part > 11.5 && part < 12.5) { vec3 hc = vec3(0.0, ${(NECK_TOP + HEAD_UP).toFixed(3)}, 0.0); p = hc + (p - hc) * (1.0 + aLook.z * vec3(0.42, 0.3, 0.42)); }
       transformed = bodyXf(p, 1.0, yo);
     }
     transformed.x += sway * transformed.y;
     transformed.y -= drop;
     if (en < 0.5) transformed = vec3(0.0, 1.2, 0.0);`;
   const frag = {
-    decl: 'varying vec3 vPartCol; varying vec3 vAcc; varying vec3 vLoc; varying float vPart; varying float vPrint; varying float vCloth;',
+    decl: 'varying vec3 vPartCol; varying vec3 vAcc; varying vec3 vLoc; varying float vPart; varying float vPrint; varying float vCloth; varying vec3 vTop2; varying float vPat;',
     replace: [['bumpScale *', 'bumpScale * vCloth *']],
     body: `
       vec3 c = vPartCol;
@@ -652,6 +795,7 @@ export function personMaterial(uniforms) {
           c = mix(c, vAcc, clamp(side + yoke, 0.0, 1.0));
         }
       }
+      ${PATTERN_GLSL}
       #ifdef USE_BUMPMAP
         if (vCloth > 0.5) c *= 0.9 + 0.16 * texture2D(bumpMap, vBumpMapUv).r;
       #endif
@@ -723,7 +867,7 @@ export function headMaterial(uniforms) {
     pre: HEAD_PRE + '\n vSkin = unpackHex(aHead.x);',
     vertAfter: `#ifdef USE_MAP
       float cell = mod(aHead.y, 100.0);
-      vMapUv = (vMapUv + vec2(mod(cell, 4.0), 1.0 - floor(cell / 4.0))) * vec2(0.25, 0.5);
+      vMapUv = (vMapUv + vec2(mod(cell, 4.0), 3.0 - floor(cell / 4.0))) * 0.25;   // CROWDVAR: 4 x 4 atlas
       #endif`,
     frag: {
       uniforms: U,
@@ -739,10 +883,13 @@ export function headMaterial(uniforms) {
 }
 
 // Hair and hats ("wear"), one geometry per type, drawn over the head with the same transform. Types:
-//   hair 1 short, 2 long, 3 ponytail, 4 curly, 5 bun, 6 buzz cut; hats 11 cap, 12 beanie, 13 sun hat, 14 helmet,
-//   15 full-face helmet (visor). Per vertex: aShade (multiplies the instance colour; 0 = black visor) and aSway.
-export const HAIR = { SHORT: 1, LONG: 2, PONY: 3, CURLY: 4, BUN: 5, BUZZ: 6 };
-export const HAT = { CAP: 11, BEANIE: 12, SUN: 13, HELMET: 14, FULLFACE: 15 };
+//   hair 1 short, 2 long, 3 ponytail, 4 curly, 5 bun, 6 buzz cut, 7 afro, 8 braids; hats 11 cap, 12 beanie,
+//   13 sun hat, 14 helmet, 15 full-face helmet (visor), 16 bucket hat, 17 headscarf (covers the hair, frames the
+//   face, drapes to the shoulders), 18 turban (wrapped, gently peaked at the front). Per vertex: aShade
+//   (multiplies the instance colour; 0 = black visor) and aSway. Per instance (crowd fans): aWearVol 0..1 grows
+//   the piece round the head (fuller curls, a bigger afro), 0 = as modelled.
+export const HAIR = { SHORT: 1, LONG: 2, PONY: 3, CURLY: 4, BUN: 5, BUZZ: 6, AFRO: 7, BRAIDS: 8 };
+export const HAT = { CAP: 11, BEANIE: 12, SUN: 13, HELMET: 14, FULLFACE: 15, BUCKET: 16, SCARF: 17, TURBAN: 18 };
 // hairline height (unit y) round the head, by angle from the front
 const HAIRLINE = [[0, 0.56], [0.55, 0.5], [0.95, 0.28], [1.12, -0.05], [1.3, 0.1], [1.57, 0.32], [1.85, 0.12], [2.2, -0.2], [Math.PI, -0.5]];
 const lerpTab = (tab, a) => { a = Math.abs(a); for (let i = 1; i < tab.length; i++) if (a <= tab[i][0]) { const [a0, y0] = tab[i - 1], [a1, y1] = tab[i]; return y0 + (y1 - y0) * (a - a0) / (a1 - a0); } return tab[tab.length - 1][1]; };
@@ -841,6 +988,37 @@ export function wearGeometry(type, lod = 0) {
     const g = new THREE.LatheGeometry(prof.map(([r, y]) => V2(r, y)), full ? 16 : 8);
     g.scale(1, 1, 1.12).translate(0, 0.0, 0.004);
     P.push(wearTag(g, (x, y) => (y > 0.05 && y < 0.064 ? 0.45 : 1)));
+  } else if (type === 7) {
+    // afro: a full rounded volume standing off the scalp, a little flatter at the nape
+    P.push(wearTag(shell(full ? 22 : 8, full ? 9 : 4, (a, y, f) => 0.34 + 0.2 * Math.max(0, y) - 0.14 * f * f, { noise: full ? 0.05 : 0.02, line: (a) => lerpTab(HAIRLINE, a) - 0.1 }), (x, y, z) => 0.9 + 0.1 * Math.sin(x * 90) * Math.sin(y * 80 + z * 70)));
+  } else if (type === 8) {
+    // braids: close to the scalp, then a curtain of thin braids from the sides and back to the shoulders
+    P.push(wearTag(shell(U, V, (a, y, f) => 0.035 + 0.02 * Math.max(0, y), { noise: full ? 0.006 : 0 }), (x, y, z) => 0.85 + 0.15 * Math.abs(Math.sin(Math.atan2(x, -z) * 18))));
+    const nb = full ? 12 : 5, v = new THREE.Vector3();
+    for (let i = 0; i < nb; i++) {
+      const a = 1.15 + (i / (nb - 1)) * (Math.PI * 2 - 2.3);
+      v.set(Math.sin(a), 0.1, -Math.cos(a)); headPoint(v, false); v.multiplyScalar(1.06);
+      const len = 0.2 + 0.05 * ((i * 7) % 3);
+      const b = new THREE.CylinderGeometry(0.009, 0.007, len, full ? 4 : 3, full ? 3 : 1, true).translate(v.x * 1.05, v.y - len / 2, v.z * 1.05 + 0.01);
+      P.push(wearTag(b, 0.92, (y) => Math.max(0, -y) / 0.25));
+    }
+  } else if (type === 16) {
+    // bucket hat: soft crown and a short brim angled down all round
+    const prof = [[0.0, 0.128], [0.075, 0.126], [0.094, 0.1], [0.099, 0.045], [0.102, 0.03], [0.15, -0.012], [0.154, -0.02], [0.148, -0.018], [0.1, 0.024]].reverse();
+    const g = new THREE.LatheGeometry(prof.map(([r, y]) => V2(r, y)), full ? 14 : 7);
+    g.scale(1, 1, 1.1).translate(0, 0.0, 0.004);
+    P.push(wearTag(g, (x, y) => (y > 0.034 && y < 0.046 ? 0.7 : y < 0.03 ? 0.93 : 1)));
+  } else if (type === 17) {
+    // headscarf: over the crown and the sides of the face, under the chin, and down over the shoulders
+    const faceLine = (a) => { const t = Math.abs(a); return t < 0.62 ? 0.52 : t < 1.05 ? 0.52 - (t - 0.62) / 0.43 * 1.45 : -0.93; };
+    P.push(wearTag(shell(U, full ? 8 : 3, (a, y) => 0.08 + 0.03 * Math.max(0, y), { line: faceLine }), (x, y, z) => 0.92 + 0.08 * Math.sin(Math.atan2(x, -z) * 5 + y * 20)));
+    const drape = new THREE.LatheGeometry([[0.19, -0.27], [0.185, -0.24], [0.13, -0.17], [0.1, -0.11], [0.092, -0.07]].map(([r, y]) => V2(r, y)), full ? 14 : 7);
+    drape.scale(1, 1, 0.86).translate(0, 0, 0.012);
+    P.push(wearTag(drape, (x, y, z) => 0.88 + 0.12 * Math.sin(Math.atan2(x, -z) * 9), (y) => Math.max(0, -y - 0.12) * 3));
+  } else if (type === 18) {
+    // turban: wrapped cloth standing well off the crown, fuller at the top, a soft peak at the front, diagonal folds
+    P.push(wearTag(shell(full ? 20 : 8, full ? 8 : 3, (a, y) => 0.15 + 0.16 * Math.max(0, y) + 0.1 * Math.exp(-a * a / 0.25) * Math.max(0, y - 0.2), { line: (a) => 0.36 - 0.3 * Math.abs(a) / Math.PI }),
+      (x, y, z) => 0.82 + 0.18 * Math.abs(Math.sin(y * 38 + Math.atan2(x, -z) * 2.2))));
   } else if (type === 14 || type === 15) {
     // helmet shell (crew, open face with a visor strip on 15)
     const sh = new THREE.SphereGeometry(1, full ? 18 : 10, full ? 12 : 6, 0, Math.PI * 2, 0, Math.PI * (type === 15 ? 0.78 : 0.62));
@@ -854,9 +1032,10 @@ export function wearGeometry(type, lod = 0) {
 }
 export function wearMaterial(uniforms) {
   return animated(new THREE.MeshStandardMaterial({ roughness: 0.8 }), uniforms, `
+    transformed *= 1.0 + aWearVol * vec3(0.24, 0.14, 0.22);
     transformed.x += aSway * 0.025 * sin(uTime * 2.3 + ph);
     transformed.z += aSway * 0.02 * sin(uTime * 1.7 + ph * 2.0);` + HEAD_BODY, {
-    decl: HEAD_DECL + ' attribute float aWearCol; attribute float aShade; attribute float aSway; varying vec3 vWear;',
+    decl: HEAD_DECL + ' attribute float aWearCol; attribute float aWearVol; attribute float aShade; attribute float aSway; varying vec3 vWear;',
     pre: HEAD_PRE + '\n vWear = unpackHex(aWearCol) * aShade;',
     frag: { decl: 'varying vec3 vWear;', body: 'diffuseColor.rgb *= vWear;' },
   });
@@ -869,7 +1048,7 @@ export function hatMaterial(uniforms) { return wearMaterial(uniforms); }
 export function personAttributes(n) {
   const A = {
     aPhase: new Float32Array(n), aStyle: new Float32Array(n * 4), aMisc: new Float32Array(n * 4),
-    aCols: new Float32Array(n * 4), aArm: new Float32Array(n * 4), aBuild: new Float32Array(n * 4),
+    aCols: new Float32Array(n * 4), aArm: new Float32Array(n * 4), aBuild: new Float32Array(n * 4), aLook: new Float32Array(n * 4),
   };
   A.set = (k, o) => {
     A.aPhase[k] = o.phase ?? 0;
@@ -878,10 +1057,11 @@ export function personAttributes(n) {
     A.aCols.set([o.shirt ?? 0xffffff, o.pants ?? 0x2f4a7a, o.skin ?? SKIN[1], o.acc ?? 0xffffff], k * 4);
     A.aArm.set([o.armL ?? 0.1, o.armR ?? 0.1, packAng(o.axL ?? 0.05, o.ebL ?? 0.2, o.ayL ?? 0), packAng(o.axR ?? 0.05, o.ebR ?? 0.2, o.ayR ?? 0)], k * 4);
     A.aBuild.set([o.female ? 1 : 0, o.build ?? 0.3, o.hairCol ?? HAIR_COLS[1], o.shoes ?? 0x1b1b1d], k * 4);
+    A.aLook.set([o.top2 ?? 0, o.pattern ?? 0, o.capBulk ?? 0, o.sleeveless ? 1 : 0], k * 4);
   };
   A.attrs = () => {
     const out = {};
-    for (const [name, size] of [['aPhase', 1], ['aStyle', 4], ['aMisc', 4], ['aCols', 4], ['aArm', 4], ['aBuild', 4]]) {
+    for (const [name, size] of [['aPhase', 1], ['aStyle', 4], ['aMisc', 4], ['aCols', 4], ['aArm', 4], ['aBuild', 4], ['aLook', 4]]) {
       const attr = new THREE.InstancedBufferAttribute(A[name], size);
       if (name === 'aArm') attr.setUsage(THREE.DynamicDrawUsage);
       out[name] = attr;
@@ -927,11 +1107,11 @@ export function headSet(list) {
   const mAttr = new THREE.InstancedBufferAttribute(mat, 16), base = { aPhase: new THREE.InstancedBufferAttribute(ph, 1), aHead: new THREE.InstancedBufferAttribute(hd, 4) };
   // per wear type: subset arrays
   const types = new Map();
-  list.forEach((h, k) => { for (const [t, c] of [[h.hair, h.hairCol], [h.hat, h.hatCol]]) if (t) { if (!types.has(t)) types.set(t, []); types.get(t).push([k, c]); } });
+  list.forEach((h, k) => { for (const [t, c, v] of [[h.hair, h.hairCol, h.hairVol], [h.hat, h.hatCol, 0]]) if (t) { if (!types.has(t)) types.set(t, []); types.get(t).push([k, c, v || 0]); } });
   const wear = [...types].map(([t, items]) => {
-    const m = items.length, M = new Float32Array(m * 16), P = new Float32Array(m), H = new Float32Array(m * 4), C = new Float32Array(m);
-    items.forEach(([k, c], j) => { M.set(mat.subarray(k * 16, k * 16 + 16), j * 16); P[j] = ph[k]; H.set(hd.subarray(k * 4, k * 4 + 4), j * 4); C[j] = c; });
-    return { type: t, count: m, mAttr: new THREE.InstancedBufferAttribute(M, 16), inst: { aPhase: new THREE.InstancedBufferAttribute(P, 1), aHead: new THREE.InstancedBufferAttribute(H, 4), aWearCol: new THREE.InstancedBufferAttribute(C, 1) } };
+    const m = items.length, M = new Float32Array(m * 16), P = new Float32Array(m), H = new Float32Array(m * 4), C = new Float32Array(m), V = new Float32Array(m);
+    items.forEach(([k, c, v], j) => { M.set(mat.subarray(k * 16, k * 16 + 16), j * 16); P[j] = ph[k]; H.set(hd.subarray(k * 4, k * 4 + 4), j * 4); C[j] = c; V[j] = v; });
+    return { type: t, count: m, mAttr: new THREE.InstancedBufferAttribute(M, 16), inst: { aPhase: new THREE.InstancedBufferAttribute(P, 1), aHead: new THREE.InstancedBufferAttribute(H, 4), aWearCol: new THREE.InstancedBufferAttribute(C, 1), aWearVol: new THREE.InstancedBufferAttribute(V, 1) } };
   });
   return {
     count: n,
@@ -966,69 +1146,153 @@ const LOD_DIST = { high: [42, 125], medium: [8, 20], low: [-1, 26] };
 const CELL = 36;
 
 // spots: [{x, y, z, yaw}] where yaw turns the fan to face the track (local -z faces the track).
-// opts.climate: 'cold' | 'cool' | 'mild' | 'hot' (defaults from the theme of the sky built last).
+// opts.climate: 'cold' | 'cool' | 'mild' | 'hot' (defaults from opts.region, else the theme of the sky built last).
+// opts.region: the circuit's theme key (REGION: dress, headwear and hair by place); opts.teamAccents: the
+// accent colour of each team in extraColors (team jerseys, caps, scarves and flags).
 export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
   const lvl = quality().level;
   const uniforms = { uTime: { value: 0 }, uExcite: { value: 0.25 }, uRain: { value: RAIN }, uCalm: { value: 0 } };
   const keep = lvl === 'low' ? 0.2 : lvl === 'medium' ? 0.6 : 1;   // PERF: Low 0.3 -> 0.2 (triangle budget)
   if (keep < 1) spots = spots.filter(() => Math.random() < keep);
   const theme = SKY_SHARED.theme;
-  const climate = opts.climate || (theme ? (theme.backdrop?.snow ? 'cold' : theme.trees?.kind === 'round' && theme.backdrop?.kind === 'hills' ? 'cool'
+  const region = REGION[opts.region] || REGION_DEFAULT;
+  const climate = opts.climate || (REGION[opts.region] ? region.climate : null) || (theme ? (theme.backdrop?.snow ? 'cold' : theme.trees?.kind === 'round' && theme.backdrop?.kind === 'hills' ? 'cool'
     : ['palm', 'eucalypt', 'banyan'].includes(theme.trees?.kind) ? 'hot' : 'mild') : 'mild');
   const cold = climate === 'cold' ? 1 : climate === 'cool' ? 0.6 : climate === 'hot' ? 0 : 0.3;
   const night = theme && theme.floodlights ? 1 : 0;
   const sunny = (1 - cold) * (1 - night);
+  // skin: a lean toward the local population, never exclusive (every crowd is an international mix)
+  const pickSkin = () => (Math.random() < region.local ? SKIN[pick(region.skin)] : pick(SKIN));
+  const pickHairCol = (age, coily) => {
+    if (age === 3 && Math.random() < 0.6) return pick(HAIR_COLS.slice(9));
+    if (age >= 1 && age <= 2 && Math.random() < 0.03) return pick(DYED);
+    const fair = region.hair === 'fair' ? 0.55 : region.hair === 'mixed' ? 0.25 : 0.05;
+    if (!coily && Math.random() < fair) return pick(HAIR_COLS.slice(4, 9));
+    return pick(HAIR_COLS.slice(0, region.hair === 'dark' || coily ? 4 : 6));
+  };
   const merch = TEAMS.map((t) => t.slice());
-  for (const c of extraColors) if (!merch.some((t) => t[0] === c)) merch.push([c, 0xf4f4f4]);
+  // CROWDVAR: the field's own teams (main, accent), so jerseys, caps, scarves and flags match the cars
+  extraColors.forEach((c, i) => { const a = opts.teamAccents?.[i]; if (!merch.some((t) => t[0] === c)) merch.push([c, a ?? 0xf4f4f4]); else if (a != null) merch.find((t) => t[0] === c)[1] = a; });
+  const fieldTeams = extraColors.length ? merch.filter((t) => extraColors.includes(t[0])) : merch;
   const shirts = SHIRTS.concat(extraColors);
+  const palette = shirts.concat(region.cols, region.cols);
 
   // ---- who is who ----
   const people = [];   // { base, yaw, sx, sy, o (body attrs), head (head attrs) }
+  const roster = [];   // CROWDVAR: one entry per fan in spot order (tests, and the no-identical-neighbours rule)
   const flagged = [], umbrellas = [], phones = [];
   const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), off = new THREE.Vector3(), hand = new THREE.Vector3();
-  const addPerson = (base, yaw, { child = false, female = Math.random() < 0.42, seated = 0, inStand = false, flag = false, parent = null } = {}) => {
+  let prevSig = '';
+  const addPerson = (base, yaw, { child = false, female = Math.random() < 0.44, seated = 0, inStand = false, flag = false, parent = null, team = null, fence = false } = {}) => {
     const phase = parent ? parent.o.phase : Math.random() * 6.283;
-    const sy = child ? (parent ? rnd(0.5, 0.58) : rnd(0.56, 0.78)) : female ? rnd(0.9, 1.0) : rnd(0.95, 1.08);
-    const build = child ? rnd(0, 0.3) : Math.random() ** 1.6;
-    const sx = sy * (1 + build * 0.12) * rnd(0.97, 1.03);
-    const skin = parent && Math.random() < 0.8 ? parent.o.skin : pick(SKIN);
+    // age and height: children, teenagers, adults (a normal spread, women a little shorter on average), elders
+    const age = child ? 0 : Math.random() < 0.09 ? 1 : Math.random() < 0.17 ? 3 : 2;
+    const sy = child ? (parent ? rnd(0.5, 0.58) : rnd(0.56, 0.78)) : age === 1 ? rnd(0.8, 0.93)
+      : Math.max(0.87, Math.min(1.14, gauss(female ? 0.955 : 1.015, 0.042) - (age === 3 ? 0.015 : 0)));
+    const build = child ? rnd(0, 0.3) : age === 1 ? rnd(0, 0.35) : Math.random() ** 1.3;
+    const sx = sy * (0.93 + build * 0.2) * rnd(0.97, 1.03);
+    const skin = parent && Math.random() < 0.8 ? parent.o.skin : pickSkin();
     let variant = 0;
     if (Math.random() < 0.08 + 0.35 * cold) variant |= 1;
     else if (Math.random() < 0.08 + 0.3 * cold) variant |= 2;
     if (Math.random() < 0.06 + 0.3 * cold) variant |= 4;
-    const team = Math.random() < 0.3 ? pick(merch) : null;
-    let shirt = team ? team[0] : variant & 1 && Math.random() < 0.6 ? pick(JACKETS) : pick(shirts);
+    if (!team && !child && !parent && Math.random() < 0.3) team = pick(fieldTeams.length && Math.random() < 0.8 ? fieldTeams : merch);
+    const wearTeam = team && Math.random() < (child ? 0.6 : 0.85) ? team : null;
+    // the top: a colour, a pattern and a second colour (team fans: merch, jersey or a plain team tee)
+    let shirt = pick(palette), top2 = pick(palette), pattern = wpick(region.pats), print = 0, sleeveless = false;
+    if (Math.random() < 0.42) pattern = 0;
+    if (variant & 1 && Math.random() < 0.6) shirt = pick(JACKETS);
+    if (wearTeam) {
+      shirt = wearTeam[0]; top2 = wearTeam[1];
+      const r = Math.random();
+      pattern = r < 0.4 ? PATTERN.JERSEY : r < 0.55 ? PATTERN.RAGLAN : r < 0.65 ? PATTERN.GRAPHIC : 0;
+      if (!pattern && !(variant & 1)) print = 1;
+    } else if (!child && region.tunicWhite && !female && Math.random() < region.tunicWhite) {
+      shirt = pick([0xf4f1ea, 0xeeeae0, 0xe9e4d8]); top2 = 0xd8d0bc; pattern = PATTERN.KURTA;
+    }
+    if (pattern === PATTERN.KURTA && child) pattern = 0;
+    for (let t = 0; t < 4 && (top2 === shirt || colDist(top2, shirt) < 0.18); t++) top2 = pick(palette.concat([0xf4f4f4, 0x1b1b1b]));
+    if (!wearTeam && region.singlet && !(variant & 3) && Math.random() < region.singlet * (1 - cold)) sleeveless = true;
     const waveSide = Math.random() < 0.5 ? -1 : 1;
     const umb = !flag && !parent && Math.random() < (inStand ? 0.12 : 0.4);
-    let pose = flag ? 2 : parent ? 3 : pick([0, 0, 1, 1, 6, 6, 6, 7, 8]);
-    if (pose === 7 && (child || umb)) pose = 6;
+    // what they do: wave, clap, fold arms, film, rest their hands on their hips or behind the back, hold a
+    // drink, point at the cars
+    let pose = flag ? 2 : parent ? 3 : child ? pick([0, 1, 1, 6, 6]) : pick(fence ? POSES_FENCE : seated ? POSES_SEATED : POSES_STAND);
+    if (umb && pose >= 7) pose = 6;
     if (pose === 8 && night === 0 && Math.random() < 0.5) pose = 6;
-    const hairCol = child ? pick(HAIR_COLS.slice(0, 8)) : Math.random() < 0.12 && !female ? pick(HAIR_COLS.slice(9)) : pick(HAIR_COLS.slice(0, 9));
-    const o = {
-      phase, pose, waveSide, seated: umb && seated ? 2 : seated, skin, shirt, variant, female, build, hairCol,
-      pants: female && Math.random() < 0.3 ? pick([0x22324f, 0x1e1e22, 0x6b5a48, 0xe9e4d8, 0x9b3a48]) : pick(PANTS),
-      acc: team ? team[1] : variant & 4 ? pick(FLAG_COLS.concat(extraColors)) : pick([0xf4f4f4, 0xd8d8d8, 0x222222, 0x3a5a80]),
-      print: team && !(variant & 1) ? 1 : 0,
-      longSleeves: (variant & 3) || Math.random() < 0.12 + 0.5 * cold, shorts: !(variant & 3) && Math.random() < 0.35 * (1 - cold) + (child ? 0.2 : 0),
-      umbrella: umb ? rnd(0.12, 0.85) : 9, poncho: !umb && Math.random() < 0.3 ? rnd(0.2, 0.95) : 9,
-      exciteAt: parent ? 0.2 : rnd(0.3, 0.85), shoes: pick(SHOES),
-    };
-    if (variant & 1 && team) o.acc = team[1];
-    // head: face, hair, hat
-    const hs = child ? Math.min(0.9, sy * 1.45) : sy * rnd(0.96, 1.03) * (female ? 0.97 : 1);
-    const cell = child ? FACE.CHILD : female ? (Math.random() < 0.3 * sunny ? FACE.SUN_W : pick(FACE.WOMAN)) : (Math.random() < 0.3 * sunny ? FACE.SUN_M : pick(FACE.MAN));
-    let hair = female ? pick([2, 2, 3, 3, 5, 4, 1]) : pick([1, 1, 1, 6, 6, 4, 0, 2]);
-    if (!female && cell === 2 && Math.random() < 0.5) hair = 0;
-    const r = Math.random();
+    let rest = null;
+    if (pose === 9) {
+      rest = pick(seated ? ['drink', 'drink', 'point'] : ['akimbo', 'akimbo', 'behind', 'drink', 'drink', 'point']);
+      if (rest === 'drink') variant |= 8;
+    }
+    // hair: style by texture (straight / wavy, or coily: afros, braids, close crops), colour by region and age
+    const coily = Math.random() < region.coily;
+    let hair = female ? (coily ? pick([7, 8, 8, 4, 3, 5]) : pick([2, 2, 3, 3, 5, 4, 1, 2])) : (coily ? pick([6, 6, 7, 4, 8, 0, 6]) : pick([1, 1, 1, 6, 6, 4, 0, 2]));
+    if (child && hair === 0) hair = coily ? 4 : 1;
+    const hairCol = pickHairCol(age, coily);
+    // face: children, elders, glasses, sunglasses in the sun, beards and moustaches
+    let cell;
+    if (child) cell = pick([FACE.CHILD, FACE.CHILD2]);
+    else if (female) cell = age === 3 && Math.random() < 0.6 ? FACE.ELDER_W : Math.random() < 0.1 ? FACE.GLASSES_W : Math.random() < 0.3 * sunny ? FACE.SUN_W : pick([3, 4, 15]);
+    else cell = age === 3 ? pick([2, 11, FACE.GLASSES_M]) : Math.random() < 0.1 ? FACE.GLASSES_M : Math.random() < 0.3 * sunny ? FACE.SUN_M : pick([0, 0, 1, 10, 14]);
+    if (!female && (cell === 2 || cell === 11) && Math.random() < 0.5) hair = 0;
+    // headwear: by climate and region
     let hat = 0, hatCol = 0;
-    if (r < 0.22 * cold) hat = 12; else if (r < 0.22 * cold + 0.2) hat = 11; else if (r < 0.22 * cold + 0.2 + 0.1 * sunny) hat = 13;
-    if (hat === 11 && hair === 4) hat = 0;
-    if (hat) hatCol = hat === 11 && team ? team[0] : hat === 13 ? pick([0xe9dfc8, 0xc2b28f, 0xf4f4f4, 0x2b2f36]) : Math.random() < 0.5 ? shirt : pick(shirts.concat(JACKETS));
-    if (hat === 12 && (hair === 2 || hair === 4)) hair = hair === 2 ? 2 : 1;
-    const p = { base, yaw, sx, sy, hs, o, head: { skin, cell, seated: o.seated, ratio: sy / hs, exciteAt: o.exciteAt, phase, hair, hairCol, hat, hatCol } };
+    const Hh = region.hats;
+    if (!child && female && Math.random() < (Hh.scarf || 0)) hat = HAT.SCARF;
+    else if (!child && !female && Math.random() < (Hh.turban || 0)) hat = HAT.TURBAN;
+    else {
+      let r = Math.random();
+      for (const [k, t] of [['cap', 11], ['beanie', 12], ['sun', 13], ['bucket', 16]]) {
+        const pr = (Hh[k] || 0) * (k === 'sun' ? sunny : 1) * (child && k === 'beanie' ? 1.5 : 1);
+        if (r < pr) { hat = t; break; }
+        r -= pr;
+      }
+    }
+    if ((hat === 11 || hat === 16) && hair === 7) hat = 0;
+    if (hat === 17 || hat === 18) hair = 0;
+    if (hat === 12 && hair === 7) hair = 4;
+    if (hat) hatCol = hat === 11 && wearTeam ? wearTeam[Math.random() < 0.7 ? 0 : 1] : hat === 13 ? pick([0xe9dfc8, 0xc2b28f, 0xf4f4f4, 0x2b2f36, 0x8a6a3a])
+      : hat === 17 ? pick(region.scarves || SCARVES) : hat === 18 ? pick(region.turbans || TURBANS) : hat === 16 ? pick(shirts.concat([0xc2b28f, 0x6b8f71, 0x1e1e22, 0xe9dfc8]))
+        : Math.random() < 0.5 ? shirt : pick(palette.concat(JACKETS));
+    // Low: fold the rarer new pieces into close relatives, so a crowd cell near the camera adds few draw calls
+    if (lvl === 'low') { if (hair === 8) hair = 2; if (hat === 16) hat = 13; }
+    const hairVol = hair === 7 ? rnd(0.1, 1) : hair === 4 ? rnd(0, 0.7) : hair === 2 || hair === 8 ? rnd(0, 0.35) : rnd(0, 0.15);
+    // what tops the head on the far mesh: the hat or scarf, the hair, or the scalp
+    const topCol = hat ? hatCol : hair ? hairCol : skin;
+    const capBulk = hat === 18 ? 0.75 : hat === 13 || hat === 16 ? 0.35 : hat === 17 ? 0.2 : hair === 7 ? 0.55 + 0.45 * hairVol : hair === 4 ? 0.25 + 0.3 * hairVol : 0;
+    let pants = female && Math.random() < 0.3 ? pick([0x22324f, 0x1e1e22, 0x6b5a48, 0xe9e4d8, 0x9b3a48]) : pick(PANTS);
+    if (pattern === PATTERN.KURTA && region.tunicWhite && shirt >= 0xd0d0d0) pants = shirt;
+    for (let t = 0; t < 4 && colDist(pants, shirt) < 0.12 && pants !== shirt; t++) pants = pick(PANTS);
+    if (colDist(pants, shirt) < 0.12 && !(pattern === PATTERN.KURTA)) pants = colLum(shirt) > 0.45 ? 0x22324f : 0xc2b28f;
+    const o = {
+      phase, pose, waveSide, seated: umb && seated ? 2 : seated, skin, shirt, variant, female, build, hairCol: topCol,
+      pants, top2, pattern, capBulk, sleeveless,
+      acc: wearTeam ? wearTeam[variant & 4 && Math.random() < 0.6 ? 0 : 1] : variant & 4 ? pick(FLAG_COLS.concat(extraColors)) : pick([0xf4f4f4, 0xd8d8d8, 0x222222, 0x3a5a80]),
+      print,
+      longSleeves: (variant & 3) || pattern === PATTERN.KURTA || Math.random() < 0.12 + 0.5 * cold, shorts: !(variant & 3) && pattern !== PATTERN.KURTA && Math.random() < 0.35 * (1 - cold) + (child ? 0.2 : 0),
+      umbrella: umb ? rnd(0.12, 0.85) : 9, poncho: !umb && Math.random() < 0.3 ? rnd(0.2, 0.95) : 9,
+      exciteAt: parent ? 0.2 : rnd(0.25, 0.9), shoes: pick(SHOES),
+    };
+    if (o.longSleeves) o.sleeveless = false;
+    if (rest) {
+      const R = REST[rest], L = R[0], Rr = R[1];
+      Object.assign(o, { armL: L[0], axL: L[1], ebL: L[2], ayL: L[3], armR: Rr[0], axR: Rr[1], ebR: Rr[2], ayR: Rr[3] });
+    }
+    // head: a little wider or narrower, longer or rounder, one to the next
+    const hs = child ? Math.min(0.9, sy * 1.45) : sy * rnd(0.94, 1.05) * (female ? 0.97 : 1);
+    const hw = rnd(0.93, 1.07), hh = rnd(0.95, 1.05);
+    const p = { base, yaw, sx, sy, hs, hw, hh, o, head: { skin, cell, seated: o.seated, ratio: sy / (hs * hh), exciteAt: o.exciteAt, phase, hair, hairCol, hairVol, hat, hatCol } };
+    // no two neighbours alike: if this fan matches the last one, change the top
+    const sigOf = () => `${o.shirt}|${o.pattern}|${o.top2}|${hair}|${hat}|${hatCol}|${o.pose}|${skin}`;
+    let sig = sigOf();
+    for (let t = 0; t < 6 && sig === prevSig; t++) { o.shirt = pick(palette.filter((c) => c !== o.shirt)); o.pattern = t % 2 ? wpick(region.pats) : o.pattern; o.print = 0; sig = sigOf(); }
+    prevSig = sig;
     people.push(p);
+    roster.push({ sig, sy, build, hair, hat, pattern: o.pattern, pose, shirt: o.shirt, pants: o.pants, top2: o.top2, skin, cell, hw, hh, hairVol,
+      team: wearTeam ? merch.indexOf(wearTeam) : -1, stand: inStand, child: !!child, seated: o.seated });
     q.setFromAxisAngle(up, yaw);
-    if (flag) flagged.push({ yaw, base: base.clone(), sx, sy, side: waveSide, phase });
+    if (flag) flagged.push({ yaw, base: base.clone(), sx, sy, side: waveSide, phase, col: team ? team[Math.random() < 0.75 ? 0 : 1] : null });
     if (umb) umbrellas.push({ yaw, base: base.clone(), sx, sy, side: waveSide, phase, thr: o.umbrella, seated: !!o.seated });
     if (lvl !== 'low' && (pose === 8 || (!flag && Math.random() < 0.08))) {
       // a phone held up in front of the face, toward the track
@@ -1038,13 +1302,18 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
     return p;
   };
   const tmp = new THREE.Vector3();
+  // groups of friends in the stands and along the fences, most of them in one team's colours
+  let group = 0, groupTeam = null;
   for (const s of spots) {
     const inStand = s.y > 0.5;
+    if (group <= 0 && Math.random() < 0.1) { group = 3 + Math.floor(Math.random() * 7); groupTeam = pick(fieldTeams.length ? fieldTeams : merch); }
+    const team = group > 0 && Math.random() < 0.8 ? groupTeam : null;
+    group--;
     const flag = Math.random() < 0.22;
     const yaw = s.yaw + rnd(-0.2, 0.2);
     const base = new THREE.Vector3(s.x, s.y, s.z);
     const isChild = Math.random() < 0.07;
-    const p = addPerson(base, yaw, { flag: flag && !isChild, inStand, child: isChild, seated: inStand && !flag && Math.random() < 0.4 ? SEAT_ADULT : 0 });
+    const p = addPerson(base, yaw, { flag: flag && !isChild, inStand, fence: !inStand, child: isChild, team, seated: inStand && !flag && Math.random() < 0.4 ? SEAT_ADULT : 0 });
     if (!inStand && !flag && !isChild && Math.random() < 0.05) {
       // a child on the parent's shoulders, legs either side of the parent's head
       q.setFromAxisAngle(up, yaw);
@@ -1089,7 +1358,7 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
       for (const h of [a, best]) {
         const innerR = h === a ? bRight : !bRight;
         const I = BANNER_ARMS.inner, O = BANNER_ARMS.outer, R = innerR ? I : O, L = innerR ? O : I;
-        Object.assign(h.o, { seated: 0, pose: 4, armL: L[0], axL: L[1], ebL: L[2], ayL: L[3], armR: R[0], axR: R[1], ebR: R[2], ayR: R[3] });
+        Object.assign(h.o, { seated: 0, pose: 4, variant: h.o.variant & ~8, armL: L[0], axL: L[1], ebL: L[2], ayL: L[3], armR: R[0], axR: R[1], ebR: R[2], ayR: R[3] });
         h.head.seated = 0; h.o.phase = h.head.phase = a.o.phase;
       }
       banners.push({ a, b: best, kind: Math.floor(Math.random() * BANNERS.length) });
@@ -1115,9 +1384,9 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
       A.set(k, p.o);
       q.setFromAxisAngle(up, p.yaw);
       m4.compose(p.base, q, sv.set(p.sx, p.sy, p.sx)).toArray(M, k * 16);
-      off.set(0, NECK_TOP * p.sy + HEAD_UP * p.hs, 0);
+      off.set(0, NECK_TOP * p.sy + HEAD_UP * p.hs * p.hh, 0);
       pv.copy(p.base).add(off);
-      heads.push({ ...p.head, m: new THREE.Matrix4().compose(pv, q, sv.set(p.hs, p.hs, p.hs)) });
+      heads.push({ ...p.head, m: new THREE.Matrix4().compose(pv, q, sv.set(p.hs * p.hw, p.hs * p.hh, p.hs * (0.5 + 0.5 * p.hw))) });
       center.add(p.base);
     });
     center.multiplyScalar(1 / n);
@@ -1157,7 +1426,7 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
     poles.setMatrixAt(j, m4); polePhase[j] = f.phase;
     if (f.side < 0) m4.compose(p, q.clone().multiply(qf), sv);
     cloths.setMatrixAt(j, m4);
-    cloths.setColorAt(j, col.setHex(pick(FLAG_COLS.concat(extraColors))));
+    cloths.setColorAt(j, col.setHex(f.col ?? pick(FLAG_COLS.concat(extraColors))));
     clothPhase[j] = f.phase; clothKind[j] = Math.floor(Math.random() * 4);
   });
   cloths.geometry.setAttribute('aKind', new THREE.InstancedBufferAttribute(clothKind, 1));
@@ -1247,7 +1516,7 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
 
   const crowd = {
     count: N,
-    meshes, phones: phoneMesh, cells,
+    meshes, phones: phoneMesh, cells, roster, region: REGION[opts.region] ? opts.region : null,
     update(dt, excite) {
       uniforms.uTime.value += dt;
       uniforms.uExcite.value += (excite - uniforms.uExcite.value) * Math.min(1, dt * 3);
