@@ -31,9 +31,9 @@ export const parseAssist = (v) => (v === 'full' || v === 'light' || v === 'off' 
 const profiles = new WeakMap();
 export function gripOf(T, S = P) {
   const wet = T.wet > 0 ? 1 - (S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27)) * 1.12 * T.wet * (1 - 0.6 * (T.lineDry || 0)) : 1;
-  return wet * (T.mu > 0 ? T.mu : 1);
+  return wet * (typeof T.mu === 'number' && T.mu > 0 ? T.mu : 1);   // a per-sample T.mu (ice) is applied in profileFor
 }
-export const gravityOf = (T) => (T.gF > 0 ? T.gF : T.g > 0 ? T.g / 9.81 : 1);
+export const gravityOf = (T) => (T.gravity > 0 ? T.gravity : T.gF > 0 ? T.gF : T.g > 0 ? T.g / 9.81 : 1);   // T.gravity: space circuits
 export function profileFor(T, S = P) {
   const grip = Math.round(gripOf(T, S) * 50) / 50, gF = Math.round(gravityOf(T) * 50) / 50;
   let m = profiles.get(T);
@@ -41,16 +41,16 @@ export function profileFor(T, S = P) {
   const key = `${S.KIND || 'car'}|${grip}|${gF}`;
   let vm = m.get(key);
   if (vm) return vm;
-  const n = T.n, mu = S.MU * 0.96 * grip, G = S.G * gF;
+  const n = T.n, mu = S.MU * 0.96 * grip, G = S.G * gF, sm = Array.isArray(T.mu) || ArrayBuffer.isView(T.mu) ? T.mu : null;   // sm: polished ice
   vm = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    const den = Math.abs(T.curvS[i]) * 0.9 - mu * S.DF;
-    vm[i] = den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * G) / den));
+    const mi = sm ? mu * sm[i] : mu, den = Math.abs(T.curvS[i]) * 0.9 - mi * S.DF;
+    vm[i] = den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mi * G) / den));
   }
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
-      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * grip * gF * (S.AI_BRAKE ?? 0.8) * T.ds;
+      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * grip * (sm ? sm[j] : 1) * gF * (S.AI_BRAKE ?? 0.8) * T.ds;
       if (vm[i] ** 2 > v2) vm[i] = Math.sqrt(v2);
     }
   }

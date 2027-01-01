@@ -143,7 +143,9 @@ export function tyreStep(c, T, dt, io) {
   const Y = TYRE, K = tyreKind(ty.kind), n = ty.n;
   const sp = io.sp, spk = sp / 40;
   // load: lower gravity (space circuits) and slicker surfaces put less energy into the rubber
-  const load = clamp((T && T.gF) ?? 1, 0.1, 2) * clamp((T && T.mu) ?? 1, 0.1, 1.5);
+  // T.gravity (space circuits) is a number; T.mu is a per-sample array (polished ice), read at the car's sample
+  const g = T ? (T.gravity ?? T.gF ?? 1) : 1, m = T && T.mu ? (typeof T.mu === 'number' ? T.mu : T.mu[c.idx] ?? 1) : 1;
+  const load = clamp(g, 0.1, 2) * clamp(m, 0.1, 1.5);
   const lock = io.lock > Y.LOCK_ON ? io.lock : 0;
   ty.lock = lock;
   if (lock) ty.lockSecs += dt;
