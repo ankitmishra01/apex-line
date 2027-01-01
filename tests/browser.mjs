@@ -91,6 +91,11 @@ check(await waitFor(`__apex.quali && __apex.quali.phase === 'table'`, 150), 'qua
   check(slot === q.slots[11], `you start where you qualified (grid position ${slot + 1}, qualified ${q.slots[11] + 1})`);
   const boxes = await ev(`__apex.cars.map((c) => c.box).join()`);
   check(boxes === '0,1,2,3,4,5,6,7,8,9,10,11', 'pit boxes stay with the teams, not the grid slots');
+  // The short-cut lap puts you on pole; the driving checks below steer hard across the grid, so run the race
+  // itself from the back as before (Start: Back of grid).
+  await ev(`__apex.setGrid('back')`); await ev('__apex.start(1)');
+  check(await waitFor(`__apex.state === 'countdown' && __apex.cars.length === 12`, 10) &&
+    (await ev(`(() => { const L = __apex.T.L, pr = (c) => c.laps * L + c.s; return [...__apex.cars].sort((a, b) => pr(b) - pr(a)).indexOf(__apex.player); })()`)) === 11, 'Back of grid: you start last');
 }
 // Human driving: hold throttle from the start.
 check(await waitFor(`__apex.state === 'race'`, 20), 'start lights go out and the race begins');
