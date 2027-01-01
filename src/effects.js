@@ -223,6 +223,21 @@ const FX_LEVEL = {
 const GRAVEL_DUST = C(0xcdb894), RUBBER_DUST = C(0x5a5650);
 
 // ---------- instanced debris ----------
+// A flat, jagged piece of broken composite: polygon [[x, z]] extruded t thick, lying in the X/Z plane.
+function shardGeo(pts, t) {
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, z))), { depth: t, bevelEnabled: false });
+  g.rotateX(Math.PI / 2); g.translate(0, t / 2, 0);
+  return g;
+}
+// A broken-off wing element: a cambered aerofoil section 0.45 m chord, 1.7 m span (along Z), one end snapped.
+function wingGeo() {
+  const sh = new THREE.Shape(), N = 6;
+  for (let k = 0; k <= N; k++) { const t = k / N, x = 0.225 - 0.45 * t; const y = 0.035 * Math.sin(Math.PI * Math.sqrt(t)) + 0.01; if (k) sh.lineTo(x, y); else sh.moveTo(x, y); }
+  for (let k = N; k >= 0; k--) { const t = k / N, x = 0.225 - 0.45 * t; sh.lineTo(x, -0.025 * Math.sin(Math.PI * t)); }
+  const g = new THREE.ExtrudeGeometry(sh, { depth: 1.7, bevelEnabled: false });
+  g.translate(0, 0, -0.85);
+  return g;
+}
 // One InstancedMesh per shard shape, all sharing one material (per-instance colour). Fixed ring buffer:
 // spawning overwrites the oldest piece. Pieces fly, bounce (e 0.3), slide to rest, then sink away after 6-10 s.
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _col = new THREE.Color();
@@ -385,8 +400,11 @@ export class Effects {
     this.dirt = theme.ground.startsWith('#c') || theme.ground.startsWith('#b') ? DUST : GRASS;
     // debris: shards (carbon chips, endplates) and big parts (wing, wheel); one shared material
     this.debrisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0.15 });
-    const chip = new THREE.BoxGeometry(0.34, 0.05, 0.24), plate = new THREE.BoxGeometry(0.05, 0.32, 0.5);
-    const wing = new THREE.BoxGeometry(0.45, 0.07, 1.7), wheel = new THREE.CylinderGeometry(0.33, 0.33, 0.32, 14);
+    // VFX: jagged carbon shards and a broken endplate instead of boxes; the wing is an aerofoil section
+    const chip = shardGeo([[0.17, 0.02], [0.07, 0.12], [-0.04, 0.09], [-0.17, 0.11], [-0.12, -0.02], [-0.16, -0.12], [0.02, -0.08], [0.11, -0.12]], 0.03);
+    const plate = shardGeo([[0.25, 0.16], [-0.2, 0.16], [-0.25, 0.02], [-0.14, -0.05], [-0.22, -0.16], [0.08, -0.16], [0.02, -0.06], [0.25, -0.1]], 0.025);
+    plate.rotateX(Math.PI / 2); plate.rotateY(Math.PI / 2);   // stands on edge like the old plate (0.05 x 0.32 x 0.5)
+    const wing = wingGeo(), wheel = new THREE.CylinderGeometry(0.33, 0.33, 0.32, 14);
     wheel.rotateX(Math.PI / 2);
     const nChip = Math.max(4, Math.round(L.shards * 0.75));
     this.debris = {
