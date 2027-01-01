@@ -99,7 +99,7 @@ const roomBeside = (T, ahead, sd) => (sd > 0 ? T.hw - 1.6 - ahead.lat : ahead.la
 export function createAssist(scene, T, opts = {}) {
   const hud = opts.hud || null;
   const turnOf = turnTable(T);
-  let level = 'off', group = null, ribbon = null, chev = null, apex = null, pos = null, col = null;
+  let level = 'off', group = null, ribbon = null, chev = null, board = null, apex = null, pos = null, col = null;
   const st = {
     level: 'off', colour: 0, colourName: 'green', brakeIn: null, brakeLen: null, target: null, turn: 0,
     overtake: null, fire: false, hint: null, brakeHelp: 0,
@@ -143,21 +143,40 @@ export function createAssist(scene, T, opts = {}) {
     chev = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, depthWrite: false, toneMapped: false,
       side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
     chev.renderOrder = 4; chev.visible = false;
+    // brake board: an upright red board with white bars at the track edge, facing the driver (reads from far away,
+    // where flat road markings shrink to nothing). Local +x along the track, +y up, +z to the right.
+    const bp = [], bc = [], bi = [];
+    const quad = (x, y0, y1, z0, z1, c) => {
+      const b = bp.length / 3;
+      bp.push(x, y0, z0, x, y0, z1, x, y1, z0, x, y1, z1);
+      for (let k = 0; k < 4; k++) bc.push(c[0], c[1], c[2]);
+      bi.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    };
+    const RED = [1, 0.16, 0.12], WHITE = [1, 1, 1], GREY = [0.35, 0.37, 0.4];
+    quad(0.02, 0, 1.0, -0.07, 0.07, GREY);
+    quad(0, 0.95, 2.75, -0.85, 0.85, RED);
+    for (const y of [1.35, 1.8, 2.25]) quad(-0.02, y, y + 0.2, -0.62, 0.62, WHITE);
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
+    bg.setAttribute('color', new THREE.Float32BufferAttribute(bc, 3));
+    bg.setIndex(bi);
+    board = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }));
+    board.visible = false;
     // apex: an amber dot on the line
     const ag = new THREE.CircleGeometry(0.65, 20); ag.rotateX(-Math.PI / 2);
     apex = new THREE.Mesh(ag, new THREE.MeshBasicMaterial({ color: 0xffb21f, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false,
       polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
     apex.renderOrder = 4; apex.visible = false;
-    for (const m of [ribbon, chev, apex]) { m.userData.assist = true; m.castShadow = m.receiveShadow = false; group.add(m); }
+    for (const m of [ribbon, chev, board, apex]) { m.userData.assist = true; m.castShadow = m.receiveShadow = false; group.add(m); }
     group.visible = false;
     scene.add(group);
   }
   function clear() {
     if (group) {
       scene.remove(group);
-      for (const m of [ribbon, chev, apex]) { m.geometry.dispose(); m.material.dispose(); }
+      for (const m of [ribbon, chev, board, apex]) { m.geometry.dispose(); m.material.dispose(); }
     }
-    group = ribbon = chev = apex = pos = col = null;
+    group = ribbon = chev = board = apex = pos = col = null;
     showHint(null, 0, true);
   }
   function hide() {
@@ -266,11 +285,12 @@ export function createAssist(scene, T, opts = {}) {
       }
       if (alpha <= 0.01) continue;
       const la = T.line[a], lb = T.line[b];
+      const wa = w * Math.min(2.6, 1 + d / 90), wb = w * Math.min(2.6, 1 + (d + T.ds) / 90);   // wider far away: still readable at a grazing angle
       const o = q * 12;
-      pos[o] = T.px[a] + T.nx[a] * (la - w); pos[o + 1] = y; pos[o + 2] = T.pz[a] + T.nz[a] * (la - w);
-      pos[o + 3] = T.px[a] + T.nx[a] * (la + w); pos[o + 4] = y; pos[o + 5] = T.pz[a] + T.nz[a] * (la + w);
-      pos[o + 6] = T.px[b] + T.nx[b] * (lb - w); pos[o + 7] = y; pos[o + 8] = T.pz[b] + T.nz[b] * (lb - w);
-      pos[o + 9] = T.px[b] + T.nx[b] * (lb + w); pos[o + 10] = y; pos[o + 11] = T.pz[b] + T.nz[b] * (lb + w);
+      pos[o] = T.px[a] + T.nx[a] * (la - wa); pos[o + 1] = y; pos[o + 2] = T.pz[a] + T.nz[a] * (la - wa);
+      pos[o + 3] = T.px[a] + T.nx[a] * (la + wa); pos[o + 4] = y; pos[o + 5] = T.pz[a] + T.nz[a] * (la + wa);
+      pos[o + 6] = T.px[b] + T.nx[b] * (lb - wb); pos[o + 7] = y; pos[o + 8] = T.pz[b] + T.nz[b] * (lb - wb);
+      pos[o + 9] = T.px[b] + T.nx[b] * (lb + wb); pos[o + 10] = y; pos[o + 11] = T.pz[b] + T.nz[b] * (lb + wb);
       const rgb = COL[cc], p = q * 16;
       for (let m = 0; m < 4; m++) { col[p + m * 4] = rgb[0]; col[p + m * 4 + 1] = rgb[1]; col[p + m * 4 + 2] = rgb[2]; col[p + m * 4 + 3] = alpha; }
       q++;
@@ -290,7 +310,11 @@ export function createAssist(scene, T, opts = {}) {
       chev.position.set(T.px[b] + T.nx[b] * T.line[b], y + 0.006, T.pz[b] + T.nz[b] * T.line[b]);
       chev.rotation.y = -T.ang[b];
       chev.material.opacity = 0.7 + 0.25 * Math.sin(pulse * 9);
-    } else chev.visible = false;
+      const out = -(cn.side || -1) * (T.hw + 1.7);   // the board stands on the outside of the corner
+      board.visible = true;
+      board.position.set(T.px[b] + T.nx[b] * out, 0, T.pz[b] + T.nz[b] * out);
+      board.rotation.y = -T.ang[b];
+    } else chev.visible = board.visible = false;
     if (full && coach.j >= 0) {
       const j = coach.j;
       apex.visible = true;
@@ -433,6 +457,6 @@ export function createAssist(scene, T, opts = {}) {
   const info = () => ({ level, colour: st.colourName, brakeIn: st.brakeIn, brakeLen: st.brakeLen, target: st.target, turn: st.turn,
     overtake: st.overtake && { kind: st.overtake.kind, side: st.overtake.side, text: st.overtake.text }, fire: st.fire,
     hint: st.hint && st.hint.text, visible: !!group?.visible, objects: group ? group.children.length : 0,
-    chevrons: !!chev?.visible, apex: !!apex?.visible, segments: ribbon ? ribbon.geometry.drawRange.count / 6 : 0, brakeHelp: st.brakeHelp });
+    chevrons: !!chev?.visible, board: !!board?.visible, apex: !!apex?.visible, segments: ribbon ? ribbon.geometry.drawRange.count / 6 : 0, brakeHelp: st.brakeHelp });
   return { setLevel, get level() { return level; }, update, hide, clear, assistInput, info, state: st };
 }
