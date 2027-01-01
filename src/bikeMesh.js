@@ -23,6 +23,7 @@ import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { RAIN, rainPulse, addGrime, addZoneDamage, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos, carbonWeave } from './carMesh.js';
+import { tyreWearMaterial, poseTyreWear, TYRE_MARK } from './vehicleDetail.js';
 import { BodyMotion, Spring, slideAlong, slideTime, RIDER_MU, G as GRAV } from './springs.js';
 // Rain lights are one switch for cars and bikes; re-exported here for convenience.
 export { setRainLights };
@@ -624,13 +625,21 @@ export function buildBikeMesh(livery) {
     [m.gold, [m.vmetal, C(0xc9a24a)]], [m.chain, [m.vmetal, C(0x3a3a3a)]], [m.titanium, [m.vmetal, C(0x8d96a2)]],
     [m.carbon, [m.vcarbon, C(0x121418)]],
   ]);
+  // Medium / High: each spinner's tyre (its only matte part) bakes into its own tyre wear material instead
+  // of the shared matte one, so the draw calls stay the same
+  const wearOn = quality().level !== 'low';
   for (const sp of [rearSpin, frontSpin]) {
-    const out = bake(sp, vmap, false);
+    let vm = vmap;
+    if (wearOn) {
+      sp.userData.wear = tyreWearMaterial(R, sp === frontSpin ? 0.06 : 0.095, 0);
+      vm = new Map(vmap); vm.set(m.tyre, [sp.userData.wear, TYRE_MARK]);
+    }
+    const out = bake(sp, vm, false);
     sp.userData.spokes = out.get(m.spoke); sp.userData.blurs = out.get(m.blur);
     for (const b of sp.userData.blurs) { b.visible = false; b.renderOrder = 1; }
   }
   // the tyres cast the wheel shadows; the spinner's baked tyre/rim mesh is the only one that needs to
-  for (const sp of [rearSpin, frontSpin]) for (const o of sp.children) if (o.material === m.vmatte) o.castShadow = true;
+  for (const sp of [rearSpin, frontSpin]) for (const o of sp.children) if (o.material === m.vmatte || (o.material === sp.userData.wear && o.material)) o.castShadow = true;
   bake(forkLow, vmap);
   bake(steer, vmap);
   bake(armIn, vmap);
@@ -806,6 +815,7 @@ export function updateBikeMesh(mesh, c) {
   d.rearSpin.rotation.z = -(c.wheelRot || 0);
   d.frontSpin.rotation.z = -RAKE - (c.wheelRot || 0);
   poseTyres(mesh, c, THREE);   // TYRES: a punctured tyre goes soft, shreds and runs on the rim
+  poseTyreWear(d.frontSpin.userData.wear, c.tyres, 0, 0, sp); poseTyreWear(d.rearSpin.userData.wear, c.tyres, 1, 0, sp);
   d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 || (c.stoppie || 0) > 0.2 ? 3.5 : 0.6;
   d.headLight.emissiveIntensity = fallen ? 0.4 : 1.4;
   // brake discs heat with hard braking at speed and cool over ~1.5 s; spokes blur at speed; rain light; grime

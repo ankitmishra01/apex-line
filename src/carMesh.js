@@ -19,6 +19,8 @@ import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { BodyMotion } from './springs.js';
+import { gearAndRpm } from './audio.js';
+import { lampMaterial, lampTextures, lampUv, makeGlow, setGlow, displayTexture, setDisplay, tyreWearMaterial, poseTyreWear, TYRE_MARK } from './vehicleDetail.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
@@ -503,8 +505,15 @@ let WHEEL_TEX = null;
 function wheelTexture() {
   if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
   if (WHEEL_TEX) return WHEEL_TEX;
-  const [c, x] = canvas(256, 256), C = 128;
+  const [c, x] = canvas(512, 512), C = 128;
+  x.scale(2, 2);                                       // drawn in 256 units at twice the resolution (close-ups)
   x.fillStyle = '#121212'; x.beginPath(); x.arc(C, C, 128, 0, Math.PI * 2); x.fill();
+  // moulded sidewall: a faint radial sheen and fine concentric texture rings
+  const sg0 = x.createRadialGradient(C, C, 84, C, C, 128);
+  sg0.addColorStop(0, '#0c0c0c'); sg0.addColorStop(0.5, '#181818'); sg0.addColorStop(1, '#0e0e0e');
+  x.fillStyle = sg0; x.beginPath(); x.arc(C, C, 128, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,0.035)'; x.lineWidth = 0.5;
+  for (let r = 86; r < 127; r += 1.5) { x.beginPath(); x.arc(C, C, r, 0, Math.PI * 2); x.stroke(); }
   x.strokeStyle = '#1e1e1e'; x.lineWidth = 3;
   for (const r of [120, 90]) { x.beginPath(); x.arc(C, C, r, 0, Math.PI * 2); x.stroke(); }
   x.strokeStyle = '#f2c230'; x.lineWidth = 5; x.beginPath(); x.arc(C, C, 99, 0, Math.PI * 2); x.stroke(); // compound band
@@ -516,6 +525,24 @@ function wheelTexture() {
       x.save(); x.translate(C + Math.cos(a) * 110, C + Math.sin(a) * 110); x.rotate(a + Math.PI / 2);
       x.fillText(word[k], 0, 0); x.restore();
     }
+  }
+  // small moulded markings between the names: compound, size, rotation arrow, wear-indicator triangles
+  const ring = (text, a0, r, size, col, step) => {
+    x.fillStyle = col; x.font = `bold ${size}px sans-serif`;
+    for (let k = 0; k < text.length; k++) {
+      const a = a0 - ((text.length - 1) * step) / 2 + k * step;
+      x.save(); x.translate(C + Math.cos(a) * r, C + Math.sin(a) * r); x.rotate(a + Math.PI / 2); x.fillText(text[k], 0, 0); x.restore();
+    }
+  };
+  for (const a0 of [Math.PI / 2, -Math.PI / 2]) {
+    ring('SLICK  C3  DRY', a0, 111, 7, '#a9a9a9', 0.062);
+    ring('305/680 R18', a0, 122.5, 5.5, '#6e6e6e', 0.052);
+    x.fillStyle = '#f2c230'; ring('\u25B2', a0 - 0.62, 111, 7, '#f2c230', 0); ring('\u25B2', a0 + 0.62, 111, 7, '#f2c230', 0);
+  }
+  for (let k = 0; k < 6; k++) {                        // tread-wear indicator marks
+    const a = (k / 6) * Math.PI * 2 + 0.26;
+    x.save(); x.translate(C + Math.cos(a) * 125, C + Math.sin(a) * 125); x.rotate(a + Math.PI / 2);
+    x.fillStyle = '#2a2a2a'; x.beginPath(); x.moveTo(-2.2, 1.5); x.lineTo(2.2, 1.5); x.lineTo(0, -1.5); x.closePath(); x.fill(); x.restore();
   }
   // rim
   const g = x.createRadialGradient(C, C, 10, C, C, 84);
@@ -605,6 +632,29 @@ function bodyTexture(livery, num) {
     x.beginPath(); x.moveTo(W * 0.08, row(v) - 3); x.lineTo(W * 0.32, row(v) - 14); x.lineTo(W * 0.32, row(v) - 4); x.lineTo(W * 0.08, row(v) + 5); x.fill();
   }
   x.fillStyle = acc; x.fillRect(W * 0.965, 0, W * 0.035, H);   // nose tip
+  // small abstract decals (no makers' marks): chevrons on the engine cover, tech stickers on the nose flanks,
+  // a rescue-marker triangle ahead of the cockpit and thin outline stripes along the side flashes
+  for (const v of [0.34, 0.66]) {
+    for (let k = 0; k < 3; k++) {
+      const u0 = W * (0.21 + k * 0.022), yy = row(v);
+      x.fillStyle = k === 2 ? pin : acc; x.globalAlpha = 0.9;
+      x.beginPath(); x.moveTo(u0, yy - 7); x.lineTo(u0 + 9, yy); x.lineTo(u0, yy + 7); x.lineTo(u0 - 5, yy + 7); x.lineTo(u0 + 4, yy); x.lineTo(u0 - 5, yy - 7); x.closePath(); x.fill();
+    }
+    x.globalAlpha = 1;
+  }
+  for (const v of [0.22, 0.78]) {
+    const u0 = W * 0.6, yy = row(v);
+    x.fillStyle = '#f2f2ee'; x.fillRect(u0, yy - 6, 30, 12);
+    x.fillStyle = '#141414'; for (let k = 0; k < 11; k++) x.fillRect(u0 + 2 + k * 2.4 + (k % 3 === 0 ? 0.6 : 0), yy - 4, k % 2 ? 0.9 : 1.6, 6);
+    x.fillStyle = acc; x.fillRect(u0, yy + 4.5, 30, 1.5);
+    x.strokeStyle = pin; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(W * 0.68, row(v) - 12.5); x.lineTo(W * 0.93, row(v) - 6); x.stroke();
+    x.beginPath(); x.moveTo(W * 0.68, row(v) + 12.5); x.lineTo(W * 0.93, row(v) + 6); x.stroke();
+  }
+  x.save(); x.translate(BODY_U(0.72) * W, row(0.5)); x.rotate(Math.PI / 2);
+  x.fillStyle = '#141414'; x.beginPath(); x.moveTo(0, -9); x.lineTo(8, 6); x.lineTo(-8, 6); x.closePath(); x.fill();
+  x.fillStyle = '#f2c230'; x.beginPath(); x.moveTo(0, -6); x.lineTo(5.5, 4.2); x.lineTo(-5.5, 4.2); x.closePath(); x.fill();
+  x.restore();
   bodyPanels(x, W, H);
   // race number on top of the nose at x = 1.95 m (u = 0.8225), reading from behind: text up = +u, right = +Z
   x.save(); x.translate(W * 0.8225, row(0.5)); x.rotate(Math.PI / 2);
@@ -628,6 +678,15 @@ function podTexture(livery) {
     x.beginPath();
     x.moveTo(0, row(v - 0.06 * s)); x.lineTo(W * 0.55, row(v - 0.02 * s)); x.lineTo(W, row(v + 0.1 * s));
     x.lineTo(W, row(v + 0.16 * s)); x.lineTo(W * 0.55, row(v + 0.04 * s)); x.lineTo(0, row(v - 0.02 * s)); x.closePath(); x.fill();
+  }
+  // speed lines trailing the sweep and a small tech sticker by the inlet (abstract, no makers' marks)
+  const pin = luma(livery.accent) > 0.5 ? '#151515' : '#f4f4f0';
+  for (const [v, s] of [[0.25, 1], [0.75, -1]]) {
+    x.fillStyle = pin;
+    for (let k = 0; k < 3; k++) x.fillRect(W * (0.05 + k * 0.06), row(v + (0.1 + k * 0.025) * s) - 1, W * (0.32 - k * 0.08), 2);
+    x.fillStyle = '#f2f2ee'; x.fillRect(W * 0.8, row(v - 0.02 * s) - 5, 22, 10);
+    x.fillStyle = hex(livery.accent); x.fillRect(W * 0.8, row(v - 0.02 * s) - 5, 5, 10);
+    x.fillStyle = '#1a1a1a'; for (let k = 0; k < 6; k++) x.fillRect(W * 0.8 + 7 + k * 2.4, row(v - 0.02 * s) - 3, 1.1, 6);
   }
   podPanels(x, W, H);
   return tex(c);
@@ -728,6 +787,9 @@ function shared() {
   // mirrors
   G.mirror = new THREE.SphereGeometry(1, 10, 6); G.mirror.scale(0.04, 0.035, 0.075);
   G.mirrorGlass = new THREE.PlaneGeometry(0.13, 0.055).rotateY(-Math.PI / 2);
+  // the glass shows a dim reflected sky over a darker band of road (two vertex-coloured strips)
+  G.mirrorSky = new THREE.PlaneGeometry(0.13, 0.024).rotateY(-Math.PI / 2).translate(-0.001, 0.0155, 0);
+  G.mirrorRoad = new THREE.PlaneGeometry(0.13, 0.031).rotateY(-Math.PI / 2).translate(-0.001, -0.012, 0);
   // halo: a tube round the cockpit at shoulder/eye-line height and a centre pillar
   const haloPath = new THREE.CatmullRomCurve3([
     V(-0.36, 0.64, -0.29), V(-0.22, 0.76, -0.3), V(0.05, 0.79, -0.27), V(0.3, 0.775, -0.15), V(0.38, 0.77, 0),
@@ -754,7 +816,14 @@ function shared() {
     return g;
   })();
   G.grip = new THREE.CylinderGeometry(0.022, 0.022, 0.1, 6);
-  G.screen = new THREE.PlaneGeometry(0.07, 0.035).rotateY(-Math.PI / 2);
+  G.screen = new THREE.PlaneGeometry(0.086, 0.043).rotateY(-Math.PI / 2);
+  G.screenBezel = new THREE.BoxGeometry(0.008, 0.052, 0.096);
+  G.knob = new THREE.CylinderGeometry(0.0075, 0.0085, 0.012, 8).rotateZ(Math.PI / 2);
+  G.button = new THREE.CylinderGeometry(0.0055, 0.0055, 0.008, 6).rotateZ(Math.PI / 2);
+  G.paddle = plate([[0, -0.02], [0.05, -0.012], [0.055, 0.012], [0, 0.02]], 0.004); G.paddle.rotateX(Math.PI / 2);
+  // cockpit padding: a headrest either side of the helmet and a pad at the front of the opening
+  G.headrest = new THREE.SphereGeometry(1, 10, 6); G.headrest.scale(0.17, 0.065, 0.055);
+  G.dashPad = new THREE.SphereGeometry(1, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2); G.dashPad.scale(0.1, 0.05, 0.2);
   G.glove = new THREE.SphereGeometry(0.042, 8, 6); G.glove.scale(1.2, 1, 0.9);
   G.decalNose = new THREE.PlaneGeometry(0.3, 0.19).rotateZ(-Math.PI / 2).rotateX(-Math.PI / 2);
   G.decalFin = new THREE.PlaneGeometry(0.34, 0.2);
@@ -774,8 +843,13 @@ function shared() {
   // exhaust tailpipe under the rear wing, with a dark bore
   G.exhaust = new THREE.CylinderGeometry(0.05, 0.045, 0.16, 12, 1, true).rotateZ(Math.PI / 2);
   G.exhaustBore = new THREE.CircleGeometry(0.044, 12).rotateY(-Math.PI / 2);
-  // rain light strips on the trailing edge of each rear-wing endplate
-  G.rainLight = new THREE.BoxGeometry(0.018, 0.2, 0.022);
+  // rain light strips on the trailing edge of each rear-wing endplate (LED cells from the lamp atlas)
+  G.rainLight = lampUv(new THREE.BoxGeometry(0.02, 0.22, 0.03), 'tail');
+  // lamp units: a tail / rain lamp on the crash structure, headlights let into the top of each sidepod inlet
+  G.tailHousing = new THREE.BoxGeometry(0.05, 0.095, 0.175);
+  G.tailLens = lampUv(new THREE.PlaneGeometry(0.16, 0.08), 'tail').rotateY(-Math.PI / 2);
+  G.headLens = lampUv(new THREE.PlaneGeometry(0.2, 0.05), 'head').rotateY(Math.PI / 2);
+  G.headHood = new THREE.BoxGeometry(0.03, 0.012, 0.22);
   // wheel internals: carbon disc behind the spokes, caliper, valve stem, motion-blur face
   G.disc = new THREE.CircleGeometry(0.21, 20);
   G.caliper = new THREE.BoxGeometry(0.07, 0.13, 0.03);
@@ -798,6 +872,8 @@ function sharedMats() {
     screen: shiny(new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x2aff7a, emissiveIntensity: 0.6, roughness: 0.05, metalness: 0.6 })),
     caliper: shiny(mat(0x2c2f35, 0.35, 0.7)), titanium: shiny(mat(0x9a8f86, 0.3, 0.85)),
     pipe: shiny(mat(0xffffff, 0.32, 0.85, { map: heatTintTexture() })),   // VFX: heat-tinted tailpipe
+    // stand-ins folded into the vertex-coloured materials when baked: mirror glass, wheel knobs, cockpit padding
+    mirror: mat(0x16191c), mirrorSky: mat(0x3c4a5c), knobR: mat(0xd0302a), knobY: mat(0xe8b820), knobB: mat(0x2f6fd8), knobW: mat(0xdadada), alc: mat(0x1a1b1e),
   };
   M.face.alphaTest = 0.5;
   // vertex-coloured materials that the baked (merged) meshes use for plain-colour parts
@@ -834,7 +910,9 @@ export function buildCarMesh(livery) {
   const C = (h) => new THREE.Color(h);
   const vmap = new Map([
     [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
-    [M.glass, [vpaint, C(0x8fa6bb)]], [M.titanium, [vpaint, C(0x9a8f86)]],
+    [M.glass, [vpaint, C(0x8fa6bb)]], [M.titanium, [vpaint, C(0x9a8f86)]], [M.mirror, [vpaint, C(0x16191c)]], [M.mirrorSky, [vpaint, C(0x3c4a5c)]],
+    [M.knobR, [M.vmatte, C(0xd0302a)]], [M.knobY, [M.vmatte, C(0xe8b820)]], [M.knobB, [M.vmatte, C(0x2f6fd8)]], [M.knobW, [M.vmatte, C(0xdadada)]],
+    [M.alc, [M.vmatte, C(0x1a1b1e)]],
     [M.carbon, [M.vcarbon, C(0x0f1114)]], [M.carbon2, [M.vcarbon, C(0x1a1c20)]],
     [suit, [M.vmatte, C(livery.main)]], [M.glove, [M.vmatte, C(0x1e2024)]], [M.tyre, [M.vmatte, C(0x141414)]],
     [M.caliper, [M.vmatte, C(0x2c2f35)]], [M.susp, [M.vmatte, C(0x15161a)]], [M.visor, [M.visor, null]],
@@ -864,7 +942,8 @@ export function buildCarMesh(livery) {
     // mirrors on stalks, glass facing the driver
     const st = new THREE.Mesh(ROD, M.carbon); rodBetween(st, V(0.6, 0.6, s * 0.3), V(0.62, 0.73, s * 0.47), 0.012); g.add(st);
     add(g, G.mirror, main, 0.63, 0.75, s * 0.5);
-    add(g, G.mirrorGlass, M.glass, 0.588, 0.75, s * 0.5);
+    add(g, G.mirrorSky, M.mirrorSky, 0.588, 0.75, s * 0.5);
+    add(g, G.mirrorRoad, M.mirror, 0.588, 0.75, s * 0.5);
     // nose pylons down to the front wing
     add(g, G.fwPylon, M.carbon, 2.33, 0.08, s * 0.07);
   }
@@ -903,11 +982,23 @@ export function buildCarMesh(livery) {
   add(g, G.rwPylon, M.carbon, 0, 0, 0);
   const pipe = add(g, G.exhaust, M.pipe, -2.33, 0.6, 0); pipe.scale.x = 1.6;
   add(g, G.exhaustBore, M.hole, -2.455, 0.6, 0);
-  const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
-  add(g, new THREE.BoxGeometry(0.03, 0.07, 0.14), lightMat, -2.38, 0.42, 0);
+  // lamps: one material (and one draw call) for the tail / rain lamp and both headlights (vehicleDetail.js)
+  const lightMat = lampMaterial(shiny);
+  lightMat.emissiveIntensity = 0.6;
+  add(g, G.tailHousing, M.carbon2, -2.365, 0.42, 0);
+  add(g, G.tailLens, lightMat, -2.392, 0.42, 0);
+  for (const s of [-1, 1]) {
+    add(g, G.headLens, lightMat, 0.889, 0.452, s * 0.53);
+    add(g, G.headHood, M.carbon2, 0.885, 0.483, s * 0.53);
+  }
   // rain lights: LED strips on the endplate trailing edges, off until setRainLights(true)
-  const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
-  for (const s of [-1, 1]) add(rw, G.rainLight, rainMat, -2.65, 0.84, s * 0.5);
+  const [lampMap, lampMask] = lampTextures();
+  const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, map: lampMap, emissive: 0xff0d06, emissiveMap: lampMask, emissiveIntensity: 0, roughness: 0.3 });
+  for (const s of [-1, 1]) add(rw, G.rainLight, rainMat, -2.655, 0.84, s * 0.5);
+  // soft light glows (Medium / High, after dark, braking or in the rain): headlights, tail lamp, rain lights
+  const glow = makeGlow([[0.91, 0.455, 0.53, 1, 0, 0, 0.34], [0.91, 0.455, -0.53, 1, 0, 0, 0.34],
+    [-2.41, 0.42, 0, -1, 0, 0, 0.6], [-2.68, 0.84, 0.5, -1, 0, 0, 0.4], [-2.68, 0.84, -0.5, -1, 0, 0, 0.4]]);
+  g.add(glow);
 
   // ---- wheels ----
   // Each front wheel: pivot (steer) -> squash (loaded tyre) -> spinner. The two rear wheels share one axle group
@@ -953,25 +1044,34 @@ export function buildCarMesh(livery) {
     root.add(pivot);
     return { pivot, squash, spin };
   };
-  const finish = (a) => {
+  // Medium / High: each wheel corner's baked matte mesh (tyre, upright, caliper) gets its own material with the
+  // tyre wear shader, in place of the shared matte one, so the draw calls stay the same
+  const wearOn = quality().level !== 'low';
+  const finish = (a, w) => {
     const m = bake(a.spin, vmap);
-    bake(a.pivot, vmap, true);
+    let wear = null, vm = vmap;
+    if (wearOn) {
+      wear = tyreWearMaterial(R * 0.986, (w / 2) * 1.035, -0.005);
+      vm = new Map(vmap);
+      vm.set(M.tyre, [wear, TYRE_MARK]); vm.set(M.caliper, [wear, C(0x2c2f35)]); vm.set(M.susp, [wear, C(0x15161a)]);
+    }
+    bake(a.pivot, vm, true);
     m.get(M.face)[0].castShadow = true;   // wheel faces fill the tyre ring in the shadow (the tyre already casts)
-    return { face: m.get(M.face)[0], blur: m.get(blurMat)[0] };
+    return { face: m.get(M.face)[0], blur: m.get(blurMat)[0], wear };
   };
   for (const z of [0.85, -0.85]) {
     const a = axle(XF, z);
     wheelParts(a.pivot, a.squash, a.spin, 0, 0.3, Math.sign(z), true);
     wishbones(XF, z, 0.3, true);
-    const f = finish(a);
-    wheels.push({ pivot: a.pivot, spin: a.spin, front: true, face: f.face, blur: f.blur, valve: f.face });
+    const f = finish(a, 0.3);
+    wheels.push({ pivot: a.pivot, spin: a.spin, front: true, face: f.face, blur: f.blur, valve: f.face, wear: f.wear });
   }
   // each rear wheel has its own pivot too, so a damaged corner can camber or come off on its own
   for (const z of [0.8, -0.8]) {
     const a = axle(XR, z);
     wheelParts(a.pivot, a.squash, a.spin, 0, 0.4, Math.sign(z), false); wishbones(XR, z, 0.4, false);
-    const f = finish(a);
-    wheels.push({ pivot: a.pivot, spin: a.spin, front: false, face: f.face, blur: f.blur, valve: f.face });
+    const f = finish(a, 0.4);
+    wheels.push({ pivot: a.pivot, spin: a.spin, front: false, face: f.face, blur: f.blur, valve: f.face, wear: f.wear });
   }
   for (const w of wheels) w.blur.visible = false;
 
@@ -979,6 +1079,9 @@ export function buildCarMesh(livery) {
   const driver = new THREE.Group(); g.add(driver);
   add(driver, G.shoulders, suit, -0.3, 0.66, 0, true);
   add(driver, G.collar, M.carbon, -0.27, 0.74, 0);
+  // cockpit padding (baked with the driver's matte parts: no extra draw call)
+  for (const s of [-1, 1]) add(driver, G.headrest, M.alc, -0.33, 0.655, s * 0.2);
+  add(driver, G.dashPad, M.alc, 0.42, 0.63, 0);
   const helmet = new THREE.Group(); helmet.position.set(-0.24, 0.88, 0); driver.add(helmet);
   add(helmet, G.helmet, helmetM, 0, 0, 0, true);
   add(helmet, G.visor, M.visor);
@@ -990,7 +1093,15 @@ export function buildCarMesh(livery) {
   const swT = new THREE.Group(); swT.position.set(0.34, 0.64, 0); swT.rotation.z = -0.35; driver.add(swT);
   const sw = new THREE.Group(); swT.add(sw);          // turns about the column
   add(sw, G.wheelRim, M.carbon);
-  add(sw, G.screen, M.screen, -0.02, 0.01, 0);
+  // live display (gear + rev lights): a per-car window into a shared atlas
+  const dispTex = displayTexture();
+  const screenMat = dispTex ? shiny(new THREE.MeshStandardMaterial({ color: 0x000000, map: dispTex, emissive: 0xffffff, emissiveMap: dispTex,
+    emissiveIntensity: 1.15, roughness: 0.08, metalness: 0.3 }), 0.5) : M.screen;
+  add(sw, G.screenBezel, M.carbon2, -0.016, 0.012, 0);
+  add(sw, G.screen, screenMat, -0.0215, 0.012, 0);
+  for (const [z, y, m] of [[0.032, -0.036, M.knobR], [-0.032, -0.036, M.knobY], [0.066, -0.03, M.knobW], [-0.066, -0.03, M.knobW]]) add(sw, G.knob, m, -0.022, y, z);
+  for (const [z, y, m] of [[0.072, 0.03, M.knobB], [-0.072, 0.03, M.knobR], [0.072, 0.008, M.knobW], [-0.072, 0.008, M.knobY], [0, -0.045, M.knobB]]) add(sw, G.button, m, -0.02, y, z);
+  for (const s of [-1, 1]) add(sw, G.paddle, M.carbon2, 0.02, 0.0, s * 0.07).rotation.y = s * 0.2;
   const gloves = [];
   for (const s of [-1, 1]) {
     add(sw, G.grip, M.carbon, -0.005, 0, s * 0.115);
@@ -1033,6 +1144,7 @@ export function buildCarMesh(livery) {
   d.helmetBase = helmet.position.clone();
   d._imp = null; d._impSev = 0; d._kick = null; d._kseq = 0; d._hc = 0; d._vy = 0;
   d.blurMat = blurMat; d.discMat = discMat; d.numMat = decal; d.grime = grime;
+  d.glow = glow; d.disp = dispTex; d.screenMat = screenMat;
   d.dmgZ = dmgZ.value; d.zone = [0, 0, 0, 0];            // DAMAGE VISUALS: shown / accumulated zone damage
   d.phase = (num % 7) * 0.13;
   Object.assign(d, { _t: null, _v: 0, _ax: 0, _ay: 0, _heat: 0, _hy: 0 });
@@ -1233,9 +1345,33 @@ export function updateCarMesh(mesh, c) {
   }
 
   // ---- rain light, lit numbers, grime ----
-  d.rainLight.emissiveIntensity = rainPulse(t, d.phase);
+  const rp = rainPulse(t, d.phase);
+  d.rainLight.emissiveIntensity = rp * 0.8;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
+  // lamps: the tail lamp doubles as the rain light; headlights come up after dark and in the rain, the LED
+  // running strips are always on
+  const night = RAIN.night, head = clamp(night * 1.5 + (RAIN.on ? 0.45 : 0), 0, 1), braking = brake > 0.1;
+  const L = d.rearLight.userData.lamp;
+  // (kept below ~2.5: brighter saturated reds skew in the tone mapper; the glows carry the extra punch)
+  if (L) { L.x = Math.max(braking ? 2.0 + 0.6 * night : 0.5 + 0.4 * night, rp * 0.9); L.y = 0.12 + 2.2 * head; L.z = 0.8 + 1.0 * head; }
+  if (d.glow) {
+    const gl = d.glow, tailG = braking ? 0.75 + 0.5 * night : 0.2 * night, rwOn = !d.lost.rearWing;
+    const on = quality().level !== 'low' && (head > 0.02 || braking || RAIN.on || night > 0.05);
+    gl.visible = on;
+    if (on) {
+      const hk = head * 0.85;
+      setGlow(gl, 0, hk, hk * 0.93, hk * 0.8); setGlow(gl, 1, hk, hk * 0.93, hk * 0.8);
+      const tk = Math.max(tailG, rp * 0.55);
+      setGlow(gl, 2, tk, tk * 0.07, tk * 0.03);
+      const rk = rwOn ? rp * 0.45 : 0;
+      setGlow(gl, 3, rk, rk * 0.06, rk * 0.03); setGlow(gl, 4, rk, rk * 0.06, rk * 0.03);
+    }
+  }
+  // steering-wheel display: gear and rev lights
+  if (d.disp) { const gr = gearAndRpm(v, 'car'); setDisplay(d.disp, v < -0.3 ? -1 : sp < 0.3 ? 0 : gr.gear, (gr.rpm - 4500) / 7500); }
+  // tyre wear, heat and flat spots on the tread (Medium / High)
+  for (let k = 0; k < 4; k++) if (d.wheels[k].wear) poseTyreWear(d.wheels[k].wear, c.tyres, k ^ 1, c.wheelRot || 0, sp);
   // part-lost hook, now that the car is posed for this frame: debris starts where the part is drawn
   if (d._fire) {
     if (partHooks.onPartLost) for (let k = 0; k < PART_NAMES.length; k++) {
@@ -1246,7 +1382,7 @@ export function updateCarMesh(mesh, c) {
     }
     d._fire = 0;
   }
-  d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
+  d.grime.value = clamp(0.12 + (c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);   // a light film on the sills from the start
   // DAMAGE VISUALS: zone dents / scratches; a replay or a car with no recorded hits shows its overall damage
   const z = d.zone, dm = c.damage || 0;
   if (dm < (d._dmg0 || 0) - 0.05 && !c.replay) z.fill(0);   // a repair / reset took the damage away

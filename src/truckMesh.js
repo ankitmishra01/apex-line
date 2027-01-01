@@ -25,6 +25,8 @@ import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { RAIN, rainPulse, addGrime, addZoneDamage, bake, mergeGeos, loft } from './carMesh.js';
 import { gearAndRpm } from './audio.js';
+import { quality } from './quality.js';
+import { tyreWearMaterial, poseTyreWear, TYRE_MARK, makeGlow, setGlow } from './vehicleDetail.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
@@ -447,6 +449,10 @@ export function buildTruckMesh(livery) {
   for (const s of [-1, 1]) add(g, G.tailLamp, lightMat, -3.0, 0.48, s * 0.85);
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
   add(g, G.tailLamp, rainMat, -3.0, 0.48, 0);
+  // soft glows (Medium / High): headlights after dark, tail lamps on the brakes and in the rain
+  const glow = makeGlow([[2.94, 1.2, 0.88, 1, 0, 0, 0.8], [2.94, 1.2, -0.88, 1, 0, 0, 0.8],
+    [-3.03, 0.48, 0.85, -1, 0, 0, 0.55], [-3.03, 0.48, -0.85, -1, 0, 0, 0.55], [-3.03, 0.48, 0, -1, 0, 0, 0.5]]);
+  g.add(glow);
 
   // ---- wheels: pivot (steer) -> spin; tyres sit on the pivot (round), faces and hubs spin ----
   const wheels = [];
@@ -460,8 +466,14 @@ export function buildTruckMesh(livery) {
     add(spin, G.hub, M.metal, 0, 0, s * (w / 2 + 0.0)).scale.z = s;
     add(spin, G.hubCap, M.chrome, 0, 0, s * (w / 2 + 0.06));
     bake(spin, vmap);
-    bake(pivot, vmap, true);
-    wheels.push({ pivot, spin, front });
+    // Medium / High: the tyre (the pivot's only matte part) bakes into its own tyre wear material
+    let wear = null, vm = vmap;
+    if (quality().level !== 'low') {
+      wear = tyreWearMaterial(R, front ? 0.17 : 0.19, 0);
+      vm = new Map(vmap); vm.set(M.tyre, [wear, TYRE_MARK]);
+    }
+    bake(pivot, vm, true);
+    wheels.push({ pivot, spin, front, wear });
   };
   wheel(XF, 1.1, 0.34, true); wheel(XF, -1.1, 0.34, true);
   wheel(XR, 1.08, 0.38, false); wheel(XR, -1.08, 0.38, false);
@@ -475,7 +487,7 @@ export function buildTruckMesh(livery) {
   d.kind = 'truck';
   d.wheels = wheels;
   d.sprung = sprung; d.body = g;
-  d.rearLight = lightMat; d.rainLight = rainMat;
+  d.rearLight = lightMat; d.rainLight = rainMat; d.glow = glow;
   d.steeringWheel = sw;
   d.eyeMark = eyeMark;
   d.number = num; d.numMat = decal; d.grime = grime;
@@ -517,6 +529,17 @@ export function updateTruckMesh(mesh, c) {
   d.rainLight.emissiveIntensity = rainPulse(c.t || 0, d.phase) * 1.2;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
+  // headlights brighten after dark and in the rain; glows on Medium / High
+  const head = clamp(RAIN.night * 1.5 + (RAIN.on ? 0.45 : 0), 0, 1), braking = (c.input?.brake || 0) > 0.1;
+  M.headlight.emissiveIntensity = 1.2 + 2.6 * head;
+  const gl = d.glow, rp = rainPulse(c.t || 0, d.phase);
+  gl.visible = quality().level !== 'low' && (head > 0.02 || braking || RAIN.on);
+  if (gl.visible) {
+    const hk = head * 1.3, tk = braking ? 0.8 + 0.5 * RAIN.night : 0.25 * RAIN.night, rk = rp * 0.5;
+    setGlow(gl, 0, hk, hk * 0.93, hk * 0.8); setGlow(gl, 1, hk, hk * 0.93, hk * 0.8);
+    setGlow(gl, 2, tk, tk * 0.07, tk * 0.03); setGlow(gl, 3, tk, tk * 0.07, tk * 0.03); setGlow(gl, 4, rk, rk * 0.06, rk * 0.03);
+  }
+  for (let k = 0; k < 4; k++) if (d.wheels[k].wear) poseTyreWear(d.wheels[k].wear, c.tyres, k ^ 1, c.wheelRot || 0, Math.abs(c.v || 0));
   const lost = Array.isArray(c.partsLost) ? c.partsLost.length : 0;   // panels are baked: lost parts read as dirt/scuffs
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09 + lost * 0.08, 0, 0.85);
   // DAMAGE VISUALS: each new hit dents its zone (impact.js parts: nose, rear, sideL, sideR); lost panels show
