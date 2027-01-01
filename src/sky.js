@@ -175,6 +175,7 @@ export function createSky(scene, theme) {
     // far cumulus field (beyond the instanced clouds): shares the clouds' lit and shade colours (set in apply)
     cover: SKY_SHARED.uCover, cuLit: { value: C(0xffffff) }, cuShade: { value: C(0xa9b3c4) }, cuAmt: { value: 0.45 + sr(4) * 0.45 },
     cuOff: SKY_SHARED.uCloudOff,
+    afterglow: { value: 0 }, setSun: { value: new THREE.Vector3(0.5, 0.1, 0.3) },
     skyGlow: { value: theme.floodlights ? C(0xffb070).multiplyScalar(theme.backdrop?.kind === 'skyline' ? 0.2 : 0.13) : C(0xffc890).multiplyScalar(0.03) },
     rangeForest: { value: 0 }, rangeForestCol: { value: C(0x2c3a28) }, rangeTowns: { value: 0 }, nightK: SKY_SHARED.uNight,
   };
@@ -196,7 +197,7 @@ export function createSky(scene, theme) {
       uniform float sunSize, stars, time, overcast, halo, moon, moonPhase, trailHead, trailAlpha, dusk, cirrus;
       uniform float rain, flash, flashAz, bolt, boltSeed, rainbow, rangeOn, rangeSnow, rangeFar, rangeSeed;
       uniform vec3 cuLit, cuShade; uniform float cover, cuAmt; uniform vec2 cuOff;
-      uniform vec3 rangeForestCol, skyGlow; uniform float rangeForest, rangeTowns, nightK;
+      uniform vec3 rangeForestCol, skyGlow, setSun; uniform float afterglow; uniform float rangeForest, rangeTowns, nightK;
       varying vec3 vDir;
       float hash(vec3 p){ p = fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
       float hash2(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -251,6 +252,12 @@ export function createSky(scene, theme) {
           col = mix(col, duskCol, k * towards * exp(-hp * 7.0) * 0.5);
           col = mix(col, antiCol, k * away * smoothstep(0.015, 0.07, h) * exp(-hp * 7.0) * 0.55);
           col = mix(col, shadowCol, k * away * smoothstep(0.05, 0.0, h) * 0.55);
+        }
+        // afterglow: once the sun is down, a last band of orange and rose low over where it set
+        if (afterglow > 0.0) {
+          float ta = dot(hd, normalize(setSun.xz + vec2(1e-5)));
+          float ag = pow(0.5 + 0.5 * ta, 4.0) * exp(-hp * 11.0) * smoothstep(-0.03, 0.01, h);
+          col += (duskCol * 0.55 + vec3(0.12, 0.03, 0.05)) * ag * afterglow * 0.8;
         }
         float d = dot(dir, sd);
         float vis = (1.0 - moon) * (1.0 - 0.94 * overcast);             // the sun's disc and glow go at night and behind cloud
@@ -412,7 +419,7 @@ export function createSky(scene, theme) {
                 glow = vec3(1.0, 0.7, 0.36) * win * town * foot * nightK * rangeTowns * (0.8 + 0.2 * sin(time * 0.7 + hash2(floor(wc)) * 40.0));
               }
               col = mix(rc, mix(horizon, top, 0.12), hz * (1.0 - 0.35 * fb * (1.0 - rain)));
-              col += glow * (1.0 - 0.7 * hz);
+              col += glow * 2.2 * (1.0 - 0.5 * hz);
             }
           }
         }
@@ -690,7 +697,7 @@ export function createSky(scene, theme) {
     shDay: C(0x9ba7ba), shSet: C(0x7a5a72), shNight: C(0x121827),
     duskA: C(0xff6a2a), duskB: C(0xff9a50), anti: C(0xd8909e), eshadow: C(0x4a5078),
     cirDay: C(0xfbfdff), cirSet: C(0xffb080), cirNight: C(0x1b2235),
-    rain: C(0x7c8794),
+    rain: C(0x7c8794), twiH: C(0x3a4a7e),
   };
   const mixTo = (out, a, b, k) => out.copy(a).lerp(b, k);
   // light bounced up from the land takes the region's ground colour (warm off sand and red earth, green off
@@ -707,7 +714,9 @@ export function createSky(scene, theme) {
     state.night = smooth(0.55, 0.9, t);
     SKY_SHARED.uNight.value = state.night; SKY_SHARED.uOvercast.value = k;
     const topC = mixTo(K.top, day[0], sunset[0], kSun).lerp(night[0], kNight);
-    const horC = mixTo(K.hor, day[1], sunset[1], kSun).lerp(night[1], kNight);
+    // after sunset the horizon passes through a deep twilight blue on its way to night (a straight blend of
+    // orange to navy goes through a muddy mauve-brown); the last warmth stays low on the sun's side (afterglow)
+    const horC = mixTo(K.hor, day[1], sunset[1], kSun).lerp(COL.twiH, smooth(0.05, 0.55, kNight) * (1 - smooth(0.75, 1, kNight)) * 0.75).lerp(night[1], kNight);
     if (k > 0) {
       // grey the dome: a flat grey a bit darker than the clear horizon, the zenith darker still; rain darkens
       // it further and turns it a little blue
@@ -734,6 +743,8 @@ export function createSky(scene, theme) {
     // dusk colours peak at sunset and linger into twilight
     const dusk = smooth(0.25, 0.5, t) * (1 - smooth(0.62, 0.85, t));
     uniforms.dusk.value = dusk; SKY_SHARED.uDusk.value = dusk;
+    uniforms.afterglow.value = smooth(0.5, 0.66, t) * (1 - smooth(0.82, 0.97, t)) * (1 - k);
+    uniforms.setSun.value.copy(dir);
     uniforms.duskCol.value.copy(COL.duskA).lerp(COL.duskB, 1 - smooth(0.5, 0.6, t)).lerp(horC, 0.25);
     uniforms.antiCol.value.copy(COL.anti).lerp(horC, 0.4);
     uniforms.shadowCol.value.copy(COL.eshadow).lerp(topC, 0.35);

@@ -373,7 +373,7 @@ export class Post {
   _tone(u) {
     const night = SKY_SHARED.uNight.value, dusk = SKY_SHARED.uDusk.value, oc = SKY_SHARED.uOvercast.value;
     const day = (1 - night) * (1 - dusk), k = (1 - 0.7 * oc) * (this.grade.tone ?? 1);
-    u.uShTint.value.set(-0.006 * day - 0.004 * dusk - 0.01 * night, 0.001 * day - 0.006 * dusk - 0.002 * night, 0.012 * day + 0.014 * dusk + 0.02 * night).multiplyScalar(k);
+    u.uShTint.value.set(-0.006 * day - 0.004 * dusk - 0.01 * night, 0.001 * day - 0.006 * dusk - 0.002 * night, 0.012 * day + 0.014 * dusk + 0.013 * night).multiplyScalar(k);
     u.uHiTint.value.set(0.008 * day + 0.022 * dusk, 0.004 * day + 0.006 * dusk - 0.002 * night, -0.006 * day - 0.016 * dusk + 0.004 * night).multiplyScalar(k);
   }
 
