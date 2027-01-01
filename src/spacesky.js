@@ -5,6 +5,7 @@
 // (setTime, setOvercast, update, state, sun, hemi, buildEnv), so world.js and main.js treat it like any sky.
 import * as THREE from '../vendor/three.module.js';
 import { SKY_SHARED, SKY_ENV, displayToLinearColor } from './sky.js';
+import { quality } from './quality.js';
 
 const C = (h) => new THREE.Color(h);
 const V = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
@@ -26,6 +27,7 @@ export const SPACE_SKY = {
       { at: [24, 15], r: 0.007, type: 'rock', c1: 0x9a8f84, c2: 0x6a5e54 },
     ],
     storm: { fog: 0xc98a58, far: 260, dim: 0.55 },
+    clouds: { top: 0xf0d2b4, under: 0xb07a58, k: 0.4, scale: 1.2, thr: 0.56 },      // thin dust wisps, high up
   },
   ice: {
     day: [0x000000, 0x06080e], sunset: [0x000000, 0x0a0a14], night: [0x000000, 0x020305], below: 0x0c1220,
@@ -42,6 +44,7 @@ export const SPACE_SKY = {
     light: [0xff8050, 1.2], hemi: [0x7a2a14, 0xff6a28, 1.5], fog: [180, 2600], glowNight: true,   // lit from below by lava, day or night
     bodies: [{ at: [-25, 24], r: 0.05, type: 'rock', c1: 0x6a4a40, c2: 0x2a1a16, atmo: 0x000000 }],
     storm: { fog: 0x2a1a16, far: 240, dim: 0.5 },
+    clouds: { top: 0x140a08, under: 0x2a120c, glow: 0xff4a12, k: 0.92, scale: 1.6, thr: 0.44 },   // ash lit red from below
   },
   crystal: {
     day: [0x2c1660, 0x5fc4bc], sunset: [0x1c0e44, 0xd0709a], night: [0x05030e, 0x18142c], below: 0x1c3038,
@@ -49,6 +52,7 @@ export const SPACE_SKY = {
     sun2: [-30, 13], sun2Col: 0x6fd8ff, light: [0xffe0b4, 1.85], light2: [0x60d4ff, 0.95], hemi: [0xa888e0, 0x284a52, 0.95], fog: [300, 3200],
     bodies: [{ at: [8, 40], r: 0.07, type: 'gas', c1: 0xd8c0f0, c2: 0x9a78c8, c3: 0xb8a0e0, atmo: 0xe0c8ff }],
     storm: { fog: 0x4a6a78, far: 700, dim: 0.75 },
+    clouds: { top: 0xf2e4ff, under: 0x9a86c8, k: 0.5, scale: 1.0, thr: 0.58 },
   },
   station: {
     day: [0x000000, 0x020308], sunset: [0x000000, 0x050510], night: [0x000000, 0x010204], below: 0x000000,
@@ -75,6 +79,7 @@ export function createSpaceSky(scene, theme, opts = {}) {
   const day = cfg.day.map(C), sunset = cfg.sunset.map(C), night = cfg.night.map(C);
   const B = cfg.bodies.slice(0, 4);
   const NB = 4;
+  const lvl = quality().level, QL = lvl === 'low' ? 0 : lvl === 'medium' ? 1 : 2;
   const arr = (f, d) => Array.from({ length: NB }, (_, i) => (B[i] ? f(B[i]) : d()));
   const uniforms = {
     top: { value: day[0].clone() }, horizon: { value: day[1].clone() }, below: { value: C(cfg.below) },
@@ -92,6 +97,8 @@ export function createSpaceSky(scene, theme, opts = {}) {
     bRingN: { value: arr((b) => rv(...(b.ringTilt || [0, 1, 0])), () => V(0, 1, 0)) },
     bPole: { value: arr((b) => rv(...(b.pole || [0.1, 1, 0.2])), () => V(0, 1, 0)) },
     arcN: { value: cfg.arc ? rv(...cfg.arc.n) : V(0, 1, 0) }, arcW: { value: cfg.arc ? cfg.arc.w : 0 },
+    clTop: { value: C(cfg.clouds?.top ?? 0) }, clUnder: { value: C(cfg.clouds?.under ?? 0) }, clGlow: { value: C(cfg.clouds?.glow ?? 0).multiplyScalar(0.4) },
+    clK: { value: cfg.clouds?.k ?? 0 }, clScale: { value: cfg.clouds?.scale ?? 1 }, clThr: { value: cfg.clouds?.thr ?? 0.5 },
   };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 48, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms,
@@ -100,6 +107,7 @@ export function createSpaceSky(scene, theme, opts = {}) {
       #define NB ${NB}
       uniform vec3 top, horizon, below, sunDir, sunColor, halo, sun2Dir, sun2Color, neb1, neb2, arcN, nebN;
       uniform float sunSize, sun2On, stars, time, overcast, starVis, nebK, arcW;
+      uniform vec3 clTop, clUnder, clGlow; uniform float clK, clScale, clThr;
       uniform int nB;
       uniform vec3 bDir[NB], bC1[NB], bC2[NB], bC3[NB], bAtmo[NB], bRingN[NB], bPole[NB];
       uniform float bR[NB], bType[NB];
@@ -122,18 +130,58 @@ export function createSpaceSky(scene, theme, opts = {}) {
           float m = fbm(dir * 5.0 + vec3(9.0, 2.0, 0.0));
           float band = exp(-pow(dot(dir, normalize(nebN)) / 0.42, 2.0));
           vec3 neb = neb1 * smoothstep(0.42, 0.8, n) * (0.6 + 0.8 * m) + neb2 * smoothstep(0.5, 0.85, m) * smoothstep(0.35, 0.7, n);
+          ${QL ? `
+          // domain-warped detail: bright, twisting filaments along the gas edges, a hot pale core where it is
+          // densest, and dark dust lanes that cut across it (absorbing, not just less bright)
+          vec3 wq = dir * 7.0 + vec3(n, m, n * m) * 2.4;
+          float rid = 1.0 - abs(vn(wq) * 2.0 - 1.0);
+          float fil = pow(rid, 6.0) * smoothstep(0.38, 0.62, n);
+          neb += mix(neb1, neb2, smoothstep(0.35, 0.75, vn(wq * 0.5 + 4.0))) * fil * 1.3;
+          neb += mix(neb1, vec3(1.0, 0.92, 0.85), 0.55) * smoothstep(0.66, 0.86, n) * smoothstep(0.5, 0.8, m) * 0.6;
+          float dust = smoothstep(0.52, 0.7, fbm(dir * 9.0 + vec3(n * 3.0, 0.0, 1.0))) * smoothstep(0.4, 0.6, n);
+          neb *= 1.0 - 0.75 * dust;` : ''}
           col += neb * nebK * band * 0.55 * sv;
           col -= vec3(0.03) * smoothstep(0.55, 0.75, m) * band * nebK * sv;   // dark dust lanes
         }
         if (stars > 0.0) {
-          vec3 q = floor(dir * 520.0);
-          float s = hash(q);
-          float tw = 0.75 + 0.25 * sin(time * 2.0 + s * 40.0);
-          float big = step(0.99935, s);
-          vec3 tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.85, 0.7), fract(s * 97.0));
-          col += tint * (step(0.9965, s) * 0.55 + big * 1.4) * tw * stars * sv * smoothstep(-0.02, 0.06, h);
-          float s2 = hash(floor(dir * 1400.0));                                  // dense faint background
-          col += vec3(0.5, 0.55, 0.65) * step(0.996, s2) * 0.25 * stars * sv * smoothstep(-0.02, 0.06, h);
+          float hz = stars * sv * smoothstep(-0.02, 0.06, h);
+          // the galaxy's plane: a broad band where faint stars crowd together, with a glow of unresolved ones
+          vec3 G = normalize(vec3(-0.42, 0.62, 0.66));
+          float gd = dot(dir, G), gal = exp(-gd * gd / 0.03);
+          float clump = vn(dir * 9.0 + 2.0) * 0.6 + vn(dir * 23.0) * 0.4;
+          col += vec3(0.42, 0.45, 0.58) * gal * (0.25 + 0.75 * clump) * 0.075 * hz * (1.0 - 0.6 * smoothstep(0.5, 0.7, vn(dir * 14.0 + 7.0)));
+          // stars as round points jittered in their cells (not whole cells), a power law of brightness and a
+          // spread of colours from red dwarfs to blue giants; the brightest get a small cross-shaped glint
+          for (int L = 0; L < ${QL ? 3 : 2}; L++) {
+            // L 0: dense faint stars; 1: the common ones; 2 (Medium/High): a few bright ones with a glow and glint
+            float sc = L == 0 ? 900.0 : L == 1 ? 340.0 : 110.0;
+            vec3 sp = dir * sc, cell = floor(sp);
+            float s = hash(cell + float(L) * 31.0);
+            float thr = L == 0 ? 0.988 - 0.04 * gal : L == 1 ? 0.986 : 0.9965;
+            if (s > thr) {
+              // bright stars sit near their cell's middle so the glow and glint never reach the cell's edge
+              vec3 jit = vec3(hash(cell + 1.7), hash(cell + 4.1), hash(cell + 8.3)) * (L == 2 ? 0.16 : 0.5) + (L == 2 ? 0.42 : 0.25);
+              vec3 dv = fract(sp) - jit;
+              dv -= dir * dot(dv, dir);
+              float dd = length(dv) * sc / 340.0;                              // in units of a common star's cell
+              float mag = L == 0 ? 0.22 + 0.2 * hash(cell + 2.9) : L == 1 ? pow(hash(cell + 2.9), 5.0) * 2.0 + 0.35 : 1.6 + 2.2 * hash(cell + 2.9);
+              float tw = 0.8 + 0.2 * sin(time * (1.5 + 3.0 * s) + s * 60.0);
+              float tc = hash(cell + 5.5);
+              vec3 tint = tc < 0.2 ? vec3(1.0, 0.72, 0.55) : tc < 0.55 ? vec3(1.0, 0.93, 0.82) : tc < 0.85 ? vec3(0.9, 0.95, 1.0) : vec3(0.7, 0.8, 1.0);
+              // at least about a pixel across (a star smaller than a pixel would fall between pixel centres and
+              // vanish), dimmed as it is widened so its total light stays the same
+              float pix = length(fwidth(sp));
+              float rad0 = min(0.34 * 340.0 / sc, 0.2), rad = max(rad0, 0.8 * pix);
+              col += tint * smoothstep(rad, 0.0, length(dv)) * min(1.0, pow(rad0 / rad, 1.5)) * mag * tw * hz;
+              if (L == 2) {
+                vec3 ux = normalize(cross(dir, vec3(0.0, 1.0, 0.0))), uy = cross(ux, dir);
+                vec2 q2 = vec2(dot(dv, ux), dot(dv, uy)) * sc / 340.0;
+                float glint = exp(-abs(q2.x) * 14.0) * exp(-abs(q2.y) * 2.6) + exp(-abs(q2.y) * 14.0) * exp(-abs(q2.x) * 2.6);
+                float win = smoothstep(0.4, 0.2, length(dv));                  // fades out well inside the cell
+                col += tint * (glint * 0.16 + exp(-dd * 4.0) * 0.1) * mag * tw * hz * win;
+              }
+            }
+          }
         }
         // suns: small hot discs, a glow, and a wide halo in the halo colour (blue on the red planet)
         float d = dot(dir, normalize(sunDir));
@@ -227,6 +275,21 @@ export function createSpaceSky(scene, theme, opts = {}) {
                 }
               }
             }
+          }
+        }
+        // cloud deck (worlds with air): a layer of dust wisps, crystal haze or volcanic ash on a plane above the
+        // circuit, crowding toward the horizon; sunlit on top, and on the lava world lit red from underneath
+        if (clK > 0.0 && h > 0.0) {
+          vec2 p = dir.xz / (h + 0.06) * clScale + vec2(time * 0.004, time * 0.0015);
+          float d = fbm(vec3(p, 1.3));
+          float c = smoothstep(clThr, clThr + 0.2, d);
+          if (c > 0.002) {
+            float dS = fbm(vec3(p + normalize(sunDir.xz + 1e-5) * 0.25, 1.3));
+            float lit = clamp(0.5 + (d - dS) * 4.0, 0.0, 1.0);
+            vec3 cc = mix(clUnder, clTop, lit * (1.0 - 0.5 * smoothstep(clThr + 0.1, clThr + 0.35, d)));
+            cc += clGlow * (0.35 + 0.65 * exp(-h * 5.0)) * (0.6 + 0.4 * smoothstep(clThr + 0.25, clThr, d)) * (0.85 + 0.15 * sin(time * 0.5 + d * 20.0));
+            cc = mix(cc, horizon, exp(-h * 10.0) * 0.6);
+            col = mix(col, cc, c * clK * smoothstep(0.0, 0.05, h) * (1.0 - 0.5 * overcast));
           }
         }
         gl_FragColor = vec4(col, 0.0);

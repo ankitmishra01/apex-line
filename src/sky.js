@@ -51,8 +51,8 @@ const lerp = THREE.MathUtils.lerp;
 export const FAR_RANGES = {
   mountains: { base: 0.01, amp: 0.085, far: 0.75, freq: 5.5, style: 0, snow: 0.8, col: 0x5c6470, sea: false },
   hills: { base: 0.005, amp: 0.035, far: 0.75, freq: 3.5, style: 1, snow: 0, col: 0x4f5a4a, sea: true },
-  dunes: { base: 0.002, amp: 0.014, far: 0.7, freq: 6.0, style: 1, snow: 0, col: 0xb88f5e, sea: true },
-  mesas: { base: 0.003, amp: 0.035, far: 0.7, freq: 4.0, style: 2, snow: 0, col: 0x8a4a2e, sea: true },
+  dunes: { base: 0.002, amp: 0.014, far: 0.7, freq: 6.0, style: 1, snow: 0, col: 0xb88f5e, sea: true, forest: 0, towns: 0 },
+  mesas: { base: 0.003, amp: 0.035, far: 0.7, freq: 4.0, style: 2, snow: 0, col: 0x8a4a2e, sea: true, forest: 0, towns: 0 },
 };
 export function registerFarRange(kind, style) { FAR_RANGES[kind] = { ...FAR_RANGES.hills, ...style }; }
 
@@ -172,7 +172,17 @@ export function createSky(scene, theme) {
     rangeA: { value: new THREE.Vector4(0, 0, 2, 1) }, rangeOn: { value: 0 }, rangeCol: { value: C(0x56606e) }, rangeLit: { value: C(0xffffff) },
     rangeOpen: { value: new THREE.Vector3(0, 0, 0) },       // x, z: direction of the open (sea) side; y: 1 if any
     rangeSnow: { value: 0 }, rangeFar: { value: 0.8 }, rangeSeed: { value: sr(3) * 50 },
+    // far cumulus field (beyond the instanced clouds): shares the clouds' lit and shade colours (set in apply)
+    cover: SKY_SHARED.uCover, cuLit: { value: C(0xffffff) }, cuShade: { value: C(0xa9b3c4) }, cuAmt: { value: 0.45 + sr(4) * 0.45 },
+    cuOff: SKY_SHARED.uCloudOff,
+    skyGlow: { value: theme.floodlights ? C(0xffb070).multiplyScalar(theme.backdrop?.kind === 'skyline' ? 0.2 : 0.13) : C(0xffc890).multiplyScalar(0.03) },
+    rangeForest: { value: 0 }, rangeForestCol: { value: C(0x2c3a28) }, rangeTowns: { value: 0 }, nightK: SKY_SHARED.uNight,
   };
+  if (theme.trees?.colors?.length) {       // far woods in the region's own tree colours, in shade
+    const avg = new THREE.Color(0, 0, 0);
+    for (const h of theme.trees.colors) avg.add(C(h));
+    uniforms.rangeForestCol.value.copy(avg.multiplyScalar(0.62 / theme.trees.colors.length));
+  }
   SKY_SHARED.skyU = uniforms;   // live dome uniforms: water reflections and the sun glare (post.js) read these
   const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 48, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms,
@@ -185,6 +195,8 @@ export function createSky(scene, theme) {
       uniform vec4 rangeA;
       uniform float sunSize, stars, time, overcast, halo, moon, moonPhase, trailHead, trailAlpha, dusk, cirrus;
       uniform float rain, flash, flashAz, bolt, boltSeed, rainbow, rangeOn, rangeSnow, rangeFar, rangeSeed;
+      uniform vec3 cuLit, cuShade; uniform float cover, cuAmt; uniform vec2 cuOff;
+      uniform vec3 rangeForestCol, skyGlow; uniform float rangeForest, rangeTowns, nightK;
       varying vec3 vDir;
       float hash(vec3 p){ p = fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
       float hash2(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -226,6 +238,16 @@ export function createSky(scene, theme) {
         if (dusk > 0.001) {
           float towards = pow(0.5 + 0.5 * az, 2.5), away = pow(0.5 - 0.5 * az, 1.5);
           float k = dusk * (1.0 - 0.85 * overcast);
+          // twilight gradient: the warm horizon belongs to the sun's side; away from it the horizon is a cooler,
+          // paler lilac. Upward the colour passes through a pale, desaturated band (not a muddy mix of orange
+          // and violet) to the deepening blue overhead, so the glow hugs the horizon.
+          vec3 hAway = mix(vec3(lum3(horizon)) * vec3(0.86, 0.84, 0.98), antiCol, 0.35);
+          vec3 hz2 = mix(hAway, horizon, smoothstep(-0.55, 0.85, az));
+          float t = pow(hp, 0.42);
+          vec3 mid = mix(vec3(lum3(hz2) * 0.95) * vec3(0.9, 0.9, 1.06), top, 0.3);
+          vec3 tw = (1.0 - t) * (1.0 - t) * hz2 + 2.0 * t * (1.0 - t) * mid + t * t * top;
+          tw = mix(tw, hz2 * 1.05 + vec3(0.02), exp(-hp * 24.0) * 0.4);
+          col = mix(col, tw, k * smoothstep(-0.02, 0.0, h));
           col = mix(col, duskCol, k * towards * exp(-hp * 7.0) * 0.5);
           col = mix(col, antiCol, k * away * smoothstep(0.015, 0.07, h) * exp(-hp * 7.0) * 0.55);
           col = mix(col, shadowCol, k * away * smoothstep(0.05, 0.0, h) * 0.55);
@@ -241,6 +263,12 @@ export function createSky(scene, theme) {
         col += sunColor * pow(max(d, 0.0), 8.0) * 0.12 * halo * vis;     // wide soft halo through thin cloud
         float ang = acos(clamp(d, -1.0, 1.0));
         col += sunColor * exp(-pow((ang - 0.384) / 0.014, 2.0)) * 0.035 * halo * vis * smoothstep(0.0, 0.1, h);  // faint 22-degree ring
+        // ---- light dome: after dark the venue's floodlights (and any town) light the haze over the horizon in a
+        // low warm glow, so distant ridges stand as silhouettes against it rather than against black ----
+        if (nightK > 0.0) {
+          float gl = exp(-max(h, 0.0) * 9.0) * (0.75 + 0.25 * vn2(vec2(atan(dir.z, dir.x) * 3.0, 1.0)));
+          col += skyGlow * gl * nightK * (1.0 + 1.5 * overcast) * smoothstep(-0.05, 0.0, h);
+        }
         // ---- night: stars (varied brightness and colour, dimmed near the horizon) and the Milky Way ----
         if (stars > 0.0 && h > 0.0) {
           float ext = smoothstep(0.0, 0.3, h);
@@ -298,6 +326,29 @@ export function createSky(scene, theme) {
           float m = smoothstep(0.55, 0.85, n) * patchy;
           col = mix(col, cirrusCol, clamp(m, 0.0, 1.0) * cirrus * 0.35 * smoothstep(0.04, 0.3, h) * (1.0 - overcast));
         }` : ''}
+        // ---- far cumulus: a field of fair-weather clouds on a plane ~1.6 km up, seen far off, so it crowds
+        // toward the horizon in rows (perspective), beyond the instanced clouds overhead. Tops lit from the
+        // sun's side, flat grey bases, a bright rim against a low sun, melting into the horizon haze. ----
+        if (h > 0.004 && h < 0.3) {
+          float dist = 1.0 / (h + 0.03);                                    // ~ distance over the cloud height
+          vec2 p = dir.xz * dist * vec2(1.3, 1.3) + cuOff / 900.0 + vec2(rangeSeed, 0.0);
+          // clumps: big heaped clouds with gaps of clear sky between them, not an even sheet of flecks
+          float d = fbm2(p, ${QL ? 5 : 3}) * 0.75 + vn2(p * 0.35 + 7.0) * 0.35 - 0.05;
+          float thr = mix(0.66, 0.46, clamp(cuAmt * (cover - 0.2), 0.0, 1.0));
+          float c = smoothstep(thr, thr + 0.12, d);
+          if (c > 0.002) {
+            vec2 toS = normalize(sh2) * 0.35;
+            float dS = fbm2(p + toS, ${QL ? 4 : 2}) * 0.75 + vn2((p + toS) * 0.35 + 7.0) * 0.35 - 0.05;   // density toward the sun
+            float lit = clamp(0.55 + (d - dS) * 5.0, 0.0, 1.0);
+            float base = smoothstep(thr + 0.02, thr + 0.3, d);                  // thick middles: the grey undersides
+            vec3 cc = mix(cuShade, cuLit, lit * (1.0 - 0.45 * base));
+            cc += sunColor * pow(max(az, 0.0), 6.0) * (1.0 - c) * 0.6 * (1.0 - moon);   // silver edges toward the sun
+            float far = exp(-h * 16.0);
+            cc = mix(cc, horizon, far * 0.75 + 0.1);
+            float fade = smoothstep(0.004, 0.03, h) * smoothstep(0.3, 0.14, h) * (1.0 - overcast);
+            col = mix(col, cc, c * fade * 0.92);
+          }
+        }
         // ---- stratus deck: covers the sky as overcast rises, darker where it is thick; low scud in the rain ----
         if (overcast > 0.01 && h > -0.05) {
           float pr = 1.0 / (hp + 0.07);
@@ -341,7 +392,27 @@ export function createSky(scene, theme) {
               float sl = rangeA.x + rangeA.y * mix(1.0, rangeFar, 1.0 - fb) * 0.42;
               float sn = smoothstep(sl, sl + 0.006, h + (vn2(vec2(atan(c.y, c.x) * 160.0, h * 400.0)) - 0.5) * 0.008);
               rc = mix(rc, vec3(0.93, 0.95, 1.0) * rangeLit, rangeSnow * sn);
-              col = mix(rc, mix(horizon, top, 0.12), hz);
+              float azR = atan(c.y, c.x);
+              vec3 glow = vec3(0.0);
+              // forest on the lower slopes: dark, clumpy woods up to a ragged tree line, meadows in the gaps
+              if (rangeForest > 0.0) {
+                float tl = mix(0.0, rh, 0.32 + 0.2 * vn2(vec2(azR * 12.0, s)));
+                float wood = smoothstep(tl, tl - 0.004, h) * smoothstep(0.3, 0.55, vn2(vec2(azR * 55.0, s + 3.0)) + 0.25);
+                float clumps = 0.75 + 0.35 * vn2(vec2(azR * 900.0, h * 900.0));
+                rc = mix(rc, rangeForestCol * rangeLit * clumps, wood * rangeForest * (1.0 - sn * rangeSnow));
+              }
+              // villages strung along the foot of the nearer range: pale walls by day, warm windows after dark
+              if (rangeTowns > 0.0 && b == 1) {
+                float town = smoothstep(0.62, 0.78, vn2(vec2(azR * 30.0, s + 9.0)));
+                float foot = smoothstep(0.0065, 0.0015, h) * step(0.0, h);
+                vec2 wc = vec2(azR * 900.0, h * 900.0);
+                float win = step(0.7, hash2(floor(wc))) * smoothstep(0.5, 0.15, length(fract(wc) - 0.5));
+                float houses = town * foot * smoothstep(0.35, 0.6, vn2(wc * 0.2));
+                rc = mix(rc, vec3(0.82, 0.8, 0.74) * rangeLit, houses * 0.5 * (1.0 - nightK) * rangeTowns);
+                glow = vec3(1.0, 0.7, 0.36) * win * town * foot * nightK * rangeTowns * (0.8 + 0.2 * sin(time * 0.7 + hash2(floor(wc)) * 40.0));
+              }
+              col = mix(rc, mix(horizon, top, 0.12), hz * (1.0 - 0.35 * fb * (1.0 - rain)));
+              col += glow * (1.0 - 0.7 * hz);
             }
           }
         }
@@ -568,6 +639,9 @@ export function createSky(scene, theme) {
   // texels go where the camera looks instead of half of them landing behind it
   const half = lvl === 'high' ? 55 : lvl === 'low' ? 70 : 62;
   sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
+  // penumbra: the PCF kernel's radius in shadow-map texels. High's 4096 map over a ~110 m box is ~2.7 cm a
+  // texel, so radius 1 gives razor edges; a wider disc reads like the sun's real half-degree penumbra.
+  sun.shadow.radius = lvl === 'high' ? 3.2 : lvl === 'medium' ? 1.8 : 1;
   scene.add(hemi, sun, sun.target);
   scene.fog = new THREE.Fog(day[1].getHex(), 500, 2600);
   scene.background = new THREE.Color();
@@ -608,7 +682,7 @@ export function createSky(scene, theme) {
   // scratch colours (no allocation per call)
   const K = { top: new THREE.Color(), hor: new THREE.Color(), a: new THREE.Color(), b: new THREE.Color(), sunCol: new THREE.Color(), dir: new THREE.Vector3() };
   const COL = {
-    sunDay: C(0xfff2d6), sunSet: C(0xff9a55), sunNight: C(0xbcd0ff), white: C(0xffffff), grey: C(0xdde3ea),
+    sunDay: C(0xfff2d6), sunSet: C(0xff9a55), sunNight: C(0xbcd0ff), white: C(0xffffff), grey: C(0xdde3ea), moon: C(0xc4d2f2),
     hemiDay: C(0xdaeeff), hemiSet: C(0xc9c4d4),   // sunset fill comes from the darkening sky overhead (cool), warmth from the sun itself
     hemiNight: C(0x6f7fb0), hemiOver: C(0xb9c0c8),
     gDay: C(0x4a5a3a), gNight: C(0x101018), gOver: C(0x3a3f3a),
@@ -619,6 +693,12 @@ export function createSky(scene, theme) {
     rain: C(0x7c8794),
   };
   const mixTo = (out, a, b, k) => out.copy(a).lerp(b, k);
+  // light bounced up from the land takes the region's ground colour (warm off sand and red earth, green off
+  // lawns), at about the old green bounce's brightness
+  if (theme.ground) {
+    const gc = C(theme.ground).lerp(COL.gDay, 0.3);
+    COL.gDay.copy(gc.multiplyScalar(lum(COL.gDay) * 1.05 / Math.max(0.02, lum(gc))));
+  }
 
   // Time of day, then overcast and rain on top of it (see setOvercast), so they compose in any order.
   function apply() {
@@ -665,8 +745,10 @@ export function createSky(scene, theme) {
     const L = lerp(lerp(1, 0.75, kSun), 0.12, kNight) * (1 - 0.35 * k);
     uniforms.rangeLit.value.copy(COL.white).lerp(sunCol, 0.35 * (1 - kNight)).multiplyScalar(L);
     const day1 = 1 - kNight;                                       // overcast dims the sun, not the floodlights
-    sun.color.copy(K.a.copy(sunCol).lerp(COL.white, kNight)).lerp(COL.grey, k * 0.6 * day1);
-    sun.intensity = lerp(lerp(2.5, 1.5, kSun), 1.25, kNight) * (1 - 0.62 * k * day1);
+    // after dark the key light stands in for the floodlights (white) or, where there are none, for the moon:
+    // cooler and dimmer, so a moonlit night reads as night
+    sun.color.copy(K.a.copy(sunCol).lerp(theme.floodlights ? COL.white : COL.moon, kNight)).lerp(COL.grey, k * 0.6 * day1);
+    sun.intensity = lerp(lerp(2.5, 1.5, kSun), theme.floodlights ? 1.25 : 1.0, kNight) * (1 - 0.62 * k * day1);
     state.sunOffset.copy(uniforms.sunDir.value).multiplyScalar(180);
     SKY_SHARED.uSunCol.value.copy(sun.color).multiplyScalar(sun.intensity / 2.5);
     hemi.color.copy(mixTo(K.a, COL.hemiDay, COL.hemiSet, kSun).lerp(COL.hemiNight, kNight)).lerp(COL.hemiOver, k * 0.7);
@@ -689,6 +771,7 @@ export function createSky(scene, theme) {
     const shade = mixTo(K.a, COL.shDay, COL.shSet, kSun).lerp(COL.shNight, kNight);
     cloudU.uShade.value.copy(shade).lerp(K.b.setRGB(g * 0.4, g * 0.43, g * 0.48), k * 0.92);
     cloudU.uSunCol.value.copy(sunCol).multiplyScalar(1 - kNight);
+    uniforms.cuLit.value.copy(cloudU.uLit.value); uniforms.cuShade.value.copy(cloudU.uShade.value);
     cloudU.uAlpha.value = lerp(lerp(0.95, 0.55, kNight), 1, k);
     cloudU.uThick.value = k;
     SKY_SHARED.uCover.value = lerp(0.55, 1.02, smooth(0, 0.7, k));
@@ -720,6 +803,9 @@ export function createSky(scene, theme) {
     uniforms.rangeA.value.set(s.base, s.amp, s.freq, s.style);
     uniforms.rangeCol.value.set(s.col);
     uniforms.rangeSnow.value = s.snow || 0;
+    uniforms.rangeForest.value = s.forest ?? (s.style === 2 || s.kind === 'dunes' ? 0 : 0.8);
+    if (s.forestCol) uniforms.rangeForestCol.value.set(s.forestCol);
+    uniforms.rangeTowns.value = s.towns ?? (s.forest === 0 ? 0 : 1);
     uniforms.rangeFar.value = s.far ?? 0.8;
     const o = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }[waterSide];
     // a lake among mountains still has ranges across it; the open sea does not
