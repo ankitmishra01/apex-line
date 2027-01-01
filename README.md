@@ -1,10 +1,116 @@
 # Apex Line
 
-A 3D open-wheel racing game in your browser. Race eleven computer drivers on twelve original circuits around the world. Pick **Arcade** to fight with items and dodge hazards, or **Grand Prix** for pure racing.
+**A 3D racing game that runs in the browser. Race single-seaters, superbikes or race trucks against eleven computer drivers on <!-- circuits:count -->twelve<!-- /circuits:count --> original circuits, in a one-off race or a full championship.**
 
-**Play it:** https://ankitmishra01.github.io/apex-line/
+**[Play it now](https://ankitmishra01.github.io/apex-line/)**: no install, no sign-up and no tracking. It works on phones too, and stays silent until you press M.
 
-Built with [three.js](https://threejs.org/) and [Claude Code](https://claude.com/claude-code). There's no install, no build step and no tracking, and the game is silent unless you press M.
+![Single-seaters racing at sunset on the Rani Bagh Ring](docs/hero.jpg)
+
+![Gameplay: an Arcade race, a night race and superbikes](docs/gameplay.gif)
+
+Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code), directing Claude and several AI agents working in parallel in plain English. See [How it was built](#how-it-was-built).
+
+<!-- TODO(space): if the space circuits land, change the first line to "<n> original circuits on Earth and in space" (the count comes from tools/readme-circuits.mjs). -->
+
+## Features
+
+- **<!-- circuits:num -->12<!-- /circuits:num --> circuits** on six continents, each with its own scenery, terrain and light. You race past an Alpine lake, a floodlit desert, a harbour street circuit, the Caribbean coast, a New England forest, the Australian outback, a Rajasthan palace ring, the Cape Town coast, a Norwegian fjord under the aurora, the Patagonian Andes, the East African savanna and an Aegean hill town.
+<!-- TODO(space): if the space circuits merge, add this bullet (with the planet count and gravity from src/circuits.js):
+- **Space circuits** on other planets, each with its own gravity and alien spectators.
+-->
+- **Three vehicle classes.** Single-seaters with downforce, slipstream and dirty air. Superbikes that lean up to about 57°, wheelie, stoppie and crash as a lowside or highside. 5,300 kg race trucks with a 160 km/h limiter, brake fade and body roll.
+- **A full field of 12**, made-up drivers and teams with their own numbers and liveries. You start from the back of a painted two-column grid.
+- **Championship** across the circuits on Earth (full season or a short one of four races), with points, standings and a save that survives a reload.
+- **Ghost car** of your best lap on each circuit and vehicle, with a live gap shown on the HUD. **Time trial** if you'd rather drive alone.
+- **Replays like a TV broadcast.** A director cuts between 8 to 12 trackside cameras per circuit, a helicopter and an onboard view. After the race, the **podium** has confetti in the team colours.
+- **Live commentary** from two made-up commentators, a play-by-play caller and an analyst. They call passes, crashes, rain and the finish, as captions with an optional browser voice.
+- **Two modes.** Grand Prix is pure racing. Arcade adds seven items, twin guns, oil, mines and boost pads.
+- **Weather and night.** It can be dry, wet or changeable, with showers mid-race, a track that dries along the racing line, and rain curtains, lightning and rainbows. Floodlights light pools of track after dark, cars light the road, and wet asphalt shows light streaks.
+- **People.** Up to 2,400 fans: men, women and children of different builds and skin tones. They follow the cars with their heads, wave flags and stand up for the leader. Marshals in hi-vis carry flags and radios, photographers have long lenses, and every team has a pit crew in its own colours.
+- **Crashes with consequences.** Every hit is graded by speed against the barrier that is really there (concrete, guardrail, tyre wall or energy blocks). Wings, wheels and sidepods break off at their own impact speeds and change the handling. Bikes throw their riders.
+- **Crash feel.** Camera shake, a brief hit-stop, a slow-motion trackside cut for big crashes and a damage diagram on the HUD. All of it can be reduced or switched off.
+- **Sound engine.** Every sound is synthesised from the physics, with no recordings: a V6, an inline-4 or a turbodiesel, gear changes, tyres, kerbs, Doppler pass-bys and the crowd. **It stays silent until you press M.**
+- **Plays anywhere.** Keyboard, gamepad or on-screen touch controls. Graphics run at Low, Medium or High, and Auto picks one for your device.
+
+**Coming next:** driver assists by difficulty, tyre wear and punctures, heavier damage for every driver, and pit stops.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Night race under floodlights at Dune Lights](docs/shots/night-dune-lights.jpg) | ![Racing in the rain at Maple Ridge](docs/shots/rain-maple-ridge.jpg) |
+| Night race under floodlights, Dune Lights | Full wet at Maple Ridge |
+| ![Superbikes leaning through a corner at Cape Point](docs/shots/superbikes-cape-point.jpg) | ![Arcade mode on the Marina Quay street circuit](docs/shots/arcade-marina-quay.jpg) |
+| Superbikes at Cape Point | Arcade mode at Marina Quay |
+| ![Cockpit view at Palm Reef](docs/shots/cockpit-palm-reef.jpg) | ![Grandstand crowd at Lakeside Park](docs/shots/crowd-lakeside-park.jpg) |
+| Cockpit view at Palm Reef | The grandstand at Lakeside Park |
+
+## How it was built
+
+Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. By 31 December 18:50 ET the integration branch had 82 commits. <!-- TODO(merge): update the end date and commit count from `git log -1 --format=%ad --date=iso` and `git rev-list --count HEAD` on the final merge. -->
+
+**Parallel agents.** The work was split across several Claude Code agents, each on its own git worktree and branch, working at the same time on separate parts of the game. The first round covered the track, the vehicles, the people and scenery, and the weather. Later rounds covered the new circuits, race trucks, commentary, touch controls, the ghost car, the championship, replays and the podium, the menu and HUD, the 12-car grid, crash physics, crash feel, the sound engine, graphics and crowd realism. An orchestrating Claude Code session handed out the work, merged each branch into an integration branch, settled conflicts, and ran the checks below before anything reached `main`.
+
+**Quality gates.** Every merge has to pass these. Counts are the PASS lines each suite printed at integrate 1f29d69 (`node tools/count-checks.mjs`):
+
+<!-- checks:table -->
+| Suite | What it checks | Checks |
+|---|---|---|
+| `tests/sim.mjs` | Physics: impacts, slides, slipstream, spin recovery, a 12-car race from the grid | 70 |
+| `tests/circuits.mjs` | Every circuit: lap length, track spacing, corner radius, the grid fits, a 12-car race on each | 459 |
+| `tests/arcade.mjs` | Arcade items, guns and hazards | 116 |
+| `tests/bikes.mjs` | Superbike performance, lean, crashes and races | 144 |
+| `tests/trucks.mjs` | Truck limiter, braking and fade, roll and cab lag, contact, 12-truck races | 152 |
+| `tests/impact.mjs` | Severity bands, energy and momentum, barriers, yaw caps, parts, bike crash types | 57 |
+| `tests/springs.mjs` | Suspension and body-motion springs: frequency, damping, stability | 67 |
+| `tests/feel.mjs` | Shake decay, hit-stop caps, reduced motion, a 200-impact stress test | 71 |
+| `tests/weather.mjs` | Wet grip, AI in the wet, changeable showers, drying line | 31 |
+| `tests/replay.mjs` | Ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit | 31 |
+| `tests/championship.mjs` | Points and standings for 6 and 12 cars, ghost encoding and storage | 69 |
+| `tests/commentary.mjs` | Calls for the start, passes, rain, final lap and finish; no repeats, rate limit | 60 |
+| `tests/commentary-ui.mjs` | Never speaks when muted or set to captions only; cancel and ducking | 24 |
+| `tests/audio.mjs` | Engine orders per class, gearbox ratios and shifts, silent by default | 70 |
+| `tests/sfx.mjs` | Doppler, air absorption, tyre squeal gate, voice and node budgets, ducking | 44 |
+| **15 Node suites** | | **1,465** |
+<!-- /checks:table -->
+
+The Node suites need no browser. On top of them:
+
+- **Browser tests.** `tests/browser.mjs` boots the real game in headless Chrome, drives, steers and races to the results screen, and fails on any page error. `tests/audio-browser.mjs` renders the engines offline and checks pitch, shift dips and Doppler, that the output is exactly silent when muted, and that no audio exists before M is pressed.
+- **Screenshot review.** Headless Chrome captures every circuit, and the shots are reviewed after each visual change.
+- **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when the average frame takes over 22 ms, and phones start on Low. On Low, only the 4 vehicles nearest the camera cast shadows.
+- **Repeatable images.** The pictures above are made by [`tools/capture.mjs`](tools/capture.mjs), which drives the game's clock frame by frame in headless Chrome.
+
+**Size at integrate 1f29d69:** 38 JavaScript modules in `src/` (18,748 lines), 18 test files (3,438 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step. <!-- TODO(merge): recount with `ls src/*.js | wc -l`, `cat src/*.js | wc -l`, `ls tests/*.mjs | wc -l`, `cat tests/*.mjs | wc -l`, and re-run `node tools/count-checks.mjs`, pasting the result into the checks table. -->
+
+## Circuits
+
+<!-- circuits:table -->
+| Circuit | Region | Lap | Default time | Character |
+|---|---|---|---|---|
+| Lakeside Park | Alps, Europe | 3.45 km | Day | A classic mountain-lake circuit with a long start straight, quick direction changes and a loop above the water. |
+| Dune Lights | Arabian Desert, Middle East | 5.19 km | Night | A floodlit desert speedway with a 1.3 km main straight into a heavy-braking hairpin, then fast sweepers across the dunes. |
+| Marina Quay | Harbour city, Southeast Asia | 2.88 km | Sunset | A tight street circuit of right-angle junctions between close walls, with a pier hairpin that pokes out over the harbour. |
+| Palm Reef | Caribbean coast | 3.63 km | Day | Flowing coastal sweepers along the beach road, broken up by one tight inland hairpin. |
+| Maple Ridge | New England, North America | 3.70 km | Day | A narrow forest road of linked esses and rolling sweepers that rewards rhythm more than raw speed. |
+| Red Gum Downs | Outback, Australia | 5.19 km | Day | A wide, fast plain circuit of long-radius bends where the cars run flat out for most of the lap. |
+| Rani Bagh Ring | Rajasthan, India | 4.72 km | Sunset | A fast, flowing run through old palace grounds below a hill fort, with sweeping curves past the lake and two slow corners through the bazaar. |
+| Cape Point Ring | Cape Town, South Africa | 4.79 km | Day | A coastal circuit of fast seaside sweepers along the Atlantic, a quick climb-and-dip through the esses and a tight hairpin at the mountain end. |
+| Ravnfjord Ring | Fjord country, Norway | 4.02 km | Dusk | A fjord-side road under dark cliffs and waterfalls: fast sweepers along the still water, a climb to a tight hairpin up the valley side, and a quick run back along the foot of the cliffs. Races start at dusk, with the northern lights overhead. |
+| Cerro Viento | Patagonian Andes, South America | 4.92 km | Day | A wide, windswept plateau circuit below granite spires and a glacier: very long straights by a turquoise lake, high-speed kinks and huge run-off. |
+| Nyika Plains | Savanna, East Africa | 3.12 km | Sunset | A flowing run across the golden grass plains, with linked medium-speed bends, red-earth run-off and a lone snow-capped volcano on the horizon. |
+| Porto Lefko | Aegean island, Mediterranean | 2.70 km | Day | A tight street circuit climbing through a whitewashed hill town: a fast sea-front straight, then right-angle turns between close walls and a tunnel under the old town. |
+<!-- /circuits:table -->
+
+The table is generated from `src/circuits.js` by `node tools/readme-circuits.mjs`.
+
+<!-- TODO(space): if the space circuits merge, add a "Space circuits" table (planet, gravity, spectators) generated the same way; extend tools/readme-circuits.mjs to read the gravity field. -->
+
+Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+
+The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
+
+<!-- TODO(space): if the space circuits merge, add a "## Space circuits" section here from src/circuits.js: planets, the gravity on each and what it changes, the alien spectators, and that the championship stays on Earth. -->
 
 ## The field
 
@@ -27,6 +133,12 @@ Twelve on the grid: you start from the back (slot 12) and the eleven computer dr
 
 The grid is two staggered columns, 8 m apart (98 m from pole to slot 12), painted with numbered boxes on every circuit (`src/grid.js`). The timing tower by the pits shows all twelve positions, and the pit crew wear the team colours.
 
+## Vehicles
+
+Pick **Single-seater**, **Superbike** or **Race truck** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
+
+**Race trucks** are original cab-over tractor units (no trailer) in the team colours: 5,300 kg, a 160 km/h speed limiter, 0-100 km/h in about 5 s and water-cooled brakes that stop from 160 km/h in about 100 m, but fade a little when they get hot (above about 60 km/h you see the cooling water spray off the wheels). They are heavy to turn, their tall bodies roll 3-5° in the corners and pitch under braking and power, with the cab swaying a moment behind the chassis on its own springs, and their big frontal area gives a strong slipstream. In contact they lean on each other and push rather than bounce. Black diesel smoke puffs from the stacks on full throttle. Trucks race only trucks, in Grand Prix and Arcade, and lap about 30-50% slower than the cars (75% on Red Gum Downs, where the limiter holds them back on the long straights). The chase camera sits higher and further back; the cockpit view is from the driver's seat. With sound on (M) you hear a diesel note and the air brakes hiss. Add `?vehicle=truck` to the URL to start on trucks.
+
 ## Championship
 
 Pick **Championship** in the Mode menu to race a season: every circuit in a fixed order (or a short
@@ -36,7 +148,7 @@ After each race the results screen shows the season standings (points and wins) 
 after the last race it crowns the champion. The season is saved in your browser, so **Continue season**
 picks it up after a reload; **New season** starts again. The vehicle and lap count are fixed for the season.
 
-## Ghost car
+## Ghost car and time trial
 
 Every lap you drive is recorded. When a lap beats your best for that circuit, vehicle and rules (Arcade or
 Grand Prix/Championship), it's saved in the browser, and from then on a see-through copy of your car (or bike)
@@ -45,34 +157,6 @@ computer drivers, items and guns ignore it. Next to the lap times the HUD shows 
 or behind (red, +0.42) you are against the ghost at the same point of the lap. Set **Ghost: Off** in the menu
 to hide it. For a quiet run, set **Rivals: None (time trial)** to race alone. Ghosts are compact (about
 12-17 KB a lap); all of them together are kept under about 200 KB, dropping the oldest first.
-It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
-
-## Vehicles
-
-Pick **Single-seater**, **Superbike** or **Race truck** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
-
-**Race trucks** are original cab-over tractor units (no trailer) in the team colours: 5,300 kg, a 160 km/h speed limiter, 0-100 km/h in about 5 s and water-cooled brakes that stop from 160 km/h in about 100 m, but fade a little when they get hot (above about 60 km/h you see the cooling water spray off the wheels). They are heavy to turn, their tall bodies roll 3-5° in the corners and pitch under braking and power, with the cab swaying a moment behind the chassis on its own springs, and their big frontal area gives a strong slipstream. In contact they lean on each other and push rather than bounce. Black diesel smoke puffs from the stacks on full throttle. Trucks race only trucks, in Grand Prix and Arcade, and lap about 30-50% slower than the cars (75% on Red Gum Downs, where the limiter holds them back on the long straights). The chase camera sits higher and further back; the cockpit view is from the driver's seat. With sound on (M) you hear a diesel note and the air brakes hiss. Add `?vehicle=truck` to the URL to start on trucks.
-
-## Circuits
-
-| Circuit | Region | Character |
-|---|---|---|
-| Lakeside Park | Alps, Europe | Mountain lake, long start straight |
-| Dune Lights | Arabian desert | Floodlit at night, 1.3 km straight into a hairpin |
-| Marina Quay | Harbour city, Southeast Asia | Tight street circuit at sunset, walls close |
-| Palm Reef | Caribbean coast | Flowing seaside sweepers |
-| Maple Ridge | New England | Autumn esses through the forest |
-| Red Gum Downs | Australian outback | Wide and very fast |
-| Rani Bagh Ring | Rajasthan, India | Fast and flowing below a hill fort, two slow bazaar corners |
-| Cape Point Ring | Cape Town, South Africa | Atlantic sweepers, esses and a hairpin below a flat-topped mountain |
-| Ravnfjord Ring | Fjord country, Norway | Dusk under the northern lights: fast sweepers by still water, a hairpin up the valley side |
-| Cerro Viento | Patagonian Andes | Very long straights and high-speed kinks under granite spires, wide run-off, strong wind |
-| Nyika Plains | East African savanna | Golden hour: flowing medium-speed bends, red-earth run-off, herds and a snow-capped volcano |
-| Porto Lefko | Aegean island | Tight street circuit up a whitewashed hill town, a covered section and a fast sea-front straight |
-
-Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
-
-The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
 
 ## Weather
 
@@ -83,13 +167,11 @@ are also available. Rain affects every driver, cars and bikes alike: less grip, 
 11-19% slower in full wet), spray behind every car, a darker sky, a glossy road with puddles, rain lights,
 umbrellas in the stands and drops on the screen in the cockpit view. In the rain a grey stratus deck closes in with low scud under it, you can see rain curtains in the distance, visibility drops and the mountains fade, and drops splash on the ground around you. Heavy storms sometimes bring lightning (visual only). When a shower clears and the sun is low enough, a faint rainbow may appear.
 
-## Arcade guns
+## Arcade mode
 
-Every car carries twin guns with 20 rounds. Hold **F** (or Ctrl, or the right bumper) to fire at the cars ahead. Each round that lands costs the target a little speed, and a burst of six quick hits spins it. The magazine refills every time you cross the start line, so spend it. Shields shrug off bullets, and nobody can fire in the first 4 seconds of a race. The computer drivers shoot too, when a rival is lined up in front of them. A computer car stuck for 3 seconds is put back on the track.
+**Guns.** Every car carries twin guns with 20 rounds. Hold **F** (or Ctrl, or the right bumper) to fire at the cars ahead. Each round that lands costs the target a little speed, and a burst of six quick hits spins it. The magazine refills every time you cross the start line, so spend it. Shields shrug off bullets, and nobody can fire in the first 4 seconds of a race. The computer drivers shoot too, when a rival is lined up in front of them. A computer car stuck for 3 seconds is put back on the track.
 
-## Arcade items
-
-Drive through the glowing drones to pick up an item. Cars further back get stronger ones.
+**Items.** Drive through the glowing drones to pick up an item. Cars further back get stronger ones.
 
 | Item | What it does |
 |---|---|
@@ -169,6 +251,7 @@ they have stopped. Heavy trucks push other vehicles instead of bouncing off them
 
 The feedback scales with the band. Heavy and Big hits shake the camera, widen the view for a moment and briefly slow time (at most 0.15 s). A Big crash cuts to a trackside camera in slow motion for about a second; press any key to skip it. Shards and loose wings and wheels scatter and come to rest. Tyre walls squash and stay pushed back, guardrails throw a trail of sparks, and gravel traps kick up dust. The small diagram next to your speed shows which parts are damaged, and lost parts are outlined. A gamepad rumbles on contact. The **Camera shake** menu option has three settings: Full, Reduced (light shake only, with no slow motion, freeze or zoom) and Off. Reduced is the default when your system asks for reduced motion.
 
+
 ## Controls
 
 | Key | Action |
@@ -186,9 +269,10 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
 | Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
 
-The touch controls appear on touch screens and hide again when you use a keyboard or gamepad.
+The touch controls appear on touch screens and hide again when you use a keyboard or gamepad. It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
 
 Your best lap on each circuit is saved in the browser, along with a ghost of it.
+
 
 ## Graphics
 
@@ -205,6 +289,18 @@ After dark, the floodlights light pools of track (on every setting), cars and bi
 
 On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car. High also gets a tighter shadow box for sharper shadows, MSAA, more AO samples and the speed blur.
 
+## URL options
+
+Add these to the address, for example `?circuit=cerro-viento&vehicle=truck&weather=wet`:
+
+- `?circuit=<id>`: <!-- circuits:ids -->`lakeside-park`, `dune-lights`, `marina-quay`, `palm-reef`, `maple-ridge`, `red-gum-downs`, `rani-bagh`, `cape-point`, `ravnfjord-ring`, `cerro-viento`, `nyika-plains`, `porto-lefko`<!-- /circuits:ids -->
+- `?vehicle=car|bike|truck`, `?mode=arcade|gp|championship`, `?laps=1|3|5`
+- `?time=circuit|day|sunset|night`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather)
+- `?quality=low|medium|high`, `?cam=cockpit`
+- `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`
+- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster), `?debug`, `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
+- Test hooks: `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.audioProbe()`, `__apex.view(pos, at, fov)` (free camera)
+
 ## Run it yourself
 
 ```bash
@@ -216,14 +312,48 @@ python3 -m http.server 8000
 
 Any static file server works. ES modules don't load from `file://`, so you do need a server.
 
-## How it works
+### Tests
+
+```bash
+node tools/count-checks.mjs  # runs every Node suite below and prints the checks table
+node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, 12-car race from the grid
+node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid fits, a 12-car race
+node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
+node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
+node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll and cab lag, contact, 12-truck races, lap ratio vs cars, Arcade, mesh
+node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide
+node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
+node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
+node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
+node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
+node tests/feel.mjs         # impact feedback: trauma decay, hit-stop caps, reduced motion, deterministic shake, 200-impact pool stress
+node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
+node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
+node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
+python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
+node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M
+```
+
+### README images
+
+```bash
+python3 -m http.server 8765 &
+node tools/capture.mjs http://localhost:8765/                 # hero, social preview, 6 screenshots, GIF
+node tools/capture.mjs http://localhost:8765/ --only=hero,gif # just some of them
+node tools/readme-circuits.mjs                                # refresh the circuit count, ids and table
+```
+
+`capture.mjs` needs Node 22+ and Google Chrome (set `CHROME=` for another path). It encodes the GIF with ffmpeg when that is installed, and with its own encoder when it isn't.
+
+## How the code is organised
 
 | File | What it does |
 |---|---|
-| `src/circuits.js` | The twelve circuits: layout points, width, run-off, region, time of day |
+| `src/circuits.js` | The circuits: layout points, width, run-off, region, time of day |
 | `src/themes.js`, `src/sky.js` | Region look (ground, trees, backdrop, water) and the time-of-day sky: an analytic dome with sun glow, sunset colours, stars, the Milky Way and the moon's phase. It also draws cirrus, a stratus deck, scud, distant ranges (`FAR_RANGES`), rain curtains, lightning and rainbows, plus lit billboard cumulus and cloud shadows (`addCloudShadows`), and the fjord's aurora |
 | `src/items.js` | Arcade mode: pickups, items, projectiles, hazards, boost pads, AI item use |
 | `src/effects.js` | Sparks, tyre smoke, dust, gravel plumes, instanced debris and loose parts, barrier responses (tyre-wall squash, energy blocks, guardrail spark trails), all in fixed pools sized by graphics quality |
+| `src/springs.js` | Damped springs for body motion: suspension pitch, roll and heave, driver and rider heads, the truck cab |
 | `src/feel.js` | Impact feedback: severity bands, camera trauma shake (smooth seeded noise), hit-stop, FOV punch, slow-motion crash cam, gamepad rumble, the HUD damage diagram |
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
 | `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade, body roll and low-bounce contact |
@@ -251,39 +381,15 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/podium.js` | Post-race podium: steps, backboard, confetti, camera swing |
 | `src/grid.js` | The 12-slot starting grid shared by the race, the painted grid boxes and the tests |
 | `src/lod.js` | Low graphics: only the 4 vehicles nearest the camera cast shadows, and small parts are hidden on vehicles beyond 120 m |
+| `src/forceCrash.js` | Test and debug only: forces a crash on a vehicle so the animation can be checked |
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine voices per vehicle class (`AUDIO_PROFILES`: car, bike, truck), virtual gearbox with shift events, master mute gate |
 | `src/sfx.js` | Tyres, kerbs, surfaces, wind, impacts, nearest-three AI cars with Doppler and air absorption, tunnel/grandstand reverb, crowd, view mix and commentary ducking |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
-
-Debug URL options:
-- `?auto`: the computer drives your car.
-- `?ts=4`: runs time four times faster.
-- `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
-- `__apex.audioProbe()`: sound state for tests (gear, rpm, expected and measured engine fundamental, squeal level, voices, reverb zone); reads nothing until sound is on.
-- `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay` (ids: lakeside-park, dune-lights, marina-quay, palm-reef, maple-ridge, red-gum-downs, rani-bagh, cape-point, ravnfjord-ring, cerro-viento, nyika-plains, porto-lefko), `?time=night`, `?mode=gp`, `?vehicle=bike|truck`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather), `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`. `?ghostauto` lets `?auto` laps save a ghost (for testing).
-
-## Tests
-
-```bash
-node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, 12-car race from the grid
-node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid fits, a 12-car race
-node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
-node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
-node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll and cab lag, contact, 12-truck races, lap ratio vs cars, Arcade, mesh
-node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide
-node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
-node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
-node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
-node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
-node tests/feel.mjs         # impact feedback: trauma decay, hit-stop caps, reduced motion, deterministic shake, 200-impact pool stress
-node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
-node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
-node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
-python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
-node tests/audio-browser.mjs   # (server running) renders engines offline: f0 per class, upshift dip, Doppler, muted RMS = 0; in game: no audio before M, pitch tracks rpm
-```
+| `tools/capture.mjs` | Makes the README images and GIF in headless Chrome |
+| `tools/readme-circuits.mjs` | Writes the circuit count, ids and table in this README from `src/circuits.js` |
+| `tools/count-checks.mjs` | Runs the Node test suites and prints the checks table |
 
 ## Licence
 
-MIT. three.js is vendored in `vendor/` under its own MIT licence (`vendor/three-LICENSE`). The cars, circuits, items and names are original. It isn't affiliated with any racing series or game.
+MIT. three.js is vendored in `vendor/` under its own MIT licence (`vendor/three-LICENSE`). The cars, bikes, trucks, circuits, drivers, teams, commentators, items and names are original. It isn't affiliated with any racing series or game.
