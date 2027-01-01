@@ -345,7 +345,7 @@ function asphaltMaps(street, res) {
   return { map: texOf(col, true), normal: texOf(normalFromHeight(hc, 2.2), false), rough: texOf(rc, false) };
 }
 
-// opts.teamColors: the field's livery colours (crowd shirts and flags).
+// opts.teamColors: the field's livery colours (crowd shirts and flags); opts.teamAccents: their accent colours.
 export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const hw = T.hw, WALL = T.wall, TRACK_WIDTH = T.width;
   const updaters = [];
@@ -1493,7 +1493,9 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
 
   // space circuits: alien spectators (aliens.js) in place of people, and their own scenery (space.js)
-  const crowd = theme.aliens ? buildAliens(scene, fanSpots, theme.aliens) : buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  // CROWDVAR: fans dress for the place (opts.region) and wear the teams' colours (opts.teamAccents pairs with teamColors)
+  const crowd = theme.aliens ? buildAliens(scene, fanSpots, theme.aliens, { teamColors: opts.teamColors })
+    : buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c], { region: circuit.theme, teamAccents: opts.teamAccents });
   const space = theme.space ? buildSpaceWorld(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, ground, placedStands }) : null;
   if (space) updaters.push((dt) => space.update(dt));
   const lmCtx = { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) };
@@ -1788,6 +1790,6 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const standZones = placedStands.map(({ i, side, len }) => ({ type: 'stand', s0: T.s[i] - len / 2 - 10, s1: T.s[i] + len / 2 + 10, side, d: WALL + 9,
     x: T.px[i] + T.nx[i] * side * (WALL + 9), z: T.pz[i] + T.nz[i] * side * (WALL + 9) }));
   const surfaceZone = (k, lat) => ['grass', 'runoff', 'gravel'][zone[sideIx(lat)][((k % n) + n) % n]] || 'grass';
-  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone },
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone, crowd },
     pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT }, setWeather: (w) => space?.setWeather(w) };
 }

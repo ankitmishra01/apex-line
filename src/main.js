@@ -176,7 +176,7 @@ function loadCircuit(id) {
   });
   scene = new THREE.Scene();
   T = buildTrack(circuit.layout, circuit);
-  world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
+  world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main), teamAccents: DRIVERS.map((d) => d.livery.accent) });   // CROWDVAR: accents
   fx = new Effects(scene, theme);
   assist = createAssist(scene, T, { hud: $('aid') }); assist.setLevel(assistLevel());   // ASSIST
   fx.attachBarriers(world.feel);   // FEEL: tyre-wall squash, barrier types, gravel
