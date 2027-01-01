@@ -6,6 +6,9 @@ const DETAIL = {
   medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 200, tufts: 0.7, post: 'medium' },
   high: { pixelRatio: 2, shadow: 4096, terrainSeg: 300, tufts: 1, post: 'high' },
 };
+// PERF: triangles per frame (main view + shadow pass) at the race start, the busiest view. tests/budget.mjs checks
+// every Earth circuit against these; Low aims for 500k so there is margin under the cap.
+export const TRI_BUDGET = { low: 550000, lowTarget: 500000, medium: 1300000 };
 // A phone: coarse pointer (touch) and a small screen. Tablets and touch laptops keep medium.
 export function isPhone() {
   try {

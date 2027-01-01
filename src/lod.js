@@ -5,12 +5,12 @@
 //     levers ...) are hidden: at that range they are a pixel or two. Bodies, wheels and riders stay.
 // Medium, High and level 'full' draw everything. Call once a frame BEFORE the vehicles' mesh updates: a part
 // this restores is then re-hidden at once by the update if the update manages it (wheel valve, spokes, wing).
-export const LOD = { FAR: 120, NEAR_SHADOWS: 4, SMALL_R: 0.2 };   // SMALL_R: bounding radius (m) of a "small" part
+export const LOD = { FAR: 120, NEAR_SHADOWS: 4, SMALL_R: 0.2, SHADOW_R: 0.3 };   // PERF SHADOW_R: on Low only parts at least this big cast shadows   // SMALL_R: bounding radius (m) of a "small" part
 
 function prep(root) {
   const ud = root.userData;
   if (ud._lod) return ud._lod;
-  const casters = [], small = [];
+  const casters = [], small = [], minor = [];
   root.traverse((o) => {
     if (!o.isMesh) return;
     if (o.castShadow) casters.push(o);
@@ -19,8 +19,9 @@ function prep(root) {
     if (!g.boundingSphere) g.computeBoundingSphere();
     const r = g.boundingSphere.radius * Math.max(o.scale.x, o.scale.y, o.scale.z);
     if (r < LOD.SMALL_R) small.push(o);
+    if (o.castShadow && r < LOD.SHADOW_R) minor.push(o);   // PERF
   });
-  ud._lod = { casters, small, hidden: new Set(), shadows: true, far: false };
+  ud._lod = { casters, small, minor, hidden: new Set(), shadows: true, minorShadows: true, far: false };
   return ud._lod;
 }
 
@@ -39,7 +40,10 @@ export function vehicleLod(meshes, camera, level) {
   order.forEach((m, k) => {
     const L = m.userData._lod;
     const shadows = !low || k < LOD.NEAR_SHADOWS;
-    if (shadows !== L.shadows) { L.shadows = shadows; for (const o of L.casters) o.castShadow = shadows; }
+    if (shadows !== L.shadows) { L.shadows = shadows; for (const o of L.casters) o.castShadow = shadows; L.minorShadows = shadows; }
+    // PERF: on Low the small parts (radius < SHADOW_R) never cast: a 1024 shadow map cannot show them
+    const minorShadows = shadows && !low;
+    if (minorShadows !== L.minorShadows) { L.minorShadows = minorShadows; for (const o of L.minor) o.castShadow = minorShadows; }
     const far = low && L.d > LOD.FAR;
     if (far) {
       for (const o of L.small) if (o.visible) { o.visible = false; L.hidden.add(o); }

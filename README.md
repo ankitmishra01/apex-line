@@ -331,6 +331,7 @@ node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or i
 node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
 node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
+node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every Earth circuit vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M
 ```
 

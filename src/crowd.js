@@ -932,7 +932,7 @@ const CELL = 36;
 export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
   const lvl = quality().level;
   const uniforms = { uTime: { value: 0 }, uExcite: { value: 0.25 }, uRain: { value: RAIN }, uCalm: { value: 0 } };
-  const keep = lvl === 'low' ? 0.3 : lvl === 'medium' ? 0.6 : 1;
+  const keep = lvl === 'low' ? 0.24 : lvl === 'medium' ? 0.6 : 1;   // PERF: Low 0.3 -> 0.24 (triangle budget)
   if (keep < 1) spots = spots.filter(() => Math.random() < keep);
   const theme = SKY_SHARED.theme;
   const climate = opts.climate || (theme ? (theme.backdrop?.snow ? 'cold' : theme.trees?.kind === 'round' && theme.backdrop?.kind === 'hills' ? 'cool'
