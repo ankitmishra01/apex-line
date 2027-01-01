@@ -287,3 +287,79 @@ export function grassDetail(material, tile = 20, strength = 0.55) {
   material.normalMap = t; material.normalScale = new THREE.Vector2(strength, strength);
   return material;
 }
+
+// ---------- asphalt close-up detail ----------
+// The road's colour map spans the full width and 14 m, about 2.5 cm a texel: from a chase or cockpit camera the
+// surface right in front of the car smears. A second, fine aggregate layer in world space (one tile every
+// ~1.1 m, ~4 mm a texel, sampled twice at different scales so it never reads as a repeat) modulates albedo and
+// roughness and bumps the normal, fading out with distance where the mips would only add shimmer. In the wet,
+// damp patches (low spots in a broad noise) go darker and glossier first, so a drying track is blotchy, not even.
+// Medium/High; Low keeps the plain maps. uniforms: material.userData.uWet ({ value: 0..1 }) is driven by setWet.
+function aggregateTex() {
+  return once('aggregate', () => {
+    const S = 256, alb = new Float32Array(S * S), hgt = new Float32Array(S * S);
+    let s = 90210; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const base = fbm(S, 3, 31337);
+    for (let i = 0; i < alb.length; i++) { alb[i] = 0.46 + (base[i] - 0.5) * 0.25 + (rnd() - 0.5) * 0.12; hgt[i] = 0.35 + rnd() * 0.06; }
+    // stones: 1.5-3.5 px (6-14 mm) rounded chips, some pale quartzite, most dark basalt; binder fills between
+    for (let k = 0; k < 5200; k++) {
+      const cx = rnd() * S, cy = rnd() * S, r = 0.8 + rnd() * rnd() * 3.2, pale = rnd() < 0.2;
+      const v = pale ? 0.66 + rnd() * 0.24 : 0.3 + rnd() * 0.28, e = 0.6 + rnd() * 0.4, rot = rnd() * 3.14;
+      const cr = Math.cos(rot), sr = Math.sin(rot), R = Math.ceil(r + 1);
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        const lx = (dx * cr + dy * sr) / r, ly = (-dx * sr + dy * cr) / (r * e), d2 = lx * lx + ly * ly;
+        if (d2 > 1) continue;
+        const x = ((Math.floor(cx) + dx) % S + S) % S, y = ((Math.floor(cy) + dy) % S + S) % S, o = y * S + x;
+        const h = 0.55 + 0.45 * Math.sqrt(1 - d2);
+        if (h > hgt[o]) { hgt[o] = h; alb[o] = v * (0.85 + 0.15 * Math.sqrt(1 - d2)); }
+      }
+    }
+    // voids: small dark pores in the binder
+    for (let k = 0; k < 1800; k++) { const o = ((rnd() * S) | 0) * S + ((rnd() * S) | 0); if (hgt[o] < 0.5) { hgt[o] = 0.1; alb[o] *= 0.45; } }
+    const d = new Uint8Array(S * S * 4);
+    for (let i = 0; i < S * S; i++) { d[i * 4] = Math.min(255, alb[i] * 255); d[i * 4 + 1] = Math.min(255, hgt[i] * 255); d[i * 4 + 2] = 128; d[i * 4 + 3] = 255; }
+    const t = dataTex(d, S); t.anisotropy = 8;
+    t.userData.shared = true;
+    return t;
+  });
+}
+export function asphaltDetail(material, { scale = 1.1, amount = 1, bump = 1 } = {}) {
+  material.userData.uWet = material.userData.uWet || { value: 0 };
+  if (lvl() === 'low') return material;
+  const tex = aggregateTex(), macro = macroNoise(), uWet = material.userData.uWet;
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (sh, r) => {
+    prev?.call(material, sh, r);
+    Object.assign(sh.uniforms, { tAgg: { value: tex }, tAggMacro: { value: macro }, uAggWet: uWet });
+    sh.vertexShader = 'varying vec3 vAggW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vAggW = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    sh.fragmentShader = 'varying vec3 vAggW;\nuniform sampler2D tAgg, tAggMacro; uniform float uAggWet;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float aggDist = length(cameraPosition - vAggW);
+        float aggFade = 1.0 - smoothstep(12.0, 55.0, aggDist);
+        vec2 aggUV = vAggW.xz / ${scale.toFixed(2)};
+        vec4 aggA = texture2D(tAgg, aggUV), aggB = texture2D(tAgg, mat2(0.8, 0.6, -0.6, 0.8) * aggUV * 0.43 + 0.31);
+        float aggAlb = mix(aggA.r, aggB.r, 0.35), aggH = mix(aggA.g, aggB.g, 0.3);
+        diffuseColor.rgb *= 1.0 + (aggAlb - 0.46) * ${(1.5 * amount).toFixed(2)} * (0.35 + 0.65 * aggFade);
+        vec4 aggM = texture2D(tAggMacro, vAggW.xz / 46.0);
+        float aggDamp = smoothstep(0.42, 0.62, aggM.r + (aggM.g - 0.5) * 0.5) * uAggWet;
+        diffuseColor.rgb *= 1.0 - 0.28 * aggDamp;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor *= mix(1.0, 0.78 + 0.35 * (1.0 - aggH), aggFade);
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.35, aggDamp);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
+          vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
+          float det = dot(dpx, r1);
+          float hh = aggH * ${(0.012 * bump).toFixed(4)} * aggFade;
+          vec2 dh = vec2(dFdx(hh), dFdy(hh));
+          vec3 grad = sign(det) * (dh.x * r1 + dh.y * r2);
+          normal = normalize(abs(det) * normal - grad * 1.0);
+        }`);
+  };
+  const prevKey = material.customProgramCacheKey?.bind(material);
+  material.customProgramCacheKey = () => (prevKey ? prevKey() : '') + `|agg${scale}-${amount}-${bump}`;
+  material.needsUpdate = true;
+  return material;
+}
