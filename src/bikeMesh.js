@@ -22,7 +22,7 @@ import * as THREE from '../vendor/three.module.js';
 import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
-import { RAIN, rainPulse, addGrime, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
+import { RAIN, rainPulse, addGrime, addZoneDamage, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos, carbonWeave } from './carMesh.js';
 import { BodyMotion, Spring, slideAlong, slideTime, RIDER_MU, G as GRAV } from './springs.js';
 // Rain lights are one switch for cars and bikes; re-exported here for convenience.
 export { setRainLights };
@@ -393,7 +393,7 @@ function sharedMats() {
     // vertex-coloured materials for the baked (merged) meshes
     vmatte: mat(0xffffff, 0.65, 0.1, { vertexColors: true }),
     vmetal: shiny(mat(0xffffff, 0.3, 0.85, { vertexColors: true })),
-    vcarbon: paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12 }, 0.45, 0.35, 0.5),
+    vcarbon: paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12, map: carbonWeave()[0], roughnessMap: carbonWeave()[1] }, 0.9, 0.35, 0.5),   // VFX: twill weave
   };
   return SM;
 }
@@ -461,7 +461,9 @@ export function buildBikeMesh(livery) {
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
   // grime on the lower fairing, belly pan and mudguard, rising with damage and laps
   const grime = { value: 0 };
-  addGrime(m.flank, grime, 0.22, 0.55);
+  // DAMAGE VISUALS: the fairing the bike slid on is scraped through to primer (zones front, rear, left, right)
+  const dmgZ = { value: new THREE.Vector4() };
+  addGrime(m.flank, grime, 0.22, 0.55, dmgZ, [0.35, 1.0, -0.2, -0.8, 0.05, 0.22, 0.01]);
   m.vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.25, 0.6);   // main / accent / helmet, baked
 
   const root = new THREE.Group();
@@ -584,16 +586,16 @@ export function buildBikeMesh(livery) {
   for (const s of [-1, 1]) add(torso, G.joint, m.panel, 0.04, 0.46, s * 0.175).scale.set(0.06, 0.05, 0.05);   // shoulder armour
   const eyeMark = new THREE.Object3D(); eyeMark.position.set(0.16, 0.66, 0); torso.add(eyeMark);
   const arms = [-1, 1].map(() => {
-    const elbow = skinPart(rider, G.joint, col.panel, skin); elbow.scale.setScalar(0.042);
+    const elbow = skinPart(rider, G.joint, col.panel, skin); elbow.scale.setScalar(0.058);
     const hand = skinPart(rider, G.glove, col.glove, skin);
-    return { up: skinLimb(0.05, col.suit, rider, skin), lo: skinLimb(0.043, col.suit, rider, skin, 0.8), hand, elbow };
+    return { up: skinLimb(0.062, col.suit, rider, skin), lo: skinLimb(0.053, col.suit, rider, skin, 0.8), hand, elbow };   // leathers: arms fuller than bare limbs
   });
   const legs = [-1, 1].map(() => {
-    const kneeCap = skinPart(rider, G.joint, col.suit, skin); kneeCap.scale.setScalar(0.068);
+    const kneeCap = skinPart(rider, G.joint, col.suit, skin); kneeCap.scale.setScalar(0.084);
     const knee = skinPart(rider, G.slider, col.slider, skin);
     const boot = skinPart(rider, G.boot, col.boot, skin);
     const toe = skinPart(rider, G.slider, col.slider, skin); toe.scale.set(0.5, 0.5, 0.8);
-    return { up: skinLimb(0.072, col.suit, rider, skin), lo: skinLimb(0.058, col.suit, rider, skin, 0.8),
+    return { up: skinLimb(0.085, col.suit, rider, skin), lo: skinLimb(0.064, col.suit, rider, skin, 0.8),
       shaft: skinLimb(0.055, col.boot, rider, skin, 0.9), boot, knee, kneeCap, toe };
   });
   const skinMesh = buildSkin(skin, m.vmatte); rider.add(skinMesh);
@@ -640,7 +642,7 @@ export function buildBikeMesh(livery) {
   root.userData = {
     kind: 'bike', roll, wheelieP, stoppieP, susp, body, arm, forkLow, rearSpin, frontSpin, forkP, steer, gripL, gripR,
     rider, pelvis, torso, helmet, shoulderL, shoulderR, eyeMark, arms, legs, thrown, tb, skin: skinMesh,
-    rearLight: lightMat, headLight: headMat, number: num, rainLight: rainMat, discMat: m.disc, blurMat: m.blur, grime,
+    rearLight: lightMat, headLight: headMat, number: num, rainLight: rainMat, discMat: m.disc, blurMat: m.blur, grime, dmgZ: dmgZ.value, zone: [0, 0, 0, 0],
     phase: (num % 7) * 0.13, _t: null, _heat: 0, _look: 0,
     camHeight: 1.22, camFwd: 0.1, camLean: 0, eye: new THREE.Vector3(), eyeValid: false,
     // springs (springs.js, sim clock): fork / shock, rider head, countersteer cue
@@ -819,6 +821,19 @@ export function updateBikeMesh(mesh, c) {
   d.rainLight.emissiveIntensity = rainPulse(t, d.phase) * 1.2;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
+  // DAMAGE VISUALS: sliding on its side scrapes that flank (a rotation about +X by + rolls the top to +Z)
+  const zn = d.zone, dmg = c.damage || 0;
+  const imp = c.impact;
+  if (imp && imp !== d._dimp && !c.replay) {   // a contact scuffs the side (or end) it landed on
+    const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = (imp.x ?? c.x) - c.x, dz = (imp.z ?? c.z) - c.z;
+    addZoneDamage(zn, imp.part === 'front' ? 'nose' : imp.part === 'rear' ? 'rear' : null, dx * ch + dz * sh, -dx * sh + dz * ch, (imp.sev ?? imp.strength ?? 0) * 0.8);
+  }
+  d._dimp = imp || null;
+  if (fallen && dt > 0 && sp > 2 && !c.replay) { const k = d.roll.rotation.x > 0 ? 3 : 2; zn[k] = Math.min(1, zn[k] + dt * (0.25 + sp * 0.05)); }
+  if (dmg < (d._dmg0 || 0) - 0.05 && !c.replay) zn.fill(0);   // a repair / reset took the damage away
+  d._dmg0 = dmg;
+  const db = dmg * 0.35, fl = c.partsLost?.fairing ? 0.6 : 0;
+  d.dmgZ.set(Math.max(zn[0], db), Math.max(zn[1], db), Math.max(zn[2], db, fl), Math.max(zn[3], db, fl));
 
   // highside: the rider stays on for the first instant while the rear steps out
   // (a physics ragdoll rider, c.rider.mu set, is launched at once: follow it)
