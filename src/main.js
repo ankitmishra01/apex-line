@@ -919,7 +919,7 @@ function updateTower(order) {
     else if (k === 0) g = state === 'race' || state === 'done' ? 'Leader' : '';
     else {
       const down = Math.floor((progress(lead) - progress(c)) / T.L);
-      g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : c._gap != null && state !== 'countdown' ? `+${c._gap.toFixed(1)}` : '';
+      g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : c._gap != null && state !== 'countdown' && c.laps >= 0 ? `+${c._gap.toFixed(1)}` : '';   // UI: no gap until over the line (grid order)
     }
     html += `<li class="${c.player ? 'me' : ''}${k === 0 ? ' lead' : ''}${c.finished ? ' fin' : ''}"><span class="p">${k + 1}</span><span class="c" style="background:${hex(c.livery.main)}"></span><span class="n">${shortName(c)}</span><span class="g">${g}</span></li>`;
   }
@@ -949,7 +949,7 @@ const relUi = { box: $('rel'), a: $('rel-a'), b: $('rel-b'), key: '' };
 function relHud(order) {
   if (!relUi.box) return;
   const live = (state === 'race' || state === 'done') && player && !player.finished && order.length > 1 && raceT > 2;
-  const nb = live ? neighbours(order, player, (c) => (c._gap == null ? NaN : c._gap)) : null;
+  const nb = live ? neighbours(order, player, (c) => (c._gap == null || c.laps < 0 ? NaN : c._gap)) : null;
   const row = (r, x) => {
     if (!x) return 'h';
     const lapped = Math.abs(progress(x.car) - progress(player)) > T.L;
@@ -1432,6 +1432,16 @@ function uiTick(c, order) {
   const show = uiT.wrongT > 1;
   if (uiT.wrong && show === uiT.wrong.classList.contains('hidden')) uiT.wrong.classList.toggle('hidden', !show);
 }
+// Keyboard focus stays inside the pause and results dialogs (Tab wraps round)
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return;
+  const box = !el.pause.classList.contains('hidden') ? el.pause : state === 'done' && !el.results.classList.contains('hidden') ? el.results : null;
+  if (!box) return;
+  const f = [...box.querySelectorAll('button:not([disabled]):not(.hidden), select, [tabindex="0"]')].filter((b) => b.offsetParent);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+});
 // Switching tab or app mid-race pauses the game
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'race' && !paused && !AUTO) setPaused(true); });
 // ======================= end UI =======================
@@ -1456,6 +1466,7 @@ function handleKeys() {
   if (p.has('KeyP') || p.has('Escape')) {
     if (state === 'race') setPaused(!paused);
   }
+  if (p.has('Escape') && state === 'done' && !el.results.classList.contains('hidden')) $('to-menu').click();   // UI: Esc leaves the results
   if (p.has('KeyB') && state === 'race' && !paused && player && !player.finished) pits.cycle(player);   // PITS: Box this lap / plan / cancel
   // R puts you back on the track; it never repairs anything (that is what the pits are for). Not while in your box.
   if (p.has('KeyR') && state === 'race' && player && !player.finished && !['box', 'service', 'release', 'out'].includes(player.pit?.phase)) {
@@ -1665,6 +1676,8 @@ window.__apex = {
   replaySeek: (f) => replay && replay.seek(replay.t0 + (replay.t1 - replay.t0) * f),
   replayShot: (type) => { if (replay) { replay.shot = null; replay.forceShot = type || null; } },   // debug: hold a shot type (null = director)
   get podium() { return !!podium; },
+  // UI: lap timing (sectors this lap, best sectors, best lap) and the split banner's text
+  get timing() { return lapTiming && { sector: lapTiming.sector, cur: [...lapTiming.cur], best: [...lapTiming.best], bestLap: lapTiming.bestLap, split: splitUi.el?.textContent || '', rel: relUi.box?.classList.contains('hidden') ? '' : relUi.box?.textContent.replace(/\s+/g, ' ').trim() }; },
   // ghost + championship
   get ghost() { return { has: !!ghost.best, time: ghost.best?.time, frames: ghost.best?.frames.length, key: ghost.key, visible: !!ghost.mesh?.visible, delta: gEl.delta?.textContent, deltaClass: gEl.delta?.className, saved: ghost.saved, lastBytes: ghost.lastBytes, storeBytes: ghostStore ? ghostBytes(ghostStore) : 0, recording: ghost.recording, recFrames: ghost.rec?.frames.length }; },
   get ghostMesh() { return ghost.mesh; },
