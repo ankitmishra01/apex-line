@@ -114,5 +114,11 @@ for (const kind of ['car', 'bike', 'truck']) {
   const calm = aiInput(mk(0), TL, { skill: 0.95, lane: 0 }, null), loose = aiInput(mk(0.07), TL, { skill: 0.95, lane: 0 }, null);
   check(i0 >= 0 && calm.brake > 0.5 && loose.brake < calm.brake * 0.8, `AI: hard on the brakes into a corner (${calm.brake.toFixed(2)}), eases off when the rear steps out (${loose.brake.toFixed(2)})`);
 }
+// ---- a bike lands upright: the lean it had when it took off does not hang on through the jump
+{
+  const b = makeCar(T, 0, 0, 'bike'); b.v = 45; b.leanP = 0.9; b.air = 0.6;
+  for (let t = 0; t < 0.5; t += 1 / 120) { b.air = Math.max(b.air, 0.1); stepCar(b, { throttle: 0.5, brake: 0, steer: 0 }, 1 / 120, T); }
+  check(Math.abs(b.leanP) < 0.1, `bike: lean state eases to upright in the air (0.9 -> ${b.leanP.toFixed(3)} rad after 0.5 s)`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nall handling checks passed');
 process.exit(fails ? 1 : 0);

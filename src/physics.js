@@ -176,7 +176,7 @@ const TRUCK = {
   FALL_F: 0.06, FALL_R: 0.08,
   TRANSFER: 0.05, TRANSFER_CAP: 0.12,
   BRAKE_LAT: 0.35,
-  PITCH_TAU: 0.22, XFER: 0.07, XFER_CAP: 0.16, LOAD_SENS: 0.1, BRK_F: 0.8, BRK_R: 0.6,   // FEEL: heavy, soft, slow to pitch
+  PITCH_TAU: 0.15, XFER: 0.07, XFER_CAP: 0.16, LOAD_SENS: 0.1, BRK_F: 0.8, BRK_R: 0.6,   // FEEL: heavy, slower to pitch than a car (a longer lag, 0.22 s, let the load swing out of phase and set a truck snaking on ice)
   TRACTION: 2.0, TC: 0.6, // no TC or ABS in the series; this light cut stands in for the driver feathering 5,500 Nm (keyboard / AI)
   ASSIST: 3,
   LLT_MU: 0.05,       // grip lost at full body roll (load piled onto the outside tyres)
@@ -416,6 +416,7 @@ function step(c, inp, dt, T) {
   if (PF.wobble) pull += PF.wobble * Math.sin(tt * (5 + 0.06 * sp));
   let target = clamp(inp.steer, -1, 1) * maxSteerAt(v, S) + pull;
   if (S.LEAN_RATE && !airborne) target = leanSteer(c, S, target, v, sp, gF, dt);   // FEEL: a bike turns only as hard as it is leaned
+  else if (S.LEAN_RATE) c.leanP = (c.leanP || 0) * Math.max(0, 1 - S.LEAN_RATE * 2 * dt);   // FEEL: in the air the bike is stood up (as drawn), so it lands upright, not with a stale lean
   if (!airborne) c.steer += clamp(target - c.steer, -dt * S.STEER_RATE, dt * S.STEER_RATE);
   const d = c.steer, cd = Math.cos(d), sd = Math.sin(d);
 
