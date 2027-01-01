@@ -237,14 +237,14 @@ export function tyreWearMaterial(r, hw, y0 = 0, z0 = 0, axis = 'z') {
           col = mix(col, vec3(0.004), mb * 0.9);
           // flat spot: a glazed grey oval where the wheel locked
           float fa = abs(mod(ang + 2.0, 6.2831853) - 3.14159);
-          float flat = fl * tread * smoothstep(0.45, 0.1, fa);
-          col = mix(col, vec3(0.09, 0.088, 0.085), flat * 0.85);
+          float flatS = fl * tread * smoothstep(0.45, 0.1, fa);
+          col = mix(col, vec3(0.09, 0.088, 0.085), flatS * 0.85);
           // heat: a hot tyre goes darker and glossy
           col *= 1.0 - 0.25 * hot * tread;
           diffuseColor.rgb = col;
           tyRough = mix(0.58, 0.86, w) * tread + 0.86 * (1.0 - tread);
           tyRough = mix(tyRough, 0.97, mb);
-          tyRough = mix(tyRough, 0.38, flat);
+          tyRough = mix(tyRough, 0.38, flatS);
           tyRough -= 0.3 * hot * tread;
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>

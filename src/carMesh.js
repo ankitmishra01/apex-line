@@ -787,6 +787,9 @@ function shared() {
   // mirrors
   G.mirror = new THREE.SphereGeometry(1, 10, 6); G.mirror.scale(0.04, 0.035, 0.075);
   G.mirrorGlass = new THREE.PlaneGeometry(0.13, 0.055).rotateY(-Math.PI / 2);
+  // the glass shows a dim reflected sky over a darker band of road (two vertex-coloured strips)
+  G.mirrorSky = new THREE.PlaneGeometry(0.13, 0.024).rotateY(-Math.PI / 2).translate(-0.001, 0.0155, 0);
+  G.mirrorRoad = new THREE.PlaneGeometry(0.13, 0.031).rotateY(-Math.PI / 2).translate(-0.001, -0.012, 0);
   // halo: a tube round the cockpit at shoulder/eye-line height and a centre pillar
   const haloPath = new THREE.CatmullRomCurve3([
     V(-0.36, 0.64, -0.29), V(-0.22, 0.76, -0.3), V(0.05, 0.79, -0.27), V(0.3, 0.775, -0.15), V(0.38, 0.77, 0),
@@ -870,7 +873,7 @@ function sharedMats() {
     caliper: shiny(mat(0x2c2f35, 0.35, 0.7)), titanium: shiny(mat(0x9a8f86, 0.3, 0.85)),
     pipe: shiny(mat(0xffffff, 0.32, 0.85, { map: heatTintTexture() })),   // VFX: heat-tinted tailpipe
     // stand-ins folded into the vertex-coloured materials when baked: mirror glass, wheel knobs, cockpit padding
-    mirror: mat(0x0b1014), knobR: mat(0xd0302a), knobY: mat(0xe8b820), knobB: mat(0x2f6fd8), knobW: mat(0xdadada), alc: mat(0x1a1b1e),
+    mirror: mat(0x16191c), mirrorSky: mat(0x3c4a5c), knobR: mat(0xd0302a), knobY: mat(0xe8b820), knobB: mat(0x2f6fd8), knobW: mat(0xdadada), alc: mat(0x1a1b1e),
   };
   M.face.alphaTest = 0.5;
   // vertex-coloured materials that the baked (merged) meshes use for plain-colour parts
@@ -907,7 +910,7 @@ export function buildCarMesh(livery) {
   const C = (h) => new THREE.Color(h);
   const vmap = new Map([
     [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
-    [M.glass, [vpaint, C(0x8fa6bb)]], [M.titanium, [vpaint, C(0x9a8f86)]], [M.mirror, [vpaint, C(0x0b1014)]],
+    [M.glass, [vpaint, C(0x8fa6bb)]], [M.titanium, [vpaint, C(0x9a8f86)]], [M.mirror, [vpaint, C(0x16191c)]], [M.mirrorSky, [vpaint, C(0x3c4a5c)]],
     [M.knobR, [M.vmatte, C(0xd0302a)]], [M.knobY, [M.vmatte, C(0xe8b820)]], [M.knobB, [M.vmatte, C(0x2f6fd8)]], [M.knobW, [M.vmatte, C(0xdadada)]],
     [M.alc, [M.vmatte, C(0x1a1b1e)]],
     [M.carbon, [M.vcarbon, C(0x0f1114)]], [M.carbon2, [M.vcarbon, C(0x1a1c20)]],
@@ -939,7 +942,8 @@ export function buildCarMesh(livery) {
     // mirrors on stalks, glass facing the driver
     const st = new THREE.Mesh(ROD, M.carbon); rodBetween(st, V(0.6, 0.6, s * 0.3), V(0.62, 0.73, s * 0.47), 0.012); g.add(st);
     add(g, G.mirror, main, 0.63, 0.75, s * 0.5);
-    add(g, G.mirrorGlass, M.mirror, 0.588, 0.75, s * 0.5);
+    add(g, G.mirrorSky, M.mirrorSky, 0.588, 0.75, s * 0.5);
+    add(g, G.mirrorRoad, M.mirror, 0.588, 0.75, s * 0.5);
     // nose pylons down to the front wing
     add(g, G.fwPylon, M.carbon, 2.33, 0.08, s * 0.07);
   }
