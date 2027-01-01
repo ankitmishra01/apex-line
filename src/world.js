@@ -54,7 +54,7 @@ function grassClump(B = 5, r = 0.35, hgt = 0.9, seed = 7) {
     const tipX = bx + ca * lean, tipZ = bz + sa * lean;
     pos.push(bx - tx, 0, bz - tz, bx + tx, 0, bz + tz, tipX, h, tipZ);
     for (let v = 0; v < 3; v++) { const l = Math.hypot(ca * 0.35, 1); nrm.push(ca * 0.35 / l, 1 / l, sa * 0.35 / l); }
-    const root = 0.62 + rn() * 0.1, tip = 1.15 + rn() * 0.2;
+    const root = 0.58 + rn() * 0.1, tip = 1.0 + rn() * 0.15;
     col.push(root, root, root, root, root, root, tip, tip * 1.02, tip * 0.9);
   }
   const g = new THREE.BufferGeometry();
