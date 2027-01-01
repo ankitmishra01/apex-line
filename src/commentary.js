@@ -11,6 +11,8 @@
 
 // ---------------------------------------------------------------------------------------------
 // The booth (original characters)
+import { moodOf, humanize, prosody } from './booth-voice.js';
+
 export const CREW = {
   lead: { id: 'lead', name: 'Callum Reade', role: 'Commentary' },
   colour: { id: 'colour', name: 'Marisol Vey', role: 'Analysis' },
@@ -662,6 +664,55 @@ const B = {
     'They will be celebrating in the {colA} garage tonight.',
     'A deserved win. {A} was the class of the field.',
   ],
+  // ---- the two of them talking to each other, like a TV booth ----
+  // Callum throws to Marisol (appended to his line when she is about to answer)
+  // and picks her point back up afterwards.
+  ack: [
+    'Could not agree more, Marisol.',
+    'Spot on.',
+    'Ha! Well said.',
+    'You called that one, Marisol.',
+    'Fair point, and it is showing on the timing screens.',
+    'I think you are right.',
+    'Absolutely. And they are not done yet.',
+    'Ha! You are enjoying this, aren\'t you?',
+    'Great shout.',
+    'That is why we have you in the booth, Marisol.',
+  ],
+  q_chat: [
+    'Marisol, how do you see this one playing out?',
+    'Marisol, can anyone catch {A} today?',
+    'So Marisol, what is {B} thinking right now, {gap} seconds behind?',
+    'Marisol, is {A} doing anything special out there?',
+    'What would you be doing in {B}\'s seat right now, Marisol?',
+    'Marisol, where is this race going to be won?',
+  ],
+  c_chat: [
+    'Honestly, Callum? {A} looks comfortable. But one mistake and {B} is right there.',
+    'It is all about the exits, Callum. {A} is getting on the power earlier than anyone.',
+    'If I were {B}, I would be patient. Wait for the last lap and pounce.',
+    'Callum, the gap says {A}, but the tyres might have the final say.',
+    'I think {B} is saving something. Watch this space.',
+    'Smooth hands, no drama. {A} is making it look easy, and it is not easy.',
+  ],
+  c_chat_you: [
+    'Callum, I want to see what our driver in {pos} can do. There is pace there.',
+    'I tell you what, keep an eye on {pos}. That car is flying.',
+  ],
+  idle_you_closing: [
+    'You are reeling in {B}! {gap} seconds now, and closing.',
+    'Look at you go: {gap} seconds to {B}, and the gap is coming down every corner.',
+    'You have got {B} in your sights. {gap} seconds. Keep pushing!',
+  ],
+  idle_you_pressure: [
+    '{B} is right on your tail, {gap} seconds back. Stay calm and hit your marks.',
+    'Check your mirrors: {B} is {gap} seconds behind and closing.',
+    'Pressure from behind! {B}, just {gap} seconds back.',
+  ],
+  idle_you_alone: [
+    'A lonely race for you in {pos}, but every tenth still counts.',
+    'You are holding {pos}. Nobody close ahead or behind, so it is you against the clock.',
+  ],
   idle_gap: [
     '{A} leads by {gap} seconds with {left} to go.',
     'At the front it is {A}, {gap} seconds ahead of {B}.',
@@ -1162,7 +1213,7 @@ export class Commentary {
     };
     if (d >= 0.85 && !I.dmgSmokeSaid) { if (!recent) { I.dmgSmokeSaid = I.dmgSlowSaid = true; say('dmg_smoke', 6); } return; }
     if (d >= 0.5 && !I.dmgSlowSaid) { if (!recent) { I.dmgSlowSaid = true; say('dmg_slow', 5); } return; }
-    if (bent && !I.dmgWheelSaid && !recent) { I.dmgWheelSaid = true; say('dmg_wheel', 4); }
+    if (bent && !I.dmgWheelSaid && !recent) { I.dmgWheelSaid = true; say('dmg_wheel', 5); }
   }
 
   _watchArcade() {
@@ -1264,12 +1315,26 @@ export class Commentary {
     const sinceIdle = this.talkT - (this.lastIdle ?? -99);
     if (sinceIdle < 10) return;
     this.lastIdle = this.talkT;
-    if (r < 0.3 && second && this.talkT - (this.lastGapT ?? -99) > 30) {
+    if (r < 0.22 && second && this.talkT - (this.lastChatT ?? -99) > 40) {
+      this.lastChatT = this.talkT;
+      this._say('q_chat', { pri: 3, ttl: 3, vars: { A: lead, B: second, gap: this._gap(lead, second).toFixed(1) }, follow: P && P !== lead && this._pos(P) <= 6 && this.rng() < 0.35 ? 'c_chat_you' : 'c_chat', fp: 1, fvars: { pos: P ? `P${this._pos(P)}` : 'the midfield' } });
+      return;
+    }
+    if (r < 0.4 && second && this.talkT - (this.lastGapT ?? -99) > 30) {
       this.lastGapT = this.talkT;
       this._say('idle_gap', { pri: 2, ttl: 3, vars: { A: lead, B: second, gap: this._gap(lead, second).toFixed(1), left: this._lapsLeft(this.leaderLap) } });
-    } else if (r < 0.6 && P && P !== lead && !P.finished) {
-      const k = this._pos(P), ahead = this.order[k - 2];
-      this._say('idle_you', { pri: 2, ttl: 3, vars: { B: ahead, gap: this._gap(ahead, P).toFixed(1), pos: `P${k}`, posw: ordw(k), posB: `P${k - 1}` } });
+    } else if ((r < 0.7 || this.lastIdleWasRace) && P && !P.finished) {
+      // every other quiet moment is about you: who you are chasing, who is chasing you
+      this.lastIdleWasRace = false;
+      const k = this._pos(P), ahead = this.order[k - 2], behind = this.order[k];
+      const gA = ahead ? this._gap(ahead, P) : 99, gB = behind && !behind.finished ? this._gap(P, behind) : 99;
+      const prevA = this.lastGapAhead; this.lastGapAhead = ahead ? { c: ahead, g: gA } : null;
+      const vars = { pos: `P${k}`, posw: ordw(k), posB: `P${k - 1}` };
+      if (gB < 1.2) this._say('idle_you_pressure', { pri: 3, ttl: 3, vars: { ...vars, B: behind, gap: gB.toFixed(1) }, follow: 'c_player_passed', fp: 0.2 });
+      else if (ahead && prevA && prevA.c === ahead && gA < prevA.g - 0.3 && gA < 4) this._say('idle_you_closing', { pri: 3, ttl: 3, vars: { ...vars, B: ahead, gap: gA.toFixed(1) } });
+      else if (ahead && P !== lead) this._say('idle_you', { pri: 2, ttl: 3, vars: { ...vars, B: ahead, gap: gA.toFixed(1) } });
+      else this._say('idle_you_alone', { pri: 2, ttl: 3, vars });
+      return;
     } else if (r < 0.72 && this.fastestBy && !this.fastestBy.player) {
       this._say('c_idle_fastest', { pri: 2, ttl: 3, vars: { A: this.fastestBy, time: fmtLap(this.fastest) } });
     } else if (r < 0.85 && this.arcade) {
@@ -1277,6 +1342,7 @@ export class Commentary {
       for (const [c, I] of this.info) if (I.hits > n) { n = I.hits; top = c; }
       if (top && n >= 2 && !top.player) this._say('c_idle_hits', { pri: 2, ttl: 3, vars: { A: top, n: numw(n) } });
     } else this._say('c_idle', { pri: 2, ttl: 3 });
+    this.lastIdleWasRace = true;
   }
 
   // ---- speaking ----
@@ -1328,6 +1394,8 @@ export class Commentary {
     text = text.charAt(0).toUpperCase() + text.slice(1);
     // high-priority news pushes out stale chatter still waiting
     if (pri >= 8) this.queue = this.queue.filter((q) => q.pri >= 5);
+    // the booth follows YOU first: player lines win ties with the rest of the race
+    if (/you|player/.test(bank) && pri < 10) pri += 1;
     const at = this.talkT + delay;
     this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow });
   }
@@ -1363,21 +1431,41 @@ export class Commentary {
     // a reply that did not get in straight away is out of context now
     this.queue = this.queue.filter((x) => !x.isFollow);
     this.used.add(`${q.bank}:${q.k}`); this.usedText.add(q.text);
-    const words = q.text.split(/\s+/).length;
-    const dur = 0.9 + words * 0.32;                 // roughly how long it takes to say
+    // the human part: a mood and an excitement level, and the reactions that go with them
+    const prevLine = this.log[this.log.length - 1] || null;
+    const { mood, heat } = moodOf(q.bank, q.pri, q.speaker, q.isFollow ? prevLine : null);
+    this.recentReact = this.recentReact || [];
+    const hum = this.humanize === false ? { text: q.text, used: [] } : humanize(q.text, { mood, heat, speaker: q.speaker, rng: this.rng, recent: this.recentReact, bank: q.bank });
+    // a TV booth: the analyst answers most of the big calls (more often than the template asked for)
+    q.willFollow = !!q.follow && this.rng() < Math.min(0.95, q.fp + (q.follow === 'ack' ? 0 : 0.3));
+    if (q.willFollow && q.speaker === 'lead' && q.follow.startsWith('c_') && q.bank !== 'q_chat' && q.pri < 9 && this.rng() < 0.3 && !/\?$/.test(q.text)) {
+      const thr = ['Marisol?', 'What did you make of that, Marisol?', 'Marisol, your thoughts?', 'Talk us through it, Marisol.'];
+      const pickT = thr.filter((x) => !(this.recentReact || []).includes(x));
+      const th = pickT[Math.floor(this.rng() * pickT.length)] || thr[0];
+      (this.recentReact = this.recentReact || []).push(th);
+      q.throwTo = th;
+    }
+    const baseWords = q.text.split(/\s+/).length;
+    q.text = hum.text + (q.throwTo ? ` ${q.throwTo}` : '');
+    for (const u of hum.used) { this.recentReact.push(u); if (this.recentReact.length > 8) this.recentReact.shift(); }
+    // roughly how long it takes to say; shouted reactions come out fast, so they cost less time
+    const words = baseWords + 0.45 * Math.max(0, q.text.split(/\s+/).length - baseWords);
+    const dur = 0.9 + words * 0.32;
     this.lastSaidT = now; this.lastPri = q.pri;
     this.nextFree = now + dur + 0.6;
     const line = {
       t: +this.raceT.toFixed(2), talkT: +now.toFixed(2), speaker: q.speaker, name: CREW[q.speaker].name,
-      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2),
+      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2), mood, heat,
       lap: Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1)),
     };
     this.log.push(line);
     bus.emit('line', line);
     if (this.onLine) { try { this.onLine(line); } catch {} }
-    if (q.follow && this.rng() < q.fp) {
-      // the analyst picks it up once the play-by-play has finished the sentence
-      this._say(q.follow, { pri: Math.max(5, q.pri), ttl: 2.5, vars: q.fvars, delay: dur + 0.3, isFollow: true });
+    if (q.willFollow) {
+      // the other voice picks it up once this one has finished the sentence
+      const next = q.follow;
+      const back = next.startsWith('c_') && next !== 'c_chat_you' && this.rng() < 0.35 ? 'ack' : null;   // Callum answers her back
+      this._say(next, { pri: Math.max(5, q.pri), ttl: 2.5, vars: q.fvars, delay: dur + 0.3, isFollow: true, follow: back, fp: 1 });
     }
   }
 }
@@ -1412,7 +1500,20 @@ export class CommentaryUI {
 #cmt .txt { background: rgba(10,12,16,.82); color: #f6f7f9; font-size: 18px; line-height: 1.3; padding: 8px 14px; border-radius: 0 8px 8px 0;
   flex: 1; backdrop-filter: blur(4px); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
 #cmt.big .txt { font-weight: 700; }
-@media (max-width: 600px) { #cmt { bottom: 120px; } #cmt .txt { font-size: 15px; } }`;
+#cmt.h2 .txt { font-weight: 700; }
+#cmt.h3 .txt { font-weight: 800; font-size: 21px; letter-spacing: .01em; }
+#cmt.h3.on { animation: cmtJolt .45s ease-out; }
+#cmt.m-hype.h3 .txt, #cmt.m-joy.h3 .txt { box-shadow: 0 0 0 2px #ff6a13 inset, 0 0 22px rgba(255,106,19,.55); }
+#cmt.m-joy .txt { border-left: 3px solid #5fd38a; }
+#cmt.m-heartbreak .txt { background: rgba(14,20,34,.88); color: #dfe6f3; font-style: italic; }
+#cmt.m-shock.h2 .txt, #cmt.m-shock.h3 .txt { box-shadow: 0 0 0 2px #ff3b3b inset; }
+#cmt.m-tension .txt { border-left: 3px solid #ffb21f; }
+#cmt.m-tension.h3 .txt { animation: cmtPulse .9s ease-in-out infinite; }
+@keyframes cmtJolt { 0% { transform: translateX(-50%) scale(1.08); } 30% { transform: translateX(calc(-50% - 5px)) scale(1.03); }
+  55% { transform: translateX(calc(-50% + 4px)); } 100% { transform: translateX(-50%) translateY(-4px); } }
+@keyframes cmtPulse { 50% { box-shadow: 0 0 18px rgba(255,178,31,.6); } }
+@media (prefers-reduced-motion: reduce) { #cmt.h3.on, #cmt.m-tension.h3 .txt { animation: none; } }
+@media (max-width: 600px) { #cmt { bottom: 120px; } #cmt .txt { font-size: 15px; } #cmt.h3 .txt { font-size: 17px; } }`;
       document.head.appendChild(st);
     }
     this.el = document.getElementById('cmt');
@@ -1474,7 +1575,8 @@ export class CommentaryUI {
     if (this.el && this.captions) {
       const who = this.el.querySelector('.who span'), role = this.el.querySelector('.who small'), txt = this.el.querySelector('.txt');
       who.textContent = line.name; role.textContent = CREW[line.speaker].role; txt.textContent = line.text;
-      this.el.className = `on ${line.speaker}${line.pri >= 8 ? ' big' : ''}`;
+      this.el.className = `on ${line.speaker}${line.pri >= 8 ? ' big' : ''} m-${line.mood || 'calm'} h${line.heat ?? 1}`;
+      if ((line.heat ?? 0) >= 3) { void this.el.offsetWidth; }
       clearTimeout(this.hideT);
       this.hideT = setTimeout(() => this.el.classList.remove('on'), Math.max(3000, line.dur * 1000 + 1200));
     }
@@ -1492,9 +1594,11 @@ export class CommentaryUI {
     if (v) u.voice = v;
     u.lang = v?.lang || 'en-GB';
     const lead = line.speaker === 'lead';
-    u.rate = lead ? (line.pri >= 8 ? 1.15 : 1.08) : 0.98;
-    u.pitch = this.voices?.same || !v ? (lead ? 1.1 : 0.8) : (lead ? 1.0 : 0.95);
-    u.volume = 1;
+    const pr = prosody({ mood: line.mood, heat: line.heat ?? (line.pri >= 8 ? 2 : 1), speaker: line.speaker });
+    const same = this.voices?.same || !v;   // one voice for both: keep them apart by pitch
+    u.rate = pr.rate;
+    u.pitch = same ? +(pr.pitch + (lead ? 0.1 : -0.2)).toFixed(2) : pr.pitch;
+    u.volume = pr.volume;
     // this.cur is the utterance we duck for. Only its own end can un-duck, so a late onend from a
     // cancelled utterance never un-ducks a newer one; a watchdog un-ducks if the end never comes.
     const arm = () => {
