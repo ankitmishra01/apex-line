@@ -52,7 +52,7 @@ export const THEMES = {
     tint: { day: [0x3b86d8, 0xe6d2b8], sunset: [0x3a2f6a, 0xff9152] },
   },
   'south-asia': {
-    grade: { lift: [0.012, 0.005, 0], gain: [1.05, 1.0, 0.93], sat: 1.12 },
+    grade: { lift: [0.006, 0.004, 0.002], gain: [1.03, 1.0, 0.97], sat: 1.04 },   // restrained: its sunset sky is warm enough on its own,
     ground: '#a39a5c', groundSpread: 60, water: 0x3f7f86,
     barrier: ['#ff9933', '#ffffff'], kerb: ['#ff9933', '#f4f4f4'],
     trees: { kind: 'banyan', colors: [0x3f6b2a, 0x4d7a30, 0x2f5a24, 0x5b7f2f], count: 300 },

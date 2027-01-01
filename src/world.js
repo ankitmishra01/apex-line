@@ -14,7 +14,7 @@ import { buildSpaceWorld } from './space.js';
 import { buildAliens } from './aliens.js';
 import { GRID_SLOTS, gridSlot } from './grid.js';
 import { pitGeometry } from './pits.js';   // PITS: entry / exit roads and the gaps in the pit wall
-import { buildTrackside, buildBrakeMarks, buildResurfacing } from './trackside.js';   // distance boards, chevrons, braking marks
+import { buildTrackside, buildBrakeMarks, buildResurfacing, buildBridges } from './trackside.js';   // distance boards, chevrons, braking marks
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds(SEG = 6, F = 9) {   // PERF: SEG segments along each of F fronds (3 x 7 on Low)
@@ -1295,6 +1295,14 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     const avoid = (s0, o) => !!pit && o === pit.o && (() => { const d = Math.abs(s0 - T.s[pit.c.k]); return Math.min(d, T.L - d) < PL / 2 + 55; })();
     const signs = buildTrackside(scene, T, { runs, barLat, lo, WALL, clearance: (x, z) => clearance(T, x, z), avoid });
     for (const m of signs.mats) lampMatsExtra.push([m, 0, 0.45]);
+  }
+  // Footbridges over the longest straights, clear of the start, the pits and other parts of the circuit (trackside.js)
+  {
+    const pitS = pit ? T.s[pit.c.k] : null;
+    const avoid = (s0) => { const d0 = Math.min(s0, T.L - s0); if (d0 < 220) return true;
+      if (pitS == null) return false; const d = Math.abs(s0 - pitS); return Math.min(d, T.L - d) < PL / 2 + 90; };
+    buildBridges(scene, T, { WALL, lo, avoid, max: lo ? 1 : 2, name: circuit.name, colors: [theme.barrier[0], '#ffffff'],
+      clear: (x, z) => clearance(T, x, z) > WALL + 2.5 });   // its own track is WALL + 3.5 away
   }
 
   // Steel posts (armco, catch fences): one instanced mesh

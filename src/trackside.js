@@ -214,3 +214,95 @@ export function buildResurfacing(scene, T, hw, { count = 5, avoidS = [] } = {}) 
   scene.add(m);
   return m;
 }
+
+// Footbridges over the track: a steel deck on two concrete towers with stairs, railings and a banner along each
+// face (the circuit's name on one side, the game's on the other), mid-way along the longest straights away from the
+// start. ctx: { WALL, clear(x, z, r) -> true where a tower footprint is free, avoid(s) -> true where none may go,
+// name, colors: [bg, fg], max }. Three draw calls (concrete, steel, banner); castShadow on Medium/High.
+export function buildBridges(scene, T, ctx) {
+  const n = T.n, m1 = 1 / T.ds, wrapK = (k) => ((k % n) + n) % n;
+  const { WALL, lo } = ctx;
+  // straights: runs of near-zero curvature at least 160 m long, longest first
+  const runs = [];
+  let first = 0; while (first < n && Math.abs(T.curvS[first]) < 0.002) first++;
+  let cur = null;
+  for (let j = 0; j < n; j++) {
+    const k = wrapK(first + j);
+    if (Math.abs(T.curvS[k]) < 0.002) { if (!cur) { cur = { k0: k, len: 0 }; runs.push(cur); } cur.len++; } else cur = null;
+  }
+  const picks = [];
+  for (const r of runs.filter((r) => r.len * T.ds > 160).sort((a, b) => b.len - a.len)) {
+    if (picks.length >= (ctx.max ?? 2)) break;
+    for (const fr of [0.55, 0.35, 0.75, 0.2, 0.9]) {                          // mid-straight if it can, else further along
+      const k = wrapK(r.k0 + Math.round(r.len * fr));
+      if (ctx.avoid(T.s[k])) continue;
+      if (picks.some((p) => { const d = Math.abs(T.s[p] - T.s[k]); return Math.min(d, T.L - d) < 300; })) continue;
+      const half = WALL + 2.2;
+      let ok = true;
+      // the towers and their stairs (up to 10 m along the track) must be clear of every other part of the circuit
+      for (const o of [-1, 1]) for (const a of [-2, 4, 10]) {
+        const kk = wrapK(k + Math.round(a * m1));
+        if (!ctx.clear(T.px[kk] + T.nx[kk] * o * (half + 1.3), T.pz[kk] + T.nz[kk] * o * (half + 1.3))) ok = false;
+      }
+      if (ok) { picks.push(k); break; }
+    }
+  }
+  if (!picks.length) return null;
+  const bc = document.createElement('canvas'); bc.width = 1024; bc.height = 128;
+  const x = bc.getContext('2d');
+  const [bg, fg] = ctx.colors || ['#15171c', '#ffffff'];
+  for (const [i, txt] of [[0, (ctx.name || '').toUpperCase()], [1, 'APEX LINE']]) {
+    x.fillStyle = i ? '#111317' : bg; x.fillRect(0, i * 64, 1024, 64);
+    x.fillStyle = i ? '#ffffff' : fg; x.font = 'bold 40px Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(txt, 512, i * 64 + 33);
+    x.fillRect(24, i * 64 + 28, 120, 8); x.fillRect(880, i * 64 + 28, 120, 8);
+  }
+  const bTex = new THREE.CanvasTexture(bc); bTex.colorSpace = THREE.SRGBColorSpace; bTex.anisotropy = 8;
+  const concrete = [], steel = [], banner = { p: [], u: [], i: [] };
+  const box = (list, w, h, d, px, py, pz, q) => list.push(new THREE.BoxGeometry(w, h, d).applyQuaternion(q).translate(px, py, pz));
+  for (const k of picks) {
+    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -T.ang[k]);   // local x = along the track, z = across (+n)
+    const cx = T.px[k], cz = T.pz[k], half = WALL + 2.2, span = 2 * half + 2, H = 6.6;
+    const P = (a, b) => [cx + T.tx[k] * a + T.nx[k] * b, cz + T.tz[k] * a + T.nz[k] * b];
+    for (const o of [-1, 1]) {
+      const [tx, tz] = P(0, o * half); box(concrete, 2.6, H, 2.6, tx, H / 2, tz, yaw);                   // towers
+      for (let st = 0; st < 16; st++) {                                                                     // a flight of stairs up the tower's side
+        const [qx, qz] = P(1.55 + (15 - st) * 0.5, o * half); box(concrete, 0.5, 0.41 * (st + 1), 1.2, qx, 0.205 * (st + 1), qz, yaw);
+      }
+    }
+    box(steel, 3.0, 0.55, span, cx, H + 0.28, cz, yaw);                                                       // deck
+    for (const e of [-1, 1]) {
+      const [rx, rz] = P(e * 1.45, 0); box(steel, 0.08, 0.08, span, rx, H + 1.55, rz, yaw);                  // hand rails
+      for (let b = -span / 2; b <= span / 2; b += 1.5) { const [px, pz] = P(e * 1.45, b); box(steel, 0.06, 1.0, 0.06, px, H + 1.05, pz, yaw); }
+      // banner panel on each face, below the rail: circuit name on the approach side (e = -1), the game's on the other
+      const bi = banner.p.length / 3, v0 = e < 0 ? 0.5 : 0, v1 = e < 0 ? 1 : 0.5;
+      const [ax, az] = P(e * 1.52, -span / 2), [bx, bz] = P(e * 1.52, span / 2);
+      banner.p.push(ax, H - 0.35, az, bx, H - 0.35, bz, bx, H + 0.55, bz, ax, H - 0.35 + 0.9, az);
+      const flip = e < 0;   // seen from the approach, +n (driver's right) must read left to right
+      banner.u.push(flip ? 0 : 1, v0, flip ? 1 : 0, v0, flip ? 1 : 0, v1, flip ? 0 : 1, v1);
+      banner.i.push(bi, bi + 1, bi + 2, bi, bi + 2, bi + 3);
+    }
+  }
+  const merge = (list) => {
+    const p = [], nn = [], idx = [];
+    for (const g of list) {
+      const b = p.length / 3, P = g.attributes.position, N = g.attributes.normal;
+      for (let v = 0; v < P.count; v++) { p.push(P.getX(v), P.getY(v), P.getZ(v)); nn.push(N.getX(v), N.getY(v), N.getZ(v)); }
+      for (let t = 0; t < g.index.count; t++) idx.push(b + g.index.getX(t));
+      g.dispose();
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nn, 3)); g.setIndex(idx);
+    return g;
+  };
+  const meshes = [
+    new THREE.Mesh(merge(concrete), new THREE.MeshStandardMaterial({ color: 0xb4b6b8, roughness: 0.9 })),
+    new THREE.Mesh(merge(steel), new THREE.MeshStandardMaterial({ color: 0x5d646e, metalness: 0.6, roughness: 0.45 })),
+  ];
+  const bg2 = new THREE.BufferGeometry();
+  bg2.setAttribute('position', new THREE.Float32BufferAttribute(banner.p, 3)); bg2.setAttribute('uv', new THREE.Float32BufferAttribute(banner.u, 2));
+  bg2.setIndex(banner.i); bg2.computeVertexNormals();
+  meshes.push(new THREE.Mesh(bg2, new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.6, side: THREE.DoubleSide })));
+  for (const m of meshes) { m.castShadow = !lo; m.receiveShadow = true; m.name = 'footbridge'; m.userData.spots = picks.map((k) => [T.px[k], T.pz[k], k]); scene.add(m); }
+  return { count: picks.length, at: picks.map((k) => T.s[k]) };
+}
