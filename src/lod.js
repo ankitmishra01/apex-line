@@ -5,7 +5,8 @@
 //     levers ...) are hidden: at that range they are a pixel or two. Bodies, wheels and riders stay.
 // Medium, High and level 'full' draw everything. Call once a frame BEFORE the vehicles' mesh updates: a part
 // this restores is then re-hidden at once by the update if the update manages it (wheel valve, spokes, wing).
-export const LOD = { FAR: 120, NEAR_SHADOWS: 4, SMALL_R: 0.2, SHADOW_R: 0.3 };   // PERF SHADOW_R: on Low only parts at least this big cast shadows   // SMALL_R: bounding radius (m) of a "small" part
+export const LOD = { FAR: 120, NEAR_SHADOWS: 3,   // PERF: 4 -> 3
+   SMALL_R: 0.2, SHADOW_R: 0.3 };   // PERF SHADOW_R: on Low only parts at least this big cast shadows   // SMALL_R: bounding radius (m) of a "small" part
 
 function prep(root) {
   const ud = root.userData;

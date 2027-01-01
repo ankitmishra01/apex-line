@@ -238,7 +238,7 @@ function cape(scene, T, circuit, ctx, upd, lamps) {
       m4.compose(p, q, s); roofs.setMatrixAt(n, m4); n++;
     }
   }
-  houses.count = roofs.count = n; houses.castShadow = true; scene.add(houses, roofs);
+  houses.count = roofs.count = n; houses.castShadow = LVL() > 0; scene.add(houses, roofs);   // PERF: no house shadows on Low
 
   // --- Lighthouse on the Atlantic shore, its beam sweeping after dark ---
   const shoreX = ctx.minX - ctx.WALL - 70;
@@ -256,8 +256,9 @@ function cape(scene, T, circuit, ctx, upd, lamps) {
   upd.push((dt, t, night) => { pivot.rotation.y = t * 0.8; beamMat.opacity = night * 0.22; lampMat.emissiveIntensity = 0.4 + night * 3; });
 
   // --- Penguins on the beach ---
-  const pBody = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.22, 0.35, 4, 8), std(0x1a1a1a), 60);
-  const pBelly = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6), std(0xf5f5f5), 60);
+  const lowP = !LVL();   // PERF: lighter penguins on Low
+  const pBody = new THREE.InstancedMesh(lowP ? new THREE.CapsuleGeometry(0.22, 0.35, 2, 6) : new THREE.CapsuleGeometry(0.22, 0.35, 4, 8), std(0x1a1a1a), 60);
+  const pBelly = new THREE.InstancedMesh(lowP ? new THREE.SphereGeometry(0.2, 6, 4) : new THREE.SphereGeometry(0.2, 8, 6), std(0xf5f5f5), 60);
   const penguins = [];
   for (let k = 0; k < 60; k++) {
     const x = shoreX - 13 + rnd(-9, 9), z = ctx.cz + rnd(-ctx.span / 2, ctx.span / 2);
@@ -281,7 +282,8 @@ function cape(scene, T, circuit, ctx, upd, lamps) {
   const bush = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.9, 0), std(0x55663a, { flatShading: true }), 500);
   const flower = new THREE.InstancedMesh(new THREE.ConeGeometry(0.35, 0.6, 7), std(0xe87ea1), 500);
   n = 0;
-  for (let k = 0; k < 4000 && n < 500; k++) {
+  const nBush = LVL() ? 500 : 250;   // PERF: half the bushes on Low
+  for (let k = 0; k < 4000 && n < nBush; k++) {
     const x = ctx.cx + rnd(-ctx.span / 2 - 200, ctx.span / 2 + 200), z = ctx.cz + rnd(-ctx.span / 2 - 200, ctx.span / 2 + 200);
     if (x < shoreX + 10) continue;
     const c = ctx.clearance(x, z); if (c < ctx.WALL + 3 || c > ctx.WALL + 120) continue;
