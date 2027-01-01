@@ -1214,10 +1214,10 @@ export class Commentary {
     const recent = this.raceT - (I.trouble ?? -99) < 3;
     const say = (bank, pri) => {
       I.trouble = this.raceT; this.dmgCool = this.raceT + 7;
-      this._say(c.player ? bank + '_you' : bank, { pri: c.player ? pri + 1 : pri, ttl: 8, vars: { A: c }, follow: c.player ? null : 'c_dmg', fp: 0.3 });
+      this._say(c.player ? bank + '_you' : bank, { pri: c.player ? pri + 1 : pri, ttl: 14, vars: { A: c }, follow: c.player ? null : 'c_dmg', fp: 0.3 });
     };
-    if (d >= 0.85 && !I.dmgSmokeSaid) { if (!recent) { I.dmgSmokeSaid = I.dmgSlowSaid = true; say('dmg_smoke', 6); } return; }
-    if (d >= 0.5 && !I.dmgSlowSaid) { if (!recent) { I.dmgSlowSaid = true; say('dmg_slow', 5); } return; }
+    if (d >= 0.85 && !I.dmgSmokeSaid) { if (!recent) { I.dmgSmokeSaid = I.dmgSlowSaid = true; say('dmg_smoke', 7); } return; }
+    if (d >= 0.5 && !I.dmgSlowSaid) { if (!recent) { I.dmgSlowSaid = true; say('dmg_slow', 6); } return; }
     if (bent && !I.dmgWheelSaid && !recent) { I.dmgWheelSaid = true; say('dmg_wheel', 5); }
   }
 
@@ -1364,7 +1364,8 @@ export class Commentary {
   _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false } = {}) {
     if (!this.enabled) return;
     const list = B[bank]; if (!list) return;
-    if (pri >= 8 && !isFollow) ttl = Math.max(ttl, 8);   // big news waits for a gap in the chat rather than being lost
+    if (pri >= 8 && !isFollow) ttl = Math.max(ttl, 8);
+    if (isFollow || bank === 'ack') pri = Math.min(pri, bank === 'ack' ? 5 : 7);   // replies never count as big news; banter gives way to any news   // replies and banter never count as big news   // big news waits for a gap in the chat rather than being lost
     const speaker = bank.startsWith('c_') ? 'colour' : 'lead';
     const c = this.circuit || {};
     const all = {
@@ -1429,7 +1430,7 @@ export class Commentary {
     // rate limit: a gap after every line (longer after long lines); big news can cut in sooner;
     // chatter waits for a proper silence
     const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession: take a breath
-    const gapNeeded = q.pri >= 8 ? 0 : (q.pri >= 5 ? 0.4 : 3) + (busy ? 2.5 : 0);
+    const gapNeeded = q.pri >= 8 || q.isFollow ? 0 : (q.pri >= 5 ? 0.4 : 3) + (busy ? 2.5 : 0);
     if (now < this.nextFree + gapNeeded) {
       if (!(q.pri >= 8 && q.pri > this.lastPri && now - this.lastSaidT >= 1.3)) return;
     }
