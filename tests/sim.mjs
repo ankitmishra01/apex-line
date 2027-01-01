@@ -1,9 +1,10 @@
-// Headless checks: track sanity, a six-car AI race, and the physics: impacts, damage, slipstream,
+// Headless checks: track sanity, a full 12-car AI race from the grid, and the physics: impacts, damage, slipstream,
 // slide recovery, a forced spin, and a crude keyboard driver proving the car is drivable with keys.
 // Run: node tests/sim.mjs
 import { buildTrack } from '../src/track.js';
 import { makeCar, stepCar, collideCars, spinOut, maxSteerAt } from '../src/physics.js';
 import { aiInput } from '../src/ai.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
@@ -31,11 +32,11 @@ check(1 / tight > 18, `tightest corner radius ${(1 / tight).toFixed(1)} m`);
 check(Math.min(...T.vmax) > 12, `slowest corner speed ${(Math.min(...T.vmax) * 3.6).toFixed(0)} km/h`);
 
 // ---------------------------------------------------------------------------------------------
-console.log('\n== Six AI cars, three laps, collisions on (one car is spun out at 60 m/s on lap 2)');
-const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+console.log(`\n== ${GRID_SLOTS} AI cars from the grid, three laps, collisions on (one car is spun out at 60 m/s on lap 2)`);
+const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
 const cars = skills.map((skill, k) => {
-  const i = (T.n - 6 - k * 4) % T.n;
-  const c = makeCar(T, i, k % 2 ? 3.5 : -3.5);
+  const g = gridSlot(T, k);
+  const c = makeCar(T, g.i, g.lat);
   Object.assign(c, { drv: { skill, lane: 0 }, laps: -1, check: true, prevS: c.s, lapTimes: [], lapStart: 0,
     grassT: 0, wallHits: 0, carHits: 0, slowT: 0, maxSlowT: 0 });
   return c;

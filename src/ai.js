@@ -3,7 +3,7 @@
 // braking zone to pass, cover the inside when a car is close behind, leave room for a car alongside,
 // vary their braking points a little, make the odd small mistake (lower skill = more often), manage
 // wheelspin, drive slower when damaged and recover from spins and barrier hits.
-// Works for any vehicle spec (c.spec: single-seater or superbike). The track's speed profile T.vmax is
+// Works for any vehicle spec (c.spec: single-seater, superbike or race truck). The track's speed profile T.vmax is
 // built for the car; other specs get their own profile from their grip and brakes (speedProfile).
 import { P, maxSteerAt, latLimit, brakeDecel, remount } from './physics.js';
 
@@ -53,7 +53,7 @@ export function speedProfile(T, S = P, g = 1) {
   for (let pass = 0; pass < 2; pass++) {
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
-      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * g * 0.8 * T.ds;
+      const v2 = vm[j] ** 2 + 2 * brakeDecel(vm[j], S) * g * (S.AI_BRAKE ?? 0.8) * T.ds;   // TRUCK: AI_BRAKE 0.7, brakes early
       if (vm[i] ** 2 > v2) vm[i] = Math.sqrt(v2);
     }
   }
@@ -111,7 +111,7 @@ export function aiInput(c, T, drv, cars) {
   }
   if (Math.abs(c.v) < 2) st.slowT += dt; else st.slowT = 0;
   const nearWall = Math.abs(c.lat) > T.wall - 4;
-  if ((st.slowT > 0.7 && (nearWall || Math.abs(dh) > 1.2)) || (Math.abs(c.v) < 2 && Math.abs(dh) > 2.2)) {
+  if ((st.slowT > (S.AI_UNSTICK ?? 0.7) && (nearWall || Math.abs(dh) > 1.2)) || (Math.abs(c.v) < 2 && Math.abs(dh) > 2.2)) {
     // Reverse away: steering while reversing turns the nose back toward the track direction.
     st.reverseT = Math.abs(dh) > 1.2 ? 1.4 : 0.9;
     st.revSteer = Math.abs(dh) > 0.25 ? Math.sign(dh) : -Math.sign(c.lat);
@@ -126,7 +126,7 @@ export function aiInput(c, T, drv, cars) {
   // Spinning or sliding badly: both feet in until it is under control.
   if (Math.abs(dh) > 1.3 && v > 4) return { throttle: 0, brake: 1, steer: 0 };
 
-  const look = 8 + v * 0.34;
+  const look = (8 + v * 0.34) * (S.AI_LOOK ?? 1);   // TRUCK: looks further ahead (heavy, slow to turn)
   const j = (c.idx + Math.round(look / T.ds)) % T.n;
   const base = T.line[j] + (drv.lane || 0);
   let off = base;
@@ -214,11 +214,12 @@ export function aiInput(c, T, drv, cars) {
       if (o === c) continue;
       const dx = o.x - c.x, dz = o.z - c.z;
       const fwd = dx * ch + dz * sh;
-      if (Math.abs(fwd) > 6) continue;
+      if (Math.abs(fwd) > (S.AI_ALONG ?? 6)) continue;   // TRUCK: longer vehicles
       const dl = o.lat - c.lat;
       if (Math.abs(dl) > 5.5) continue;
-      if (dl > 0) off = Math.min(off, o.lat - 3.0);
-      else off = Math.max(off, o.lat + 3.0);
+      const gap = S.AI_GAP ?? 3.0;   // TRUCK: wider vehicles leave a wider gap
+      if (dl > 0) off = Math.min(off, o.lat - gap);
+      else off = Math.max(off, o.lat + gap);
     }
   }
 

@@ -1,9 +1,15 @@
 // Particles for contact and tyres: sparks, tyre smoke, dust, and tumbling debris; exhaust heat haze and
-// pops on lift-off and downshifts; spray (rooster tail + mist) behind every vehicle on a wet track.
+// pops on lift-off and downshifts; spray (rooster tail + mist) behind every vehicle on a wet track;
+// barrier responses (tyre stacks squash and stay pushed, plastic energy blocks shift back, guardrail
+// spark trails, gravel dust plumes).
 //
 // API: new Effects(scene, theme); tyre(car) each physics step for cars (bikes: emitBikeFx in bikeMesh.js,
 // which calls vehicle(car, true)); update(dt) each frame; setWet(k) with k 0..1 (track wetness, 0 = dry).
-// Every pool is a fixed-size ring buffer, so the per-frame cost is bounded however many cars emit.
+// impact(x, z, strength, color, opts) for a contact (opts: { y, band, barrier, nx, nz, vt, tx, tz }),
+// partLost(car, part, worldMatrix) when a big part comes off, attachBarriers(world.feel) once per circuit.
+// Every pool is a fixed-size ring buffer sized by the quality budget (sparks 200/400/600, smoke + dust
+// 300/600/900, shards 16/48/96, big parts 2/6/12), and debris is instanced with one shared material:
+// an impact allocates nothing, so 200 impacts leave the scene's child and material counts unchanged.
 import * as THREE from '../vendor/three.module.js';
 import { quality } from './quality.js';
 import { gearAndRpm } from './audio.js';
@@ -100,25 +106,190 @@ const SPRAY = C(0xe4e8ee), MIST = C(0xc9cfd6), HAZE = C(0xb8bcc2), FLAME = C(0xf
 const KERB_DUST = C(0xc9bfae);
 // Per quality level: spray pool size and emission scale, heat haze on/off.
 const FX_LEVEL = {
-  low: { spray: 360, rate: 0.35, haze: false },
-  medium: { spray: 900, rate: 0.7, haze: true },
-  high: { spray: 1500, rate: 1, haze: true },
+  low: { spray: 360, rate: 0.35, haze: false, sparks: 200, smoke: 300, shards: 16, big: 2, blocks: 8, shadows: false },
+  medium: { spray: 900, rate: 0.7, haze: true, sparks: 400, smoke: 600, shards: 48, big: 6, blocks: 16, shadows: true },
+  high: { spray: 1500, rate: 1, haze: true, sparks: 600, smoke: 900, shards: 96, big: 12, blocks: 32, shadows: true },
 };
+const GRAVEL_DUST = C(0xcdb894), RUBBER_DUST = C(0x5a5650);
+
+// ---------- instanced debris ----------
+// One InstancedMesh per shard shape, all sharing one material (per-instance colour). Fixed ring buffer:
+// spawning overwrites the oldest piece. Pieces fly, bounce (e 0.3), slide to rest, then sink away after 6-10 s.
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _col = new THREE.Color();
+class DebrisPool {
+  constructor(scene, geo, mat, cap, halfH, shadows) {
+    this.cap = cap; this.halfH = halfH; this.i = 0; this.alive = 0; this.top = 0;
+    this.p = new Float32Array(cap * 3); this.v = new Float32Array(cap * 3);
+    this.r = new Float32Array(cap * 3); this.w = new Float32Array(cap * 3);
+    this.t = new Float32Array(cap); this.sc = new Float32Array(cap); this.rest = new Uint8Array(cap);
+    const m = new THREE.InstancedMesh(geo, mat, cap);
+    m.frustumCulled = false; m.castShadow = shadows; m.visible = false; m.count = 0;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    _m4.makeScale(0, 0, 0);
+    for (let k = 0; k < cap; k++) { m.setMatrixAt(k, _m4); m.setColorAt(k, _col.setHex(0xffffff)); }   // colour buffer made up front
+    this.mesh = m;
+    scene.add(m);
+  }
+  spawn(x, y, z, vx, vy, vz, color, scale, life, rx = 0, ry = 0, rz = 0) {
+    const k = this.i; this.i = (this.i + 1) % this.cap;
+    const j = k * 3;
+    if (this.t[k] <= 0) this.alive++;
+    this.p[j] = x; this.p[j + 1] = y; this.p[j + 2] = z;
+    this.v[j] = vx; this.v[j + 1] = vy; this.v[j + 2] = vz;
+    this.r[j] = rx; this.r[j + 1] = ry; this.r[j + 2] = rz;
+    this.w[j] = (Math.random() - 0.5) * 24; this.w[j + 1] = (Math.random() - 0.5) * 10; this.w[j + 2] = (Math.random() - 0.5) * 24;
+    this.t[k] = life; this.sc[k] = scale; this.rest[k] = 0;
+    this.mesh.setColorAt(k, _col.setHex(color));
+    this.mesh.instanceColor.needsUpdate = true;
+    this.top = Math.max(this.top, k + 1);
+    this.mesh.count = this.top; this.mesh.visible = true;
+    return k;
+  }
+  clear() { this.t.fill(0); this.alive = 0; this.top = 0; this.mesh.count = 0; this.mesh.visible = false; }
+  update(dt) {
+    if (!this.alive) return;
+    let alive = 0, top = 0;
+    const m = this.mesh;
+    for (let k = 0; k < this.top; k++) {
+      if (this.t[k] <= 0) continue;
+      const j = k * 3;
+      this.t[k] -= dt;
+      if (this.t[k] <= 0) { _m4.makeScale(0, 0, 0); m.setMatrixAt(k, _m4); continue; }
+      alive++; top = k + 1;
+      const floor = this.halfH * this.sc[k];
+      if (!this.rest[k]) {
+        this.v[j + 1] -= 9.8 * dt;
+        this.p[j] += this.v[j] * dt; this.p[j + 1] += this.v[j + 1] * dt; this.p[j + 2] += this.v[j + 2] * dt;
+        this.r[j] += this.w[j] * dt; this.r[j + 1] += this.w[j + 1] * dt; this.r[j + 2] += this.w[j + 2] * dt;
+        if (this.p[j + 1] < floor) {
+          this.p[j + 1] = floor;
+          this.v[j + 1] = Math.abs(this.v[j + 1]) > 1.2 ? -this.v[j + 1] * 0.3 : 0;   // bounce, e 0.3
+          const f = Math.max(0, 1 - 7 * dt);                                          // ground friction
+          this.v[j] *= f; this.v[j + 2] *= f;
+          for (let a = 0; a < 3; a++) this.w[j + a] *= Math.max(0, 1 - 6 * dt);      // spin damping
+          if (this.v[j + 1] === 0 && Math.hypot(this.v[j], this.v[j + 2]) < 0.4) {    // at rest: lie flat
+            this.rest[k] = 1;
+            this.r[j] = Math.round(this.r[j] / Math.PI) * Math.PI; this.r[j + 2] = Math.round(this.r[j + 2] / Math.PI) * Math.PI;
+          }
+        }
+      }
+      // sink into the ground over the last 1.5 s
+      const y = this.t[k] < 1.5 ? this.p[j + 1] - (floor + 0.2) * (1 - this.t[k] / 1.5) : this.p[j + 1];
+      _e.set(this.r[j], this.r[j + 1], this.r[j + 2]);
+      _q.setFromEuler(_e);
+      const s = this.sc[k];
+      m.setMatrixAt(k, _m4.compose(_p.set(this.p[j], y, this.p[j + 2]), _q, _s.set(s, s, s)));
+    }
+    this.alive = alive; this.top = top;
+    m.count = top; m.visible = top > 0;
+    m.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---------- tyre walls: stacks squash along the hit normal, spring back, and stay partly pushed ----------
+const TY_ACT = 24;
+class TyreWall {
+  constructor(info) {
+    this.inst = info.inst; this.n = info.spots.length;
+    this.xz = new Float32Array(this.n * 4);
+    info.spots.forEach((s, i) => { this.xz[i * 4] = s[0]; this.xz[i * 4 + 1] = s[1]; this.xz[i * 4 + 2] = s[2] || 0; this.xz[i * 4 + 3] = s[3] || 0; });
+    this.base = new Float32Array(this.inst.instanceMatrix.array);   // rest matrices
+    this.pushed = new Float32Array(this.n);                           // permanent set-back, m
+    this.act = new Int32Array(TY_ACT).fill(-1);
+    this.comp = new Float32Array(TY_ACT); this.compV = new Float32Array(TY_ACT);
+    this.push = new Float32Array(TY_ACT); this.pushV = new Float32Array(TY_ACT);
+    this.live = false; this.hits = 0;
+  }
+  // world point, normal into the barrier (nx, nz; 0 = use the stored outward normal), severity 0..1
+  hit(x, z, nx, nz, sev) {
+    const R = 1.1 + 1.6 * sev, R2 = R * R;
+    let moved = 0;
+    for (let i = 0; i < this.n; i++) {
+      const dx = this.xz[i * 4] - x, dz = this.xz[i * 4 + 1] - z, d2 = dx * dx + dz * dz;
+      if (d2 > R2) continue;
+      const f = 1 - Math.sqrt(d2) / R;
+      let a = -1;
+      for (let q = 0; q < TY_ACT; q++) if (this.act[q] === i) { a = q; break; }
+      if (a < 0) {
+        let best = 0, bv = Infinity;   // a free slot, else the calmest tyre's
+        for (let q = 0; q < TY_ACT; q++) { const v = this.act[q] < 0 ? -1 : Math.abs(this.comp[q]) + Math.abs(this.compV[q]); if (v < bv) { bv = v; best = q; } }
+        a = best;
+        if (this.act[a] >= 0) this._write(a, true);
+        this.act[a] = i; this.comp[a] = 0; this.compV[a] = 0; this.push[a] = this.pushed[i]; this.pushV[a] = 0;
+      }
+      this.compV[a] += (2.5 + 9 * sev) * f;                    // squash as a velocity kick: the spring overshoots once
+      this.pushV[a] += (1.2 + 5 * sev) * f;
+      this.pushed[i] = Math.min(0.7, this.pushed[i] + 0.45 * sev * f);   // part of it stays pushed
+      if (!this.xz[i * 4 + 2] && !this.xz[i * 4 + 3]) { this.xz[i * 4 + 2] = nx; this.xz[i * 4 + 3] = nz; }
+      moved++;
+    }
+    if (moved) { this.live = true; this.hits++; }
+    return moved;
+  }
+  _write(a, settle) {
+    const i = this.act[a]; if (i < 0) return;
+    const nx = this.xz[i * 4 + 2], nz = this.xz[i * 4 + 3];
+    const c = settle ? 0 : Math.max(-0.25, Math.min(0.6, this.comp[a]));
+    const push = settle ? this.pushed[i] : this.push[a];
+    // M = T(p + n push) * Squash(n, 1 - c) * T(-p) * Base: squash along the horizontal normal, bulge up a little
+    const k = 1 - c, b = this.base, o = i * 16, out = this.inst.instanceMatrix.array;
+    const sxx = 1 + (k - 1) * nx * nx, sxz = (k - 1) * nx * nz, szz = 1 + (k - 1) * nz * nz, sy = 1 + 0.15 * c;
+    for (let col = 0; col < 3; col++) {
+      const x = b[o + col * 4], y = b[o + col * 4 + 1], z = b[o + col * 4 + 2];
+      out[o + col * 4] = sxx * x + sxz * z; out[o + col * 4 + 1] = sy * y; out[o + col * 4 + 2] = sxz * x + szz * z;
+    }
+    out[o + 12] = b[o + 12] + nx * push; out[o + 13] = b[o + 13]; out[o + 14] = b[o + 14] + nz * push;
+  }
+  update(dt) {
+    if (!this.live) return;
+    let any = false;
+    const w = 2 * Math.PI * 3, z = 0.35, w2 = 2 * Math.PI * 2.2;
+    for (let a = 0; a < TY_ACT; a++) {
+      const i = this.act[a]; if (i < 0) continue;
+      this.compV[a] += (-w * w * this.comp[a] - 2 * z * w * this.compV[a]) * dt; this.comp[a] += this.compV[a] * dt;
+      this.pushV[a] += (w2 * w2 * (this.pushed[i] - this.push[a]) - 2 * 0.7 * w2 * this.pushV[a]) * dt; this.push[a] += this.pushV[a] * dt;
+      this._write(a, false);
+      if (Math.abs(this.comp[a]) + Math.abs(this.compV[a]) < 1e-3 && Math.abs(this.push[a] - this.pushed[i]) < 1e-3) { this._write(a, true); this.act[a] = -1; }
+      else any = true;
+    }
+    this.inst.instanceMatrix.needsUpdate = true;
+    this.live = any;
+  }
+}
+
 // Exhaust exits in the vehicle frame (forward, up, right): car tailpipe under the rear wing, bike silencer.
-const EXHAUST = { car: [-2.47, 0.6, 0], bike: [-0.6, 0.55, 0.19] };
+const EXHAUST = { car: [-2.47, 0.6, 0], bike: [-0.6, 0.55, 0.19], truck: [0.52, 3.28, 1.02] };
 // Rear contact patches (forward offset, half track) for spray.
-const REAR = { car: [-1.95, 0.8], bike: [-0.8, 0] };
+const REAR = { car: [-1.95, 0.8], bike: [-0.8, 0], truck: [-2.1, 1.08] };
 
 export class Effects {
   constructor(scene, theme) {
     this.scene = scene;
-    this.sparks = new Pool(scene, 600, true);
-    this.smoke = new Pool(scene, 700, false);
-    this.dirt = theme.ground.startsWith('#c') || theme.ground.startsWith('#b') ? DUST : GRASS;
-    this.debris = [];
-    this.debrisGeo = new THREE.BoxGeometry(0.35, 0.05, 0.25);
-    this.shake = 0;
     this.level = FX_LEVEL[quality().level] || FX_LEVEL.medium;
+    const L = this.level;
+    this.sparks = new Pool(scene, L.sparks, true);
+    this.smoke = new Pool(scene, L.smoke, false);
+    this.dirt = theme.ground.startsWith('#c') || theme.ground.startsWith('#b') ? DUST : GRASS;
+    // debris: shards (carbon chips, endplates) and big parts (wing, wheel); one shared material
+    this.debrisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0.15 });
+    const chip = new THREE.BoxGeometry(0.34, 0.05, 0.24), plate = new THREE.BoxGeometry(0.05, 0.32, 0.5);
+    const wing = new THREE.BoxGeometry(0.45, 0.07, 1.7), wheel = new THREE.CylinderGeometry(0.33, 0.33, 0.32, 14);
+    wheel.rotateX(Math.PI / 2);
+    const nChip = Math.max(4, Math.round(L.shards * 0.75));
+    this.debris = {
+      chip: new DebrisPool(scene, chip, this.debrisMat, nChip, 0.025, L.shadows),
+      plate: new DebrisPool(scene, plate, this.debrisMat, L.shards - nChip, 0.025, L.shadows),
+      wing: new DebrisPool(scene, wing, this.debrisMat, L.big, 0.035, L.shadows),
+      wheel: new DebrisPool(scene, wheel, this.debrisMat, L.big, 0.16, L.shadows),
+    };
+    // plastic energy blocks shoved back by a hit (persist until the circuit reloads)
+    const blockGeo = new THREE.BoxGeometry(0.9, 0.85, 1.6); blockGeo.translate(0, 0.425, 0);
+    this.blocks = new THREE.InstancedMesh(blockGeo, this.debrisMat, L.blocks);
+    this.blocks.frustumCulled = false; this.blocks.count = 0; this.blocks.visible = false; this.blockI = 0;
+    for (let k = 0; k < L.blocks; k++) this.blocks.setColorAt(k, _col.setHex(k % 2 ? 0xd8322a : 0xf2f2f2));
+    scene.add(this.blocks);
+    this.tyreWall = null; this.surfaceAt = null; this.barrierAt = null;
+    this.impacts = 0;
     this.spray = new Pool(scene, this.level.spray, false);
     this.haze = this.level.haze ? new Pool(scene, 160, false, HAZE_FRAG) : null;
     this.wet = 0;
@@ -128,27 +299,107 @@ export class Effects {
   }
   // Track wetness 0..1. Above 0.05 every vehicle over ~15 m/s throws spray; dust is damped.
   setWet(k) { this.wet = Math.max(0, Math.min(1, +k || 0)); }
-  impact(x, z, strength, color) {
-    const n = Math.round(12 + strength * 60);
+  // A contact. strength 0..1 (vn / 30). opts (optional; reuse one object): { y, band, barrier, nx, nz, vt }
+  // nx, nz: normal pointing into the barrier / other car. barrier: 'concrete' | 'armco' | 'energy' | 'tyres' |
+  // 'blocks' | 'car' | null ('energy' = 'safer', the steel-and-foam wall). Allocates nothing.
+  impact(x, z, strength, color, opts) {
+    this.impacts++;
+    const band = opts?.band ?? (strength < 0.13 ? 1 : strength < 0.4 ? 2 : strength < 0.83 ? 3 : 4);
+    const bar = opts?.barrier || null, y0 = opts?.y ?? 0.3;
+    const nx = opts?.nx || 0, nz = opts?.nz || 0;
+    const soft = bar === 'tyres' || bar === 'blocks';
+    // sparks: metal and carbon on hard barriers and car-to-car; few off tyres or plastic
+    const n = Math.round((12 + strength * 60) * (soft ? 0.25 : 1) * (band <= 1 ? 0.4 : 1));
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, sp = 4 + Math.random() * 14 * (0.4 + strength);
-      this.sparks.emit(x, 0.3 + Math.random() * 0.4, z, Math.cos(a) * sp, 2 + Math.random() * 6, Math.sin(a) * sp,
+      this.sparks.emit(x, y0 + Math.random() * 0.4, z, Math.cos(a) * sp - nx * sp * 0.6, 2 + Math.random() * 6, Math.sin(a) * sp - nz * sp * 0.6,
         0.25 + Math.random() * 0.45, 0.18, -0.1, 18, Math.random() < 0.5 ? SPARK : SPARK2, 1);
     }
+    const puff = bar === 'tyres' ? RUBBER_DUST : SMOKE;
     for (let k = 0; k < 4 + strength * 10; k++) {
-      this.smoke.emit(x + Math.random() - 0.5, 0.5, z + Math.random() - 0.5, (Math.random() - 0.5) * 3, 1.2, (Math.random() - 0.5) * 3,
-        1.2 + Math.random(), 1.2, 4, 0, SMOKE, 0.35);
+      this.smoke.emit(x + Math.random() - 0.5, 0.5, z + Math.random() - 0.5, (Math.random() - 0.5) * 3 - nx, 1.2, (Math.random() - 0.5) * 3 - nz,
+        1.2 + Math.random(), 1.2, 4, 0, puff, soft ? 0.45 : 0.35);
     }
-    if (strength > 0.35) this.parts(x, z, Math.round(strength * 6), color);
+    // guardrail / wall: a long spark trail along the scrape
+    const vt = opts?.vt || 0;
+    if ((bar === 'armco' || bar === 'concrete' || bar === 'safer' || bar === 'energy') && Math.abs(vt) > 4) this.scrape(x, z, -nz, nx, vt, strength);
+    // barrier responses
+    if (bar === 'tyres' && this.tyreWall) this.tyreWall.hit(x, z, nx, nz, strength);
+    if (bar === 'blocks') this.shoveBlocks(x, z, nx, nz, strength);
+    if (band >= 3 || strength > 0.35) this.parts(x, z, Math.round(2 + strength * 6), color, y0);
   }
-  parts(x, z, n, color) {
+  // spark trail along the barrier (tangent tx, tz; vt: signed scrape speed along it)
+  scrape(x, z, tx, tz, vt, strength) {
+    const sg = Math.sign(vt) || 1, sp = Math.min(40, Math.abs(vt));
+    const n = Math.round(10 + strength * 40);
     for (let k = 0; k < n; k++) {
-      const m = new THREE.Mesh(this.debrisGeo, new THREE.MeshStandardMaterial({ color: k % 2 ? 0x15171c : color, roughness: 0.5 }));
-      m.position.set(x, 0.5, z); m.castShadow = true;
-      this.scene.add(m);
-      const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 9;
-      this.debris.push({ m, vx: Math.cos(a) * sp, vy: 3 + Math.random() * 5, vz: Math.sin(a) * sp, wx: Math.random() * 12, wz: Math.random() * 12, t: 8 });
+      const back = Math.random() * 3.5, f = 0.45 + Math.random() * 0.5;
+      this.sparks.emit(x - tx * sg * back, 0.25 + Math.random() * 0.5, z - tz * sg * back,
+        tx * sg * sp * f + (Math.random() - 0.5) * 2, 0.5 + Math.random() * 2.5, tz * sg * sp * f + (Math.random() - 0.5) * 2,
+        0.2 + Math.random() * 0.35, 0.14, -0.08, 9, Math.random() < 0.6 ? SPARK2 : SPARK, 1);
     }
+  }
+  // plastic energy blocks: three slide back along the normal and stay there
+  shoveBlocks(x, z, nx, nz, sev) {
+    const B = this.blocks, cap = B.instanceMatrix.count;
+    const tx = -nz, tz = nx, push = 0.3 + 0.9 * sev, ang = Math.atan2(tx, tz);
+    for (let j = -1; j <= 1; j++) {
+      const k = this.blockI; this.blockI = (this.blockI + 1) % cap;
+      const f = 1 - Math.abs(j) * 0.45;
+      _e.set(0, ang + (j * 0.12 + (Math.random() - 0.5) * 0.15) * sev, 0); _q.setFromEuler(_e);
+      B.setMatrixAt(k, _m4.compose(_p.set(x + tx * j * 1.65 + nx * (0.5 + push * f), 0, z + tz * j * 1.65 + nz * (0.5 + push * f)), _q, _s.set(1, 1, 1)));
+      B.count = Math.max(B.count, k + 1);
+    }
+    B.visible = true; B.instanceMatrix.needsUpdate = true;
+    for (let k = 0; k < 3 + sev * 6; k++) this.debris.chip.spawn(x, 0.6, z, (Math.random() - 0.5) * 6 - nx * 3, 2 + Math.random() * 3, (Math.random() - 0.5) * 6 - nz * 3, 0xf2f2f2, 0.8, 6 + Math.random() * 3);
+  }
+  // n shards (carbon chips and livery-coloured bits, the odd endplate) from a point
+  parts(x, z, n, color, y = 0.5) {
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 9;
+      const pool = k % 4 === 3 ? this.debris.plate : this.debris.chip;
+      pool.spawn(x, y + 0.2, z, Math.cos(a) * sp, 3 + Math.random() * 5, Math.sin(a) * sp,
+        k % 2 ? 0x15171c : color, 0.8 + Math.random() * 0.5, 6 + Math.random() * 4, Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    }
+  }
+  // A big part came off (front wing, rear wing, wheel). worldMatrix (optional, Matrix4): its pose as it left.
+  partLost(car, part, worldMatrix) {
+    const p = String(part || 'wing').toLowerCase();
+    const wheel = /wheel|tyre|tire|corner/.test(p), wing = /wing/.test(p);
+    // wheels and wings fly as big parts; endplates, sidepods, fairings, bumpers and panels as panel shards
+    const pool = wheel ? this.debris.wheel : wing ? this.debris.wing : this.debris.plate;
+    const h = car?.h || 0, fx = Math.cos(h), fz = Math.sin(h), v = car?.v || 0;
+    let x, y, z;
+    let ry = -h, rx = 0, rz = 0;
+    if (worldMatrix?.elements) {
+      const e = worldMatrix.elements; x = e[12]; y = e[13]; z = e[14];
+      _e.setFromRotationMatrix(worldMatrix); rx = _e.x; ry = _e.y; rz = _e.z;   // start in the part's own pose
+    }
+    else {
+      const fwd = /rear|rl$|rr$/.test(p) ? -2.2 : /sidepod|panel|side/.test(p) ? 0 : 2.6, side = /left|l$/.test(p) ? -0.8 : /right|r$/.test(p) ? 0.8 : 0;
+      x = (car?.x || 0) + fx * fwd - fz * side; z = (car?.z || 0) + fz * fwd + fx * side; y = 0.35;
+    }
+    const color = wheel ? 0x1a1a1c : (car?.livery?.main ?? 0x888888);
+    pool.spawn(x, y + 0.2, z, fx * v * 0.6 + (Math.random() - 0.5) * 4, 2.5 + Math.random() * 3, fz * v * 0.6 + (Math.random() - 0.5) * 4, color, 1, 8 + Math.random() * 2, rx, ry, rz);
+    this.parts(x, z, 4, car?.livery?.main ?? 0x888888, y);
+  }
+  // world.feel from buildWorld: { tyres: { inst, spots: [[x, z, nx, nz]] }, barrierAt(k, side), surfaceAt(k, side) }
+  attachBarriers(h) {
+    if (!h) return;
+    this.tyreWall = h.tyres ? new TyreWall(h.tyres) : null;
+    this.barrierAt = h.barrierAt || null;
+    this.surfaceAt = h.surfaceAt || null;
+  }
+  // counts for tests: live debris vs caps, and scene totals
+  stats() {
+    let alive = 0, cap = 0;
+    for (const k in this.debris) { alive += this.debris[k].alive; cap += this.debris[k].cap; }
+    const mats = new Set();
+    let objects = 0;
+    this.scene.traverse((o) => { objects++; if (o.material) [].concat(o.material).forEach((m) => mats.add(m)); });
+    return { alive, cap, shards: this.debris.chip.alive + this.debris.plate.alive, shardCap: this.level.shards,
+      big: this.debris.wing.alive + this.debris.wheel.alive, bigCap: this.level.big * 2, children: this.scene.children.length, objects,
+      materials: mats.size, sparks: this.sparks.n, smoke: this.smoke.n, impacts: this.impacts, tyresHit: this.tyreWall?.hits || 0, blocks: this.blocks.count };
   }
   tyre(c) {
     // smoke from sliding or locked tyres, dust off the track edge
@@ -165,7 +416,22 @@ export class Effects {
       }
     }
     const dry = 1 - Math.min(1, this.wet * 1.5);
-    if (c.onGrass && Math.abs(c.v) > 8 && Math.random() < 0.6 * (0.3 + 0.7 * dry)) {
+    // gravel trap: a dust plume off every wheel that hangs behind the car, and stones flicked up
+    const gravel = c.onGrass && (c.surface === 'gravel' || (this.surfaceAt ? this.surfaceAt(c.idx, c.lat >= 0 ? 1 : -1) === 'gravel' : false));
+    c.inGravel = gravel;
+    if (gravel && Math.abs(c.v) > 4 && Math.random() < 0.3 * (0.25 + 0.75 * dry)) {
+      const k = Math.min(1, Math.abs(c.v) / 30);
+      const s = Math.random() < 0.5 ? -1 : 1;
+      this.smoke.emit(c.x - fx * 1.6 + rx * s * 0.9, 0.3, c.z - fz * 1.6 + rz * s * 0.9,
+        fx * c.v * 0.3 + (Math.random() - 0.5) * 3, 0.8 + Math.random() * 1.6 * k, fz * c.v * 0.3 + (Math.random() - 0.5) * 3,
+        1.2 + Math.random() * 1.2, 0.8 + 0.6 * k, 3 + 2 * k, 0.1, GRAVEL_DUST, 0.26 * (0.4 + 0.6 * dry));
+      if (Math.random() < 0.6) {
+        const s = Math.random() < 0.5 ? -1 : 1;
+        this.smoke.emit(c.x + fx * 1.4 + rx * s * 0.9, 0.15, c.z + fz * 1.4 + rz * s * 0.9, fx * c.v * 0.4 + (Math.random() - 0.5) * 3, 2 + Math.random() * 3,
+          fz * c.v * 0.4 + (Math.random() - 0.5) * 3, 0.5, 0.1, 0.02, 9.8, DUST, 0.95);
+      }
+    }
+    if (!gravel && c.onGrass && Math.abs(c.v) > 8 && Math.random() < 0.6 * (0.3 + 0.7 * dry)) {
       this.smoke.emit(c.x - fx * 1.8, 0.2, c.z - fz * 1.8, -fx * 2 + (Math.random() - 0.5) * 2, 1 + Math.random(), -fz * 2 + (Math.random() - 0.5) * 2,
         0.9, 0.8, 3, 1, this.dirt, 0.45);
       // clods and grit flicked up by the rear tyres
@@ -190,14 +456,15 @@ export class Effects {
     const v = c.v || 0, sp = Math.abs(v), L = this.level;
     const thr = c.input?.throttle || 0;
     // ---- exhaust ----
-    const E = EXHAUST[bike ? 'bike' : 'car'];
+    const kind = bike ? 'bike' : c.kind === 'truck' ? 'truck' : 'car';   // TRUCK: diesel smoke is in truckMesh.emitTruckFx
+    const E = EXHAUST[kind];
     const lean = bike ? c.lean || 0 : 0;
     // a bike's silencer swings with the lean (roll about the contact line)
     const cl = Math.cos(lean), sl = Math.sin(lean);
     const ez = E[1] * sl + E[2] * cl, ey = E[1] * cl - E[2] * sl + (c.airY || 0);
     const ex = c.x + fx * E[0] + rx * ez, ezw = c.z + fz * E[0] + rz * ez;
     const { gear, rpm } = gearAndRpm(v);
-    if (this.haze && thr > 0.6 && rpm > 9800 && Math.random() < 0.35) {
+    if (kind !== 'truck' && this.haze && thr > 0.6 && rpm > 9800 && Math.random() < 0.35) {
       this.haze.emit(ex - fx * 0.15, ey + 0.03, ezw - fz * 0.15, fx * v * 0.6 + (Math.random() - 0.5) * 0.4, 0.5 + Math.random() * 0.4,
         fz * v * 0.6 + (Math.random() - 0.5) * 0.4, 0.35 + Math.random() * 0.2, bike ? 0.35 : 0.5, bike ? 0.5 : 0.9, -0.5, HAZE, 0.13);
     }
@@ -205,7 +472,7 @@ export class Effects {
     if (!st) { st = { gear, thr, cool: 0 }; this.state.set(c, st); }
     st.cool = Math.max(0, st.cool - 1 / 120);
     const downshift = gear < st.gear && sp > 15, lift = st.thr > 0.8 && thr < 0.15 && rpm > 9000;
-    if ((downshift || lift) && st.cool === 0 && Math.random() < (downshift ? 0.7 : 0.5)) {
+    if (kind !== 'truck' && (downshift || lift) && st.cool === 0 && Math.random() < (downshift ? 0.7 : 0.5)) {
       st.cool = 0.12;
       const n = 3 + Math.floor(Math.random() * 4);
       for (let k = 0; k < n; k++) {
@@ -220,7 +487,7 @@ export class Effects {
     const w = this.wet;
     if (w <= 0.05 || sp < 15 || c.air > 0) return;
     const k = Math.min(1, (sp - 15) / 45) * Math.min(1, w * 1.2) * L.rate * (bike ? 0.5 : 1);
-    const [back, half] = REAR[bike ? 'bike' : 'car'];
+    const [back, half] = REAR[kind];
     const sides = bike ? [0] : [-1, 1];
     for (const s of sides) {
       for (let n = 0; n < 2; n++) {
@@ -249,14 +516,7 @@ export class Effects {
     if (this.haze) this.haze.uniforms.uTime.value = this.time;
     this.sparks.update(dt); this.smoke.update(dt); this.spray.update(dt);
     if (this.haze) this.haze.update(dt);
-    for (let k = this.debris.length - 1; k >= 0; k--) {
-      const d = this.debris[k];
-      d.t -= dt; d.vy -= 9.8 * dt;
-      d.m.position.x += d.vx * dt; d.m.position.y += d.vy * dt; d.m.position.z += d.vz * dt;
-      if (d.m.position.y < 0.05) { d.m.position.y = 0.05; d.vy *= -0.25; d.vx *= 0.5; d.vz *= 0.5; d.wx *= 0.5; d.wz *= 0.5; }
-      d.m.rotation.x += d.wx * dt; d.m.rotation.z += d.wz * dt;
-      if (d.t <= 0) { this.scene.remove(d.m); d.m.material.dispose(); this.debris.splice(k, 1); }
-    }
-    this.shake = Math.max(0, this.shake - dt * 2.5);
+    for (const k in this.debris) this.debris[k].update(dt);
+    this.tyreWall?.update(dt);
   }
 }

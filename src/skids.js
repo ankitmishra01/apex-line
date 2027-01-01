@@ -29,20 +29,27 @@ export function createSkids(scene, max = 4000) {
   geo.setAttribute('skid', infoAttr);
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   const uTime = { value: 0 };
-  const mat = new THREE.MeshBasicMaterial({ color: 0x060606, transparent: true, opacity: 0.6, depthWrite: false,
+  const mat = new THREE.MeshBasicMaterial({ color: 0x060606, transparent: true, opacity: 0.72, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSkidTime = uTime;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 skid;\nuniform float uSkidTime;\nvarying float vSkid;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 skid;\nuniform float uSkidTime;\nvarying float vSkid;\nvarying vec2 vAcross;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vAcross = vec2(float(gl_VertexID % 2), position.x * 0.37 + position.z * 0.53);   // 0..1 across; along (m)
         float age = uSkidTime - skid.x;
         vSkid = skid.y * clamp(1.0 - age / ${FADE.toFixed(1)}, 0.0, 1.0) * clamp(age * 4.0 + 0.6, 0.0, 1.0);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vSkid;')
-      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= vSkid;');
+      .replace('#include <common>', '#include <common>\nvarying float vSkid;\nvarying vec2 vAcross;')
+      // rubber laid by a tyre: soft edges, darker shoulders, faint lengthwise tread grooves, uneven along its length
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        float x = vAcross.x;
+        float edge = smoothstep(0.0, 0.2, x) * smoothstep(1.0, 0.8, x);
+        float tread = 0.8 + 0.2 * smoothstep(0.2, 0.6, abs(sin(x * 15.7)));
+        float along = 0.82 + 0.18 * sin(vAcross.y * 2.3 + sin(vAcross.y * 0.7) * 3.0);
+        gl_FragColor.a *= vSkid * edge * tread * along;`);
   };
-  mat.customProgramCacheKey = () => 'skids-v1';
+  mat.customProgramCacheKey = () => 'skids-v2';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 3;
@@ -87,9 +94,10 @@ export function createSkids(scene, max = 4000) {
     const bike = c.kind === 'bike';
     const ch = Math.cos(c.h), sh = Math.sin(c.h);
     // rear contact patches: car rear axle 1.8 m behind the middle, tyres 0.8 m either side; bike one line
-    const back = bike ? (c.fallen > 0 ? 0 : 0.7) : 1.8;
-    const wheels = bike ? [0] : [-0.8, 0.8];
-    const w = bike ? (c.fallen > 0 ? 0.35 : 0.16) : 0.36;
+    const truck = c.kind === 'truck';   // TRUCK: rear axle 1.85 m back, tyres ~1.08 m either side
+    const back = bike ? (c.fallen > 0 ? 0 : 0.7) : truck ? 1.85 : 1.8;
+    const wheels = bike ? [0] : truck ? [-1.08, 1.08] : [-0.8, 0.8];
+    const w = bike ? (c.fallen > 0 ? 0.35 : 0.16) : truck ? 0.38 : 0.36;
     const pts = wheels.map((l) => ({ x: c.x - ch * back - sh * l, z: c.z - sh * back + ch * l }));
     if (!prev) { last.set(c, pts); return; }
     const d = Math.hypot(pts[0].x - prev[0].x, pts[0].z - prev[0].z);

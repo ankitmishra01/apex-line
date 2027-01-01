@@ -1,7 +1,7 @@
 // Browser smoke test over the Chrome DevTools Protocol (needs Chrome and a local server).
 //   python3 -m http.server 8742 &   then   node tests/browser.mjs [outdir]
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -49,6 +49,11 @@ await shot('t1-menu.png');
 // Human driving: hold throttle from the start.
 await ev('__apex.start(1)');
 check(await waitFor(`__apex.state === 'race'`, 20), 'start lights go out and the race begins');
+check((await ev('__apex.cars.length')) === 12, `full field of 12 on the grid (${await ev('__apex.cars.length')})`);
+if (/quality=low/.test(URL)) {
+  const lod = await ev('__apex.lod');
+  check(lod && lod.shadows <= 4, `Low graphics: only the nearest vehicles cast shadows (${JSON.stringify(lod)})`);
+}
 await key('keyDown', 'ArrowUp', 'ArrowUp', 38);
 check(await waitFor('__apex.player.v > 25', 15), 'holding the throttle accelerates the player car');
 await shot('t2-chase.png');
@@ -77,4 +82,5 @@ const fatal = errors.filter((e) => !/AudioContext|GPU stall|PCFSoft/.test(String
 check(fatal.length === 0, `no page errors${fatal.length ? ': ' + fatal.slice(0, 3).join(' | ') : ''}`);
 
 ws.close(); chrome.kill();
+await sleep(300); try { rmSync(prof, { recursive: true, force: true }); } catch {}   // temp profile removed
 process.exit(fails ? 1 : 0);
