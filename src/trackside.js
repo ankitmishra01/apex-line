@@ -174,3 +174,43 @@ export function buildBrakeMarks(scene, T, runs, hw) {
   scene.add(m);
   return m;
 }
+
+// Resurfaced sections: a few stretches of newer, darker, finer asphalt laid over the old surface, across the
+// full width or one lane, with crisp joins (real circuits are patched section by section). One transparent mesh.
+export function buildResurfacing(scene, T, hw, { count = 5, avoidS = [] } = {}) {
+  const n = T.n, m1 = 1 / T.ds, wrapK = (k) => ((k % n) + n) % n;
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgb(14,15,17)'; x.fillRect(0, 0, 64, 256);
+  for (let i = 0; i < 2600; i++) { const v = Math.random() < 0.5 ? 0 : 60; x.fillStyle = `rgba(${v},${v},${v},${0.05 + Math.random() * 0.1})`; x.fillRect(Math.random() * 64, Math.random() * 256, 1, 1); }
+  x.fillStyle = 'rgba(6,6,7,0.9)'; x.fillRect(0, 0, 64, 2); x.fillRect(0, 254, 64, 2);   // the joins
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const pos = [], uv = [], idx = [];
+  const rng = (() => { let s = (Math.round(T.L) * 2654435761) >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); })();
+  for (let p = 0; p < count; p++) {
+    const s0 = (p + 0.2 + rng() * 0.6) / count * T.L;
+    if (avoidS.some((a) => Math.min(Math.abs(a - s0), T.L - Math.abs(a - s0)) < 90)) continue;   // clear of the grid and line
+    const len = 30 + rng() * 70, k0 = wrapK(Math.round(s0 * m1)), N = Math.max(2, Math.round(len * m1));
+    const lane = rng();
+    const [a, b] = lane < 0.5 ? [-hw + 0.3, hw - 0.3] : lane < 0.75 ? [-hw + 0.3, 0.2] : [-0.2, hw - 0.3];
+    let prev = -1;
+    for (let j = 0; j <= N; j++) {
+      const k = wrapK(k0 + j), v = j / N;
+      const bi = pos.length / 3;
+      pos.push(T.px[k] + T.nx[k] * a, 0.0315, T.pz[k] + T.nz[k] * a, T.px[k] + T.nx[k] * b, 0.0315, T.pz[k] + T.nz[k] * b);
+      uv.push(0, v, 1, v);
+      if (prev >= 0) idx.push(bi - 2, bi, bi - 1, bi - 1, bi, bi + 1);
+      prev = bi;
+    }
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, opacity: 0.32, depthWrite: false, roughness: 0.85, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.renderOrder = 1; m.name = 'resurfacing';
+  scene.add(m);
+  return m;
+}

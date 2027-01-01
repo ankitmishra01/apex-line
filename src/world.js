@@ -14,7 +14,7 @@ import { buildSpaceWorld } from './space.js';
 import { buildAliens } from './aliens.js';
 import { GRID_SLOTS, gridSlot } from './grid.js';
 import { pitGeometry } from './pits.js';   // PITS: entry / exit roads and the gaps in the pit wall
-import { buildTrackside, buildBrakeMarks } from './trackside.js';   // distance boards, chevrons, braking marks
+import { buildTrackside, buildBrakeMarks, buildResurfacing } from './trackside.js';   // distance boards, chevrons, braking marks
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds(SEG = 6, F = 9) {   // PERF: SEG segments along each of F fronds (3 x 7 on Low)
@@ -249,6 +249,12 @@ function asphaltMaps(street, res) {
   for (const pts of cracks) wrapDraw(512, 512, pts[0][0], pts[0][1], 120, (px, py) => {
     c.beginPath(); pts.forEach(([x, y], k) => (k ? c.lineTo(x - pts[0][0] + px, y - pts[0][1] + py) : c.moveTo(px, py))); c.stroke();
   });
+  // the off-line edges collect dust and grit blown off the verges: lighter and a touch warmer toward the lines
+  for (const [x0, dir] of [[9, 1], [512 - 9, -1]]) {
+    const g = c.createLinearGradient(x0, 0, x0 + dir * 70, 0);
+    g.addColorStop(0, street ? 'rgba(150,146,138,0.16)' : 'rgba(168,156,130,0.2)'); g.addColorStop(1, 'rgba(168,156,130,0)');
+    c.fillStyle = g; c.fillRect(Math.min(x0, x0 + dir * 70), 0, 70, 512);
+  }
   c.fillStyle = '#e9e9e9'; c.fillRect(0, 0, 9, 512); c.fillRect(512 - 9, 0, 9, 512);
   // height: aggregate bumps, grooved seam, cracks and patch edges
   const hc = makeCanvas(W, Hh), h = hc.getContext('2d');
@@ -561,6 +567,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     marbles.renderOrder = 1; marbles.receiveShadow = true;
     scene.add(marbles);
   }
+
+  // Resurfaced sections: newer, darker asphalt over a few stretches (not on the grid)
+  const resurf = !theme.space && buildResurfacing(scene, T, hw, { count: 5, avoidS: [0, T.L - 60] });
+  if (resurf) wetMats.push([resurf.material, 0.85, 0.2]);
 
   // Braking marks: rubber streaks in the last part of each heavy braking zone (trackside.js)
   const brakeMarks = buildBrakeMarks(scene, T, runs, hw);
@@ -1434,18 +1444,24 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   scene.add(trunks, leaves);
   // a second, smaller clump on broadleaf trees so canopies are lumpy, not single balls
   if (tr.kind !== 'pine' && tr.kind !== 'palm' && tr.kind !== 'umbrella') {
-    const leaves2 = new THREE.InstancedMesh(leafGeo, leaves.material, placed);
-    const mm = new THREE.Matrix4(), pp = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3();
+    // (Medium/High: a third clump on the opposite side, higher up, so the crown reads as several masses of leaves)
+    const leaves2 = new THREE.InstancedMesh(leafGeo, leaves.material, placed), leaves3 = new THREE.InstancedMesh(leafGeo, leaves.material, placed);
+    const mm = new THREE.Matrix4(), pp = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3(), p0 = new THREE.Vector3();
     for (let k = 0; k < placed; k++) {
-      trunks.getMatrixAt(k, mm); mm.decompose(pp, qq, ss);
+      trunks.getMatrixAt(k, mm); mm.decompose(p0, qq, ss);
       const tsc = ss.x, a = Math.random() * 6.283, off = 2.2 * tsc;
-      pp.set(pp.x + Math.cos(a) * off, (leafY - 0.8) * tsc, pp.z + Math.sin(a) * off);
+      pp.set(p0.x + Math.cos(a) * off, (leafY - 0.8) * tsc, p0.z + Math.sin(a) * off);
       ss.setScalar(tsc * rnd(0.55, 0.75));
       mm.compose(pp, qq, ss); leaves2.setMatrixAt(k, mm);
       leaves.getColorAt(k, col); leaves2.setColorAt(k, col.offsetHSL(0, 0, -0.05));
+      const b = a + Math.PI + rnd(-0.6, 0.6), off3 = 1.7 * tsc;
+      pp.set(p0.x + Math.cos(b) * off3, (leafY + 0.9) * tsc, p0.z + Math.sin(b) * off3);
+      ss.setScalar(tsc * rnd(0.5, 0.65));
+      mm.compose(pp, qq, ss); leaves3.setMatrixAt(k, mm);
+      leaves.getColorAt(k, col); leaves3.setColorAt(k, col.offsetHSL(0.005, 0.02, 0.04));   // sunlit top clump
     }
-    leaves2.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
-    if (detail().post !== 'low') scene.add(leaves2);
+    leaves2.castShadow = leaves3.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
+    if (detail().post !== 'low') scene.add(leaves2, leaves3);
   }
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
