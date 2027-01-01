@@ -4,6 +4,7 @@ import { makeCar, stepCar, collideCars, spinOut, hop, remount, crashBike } from 
 import { fixParts, partEffects } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from './truckMesh.js';   // TRUCK
+import { buildStockMesh, updateStockMesh, stockEye } from './stockMesh.js';   // STOCK
 import { Post } from './post.js';
 import { createWeather } from './weather.js';
 import { createRain } from './rain.js';
@@ -122,14 +123,14 @@ const fmt = (t) => {
   const m = Math.floor(t / 60), s = t - m * 60;
   return `${m}:${s.toFixed(3).padStart(6, '0')}`;
 };
-const vehicleKind = (v) => (v === 'bike' || v === 'truck' ? v : 'car');
+const vehicleKind = (v) => (v === 'bike' || v === 'truck' || v === 'stock' ? v : 'car');   // STOCK
 // best lap per circuit and vehicle (cars keep the original keys, so old records still show)
 const recordKey0 = 'apex-line-best-lap';
 let recordBase = recordKey0;
 const recordKeyFor = (kind = vehicleKind(el.vehicleSel?.value)) => (kind === 'car' ? recordBase : `${recordBase}-${kind}`);
 const showRecord = () => {
   const r = +localStorage.getItem(recordKeyFor());
-  const v = { car: 'in a single-seater', bike: 'on a superbike', truck: 'in a race truck' }[vehicleKind(el.vehicleSel?.value)];
+  const v = { car: 'in a single-seater', bike: 'on a superbike', truck: 'in a race truck', stock: 'in a stock car' }[vehicleKind(el.vehicleSel?.value)];   // STOCK
   el.recordLine.textContent = r ? `Your best lap here ${v}: ${fmt(r)}` : `No lap record here ${v} yet`;
 };
 showRecord();
@@ -283,7 +284,7 @@ function resetRace() {
   DRIVERS.forEach((d, k) => {
     if (timeTrial && !d.player) return;
     const g = gridSlot(T, k);   // grid slot k: the player is last in DRIVERS, so starts from the back
-    const kind = vehicleKind(el.vehicleSel?.value);   // trucks race only trucks
+    const kind = vehicleKind(el.vehicleSel?.value);   // trucks race only trucks, stock cars only stock cars
     const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, {
       drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 + (rnd() - 0.5) * 0.7, seed: Math.floor(rnd() * 2 ** 31) },
@@ -296,8 +297,8 @@ function resetRace() {
       finished: false, finishTime: 0, livery: d.livery,
     });
     cars.push(c);
-    const m = kind === 'bike' ? buildBikeMesh(d.livery) : kind === 'truck' ? buildTruckMesh(d.livery) : buildCarMesh(d.livery);
-    c.updMesh = kind === 'bike' ? updateBikeMesh : kind === 'truck' ? updateTruckMesh : updateCarMesh;
+    const m = kind === 'bike' ? buildBikeMesh(d.livery) : kind === 'truck' ? buildTruckMesh(d.livery) : kind === 'stock' ? buildStockMesh(d.livery) : buildCarMesh(d.livery);   // STOCK
+    c.updMesh = kind === 'bike' ? updateBikeMesh : kind === 'truck' ? updateTruckMesh : kind === 'stock' ? updateStockMesh : updateCarMesh;
     scene.add(m); meshes.push(m);
     c.updMesh(m, c);
   });
@@ -376,7 +377,7 @@ function updateLaps(c) {
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
       fixParts(c);   // IMPACT: broken parts are fixed too
-      if (c.player) flash(c.kind === 'truck' ? 'Lap repair' : 'Lap repair: wing fixed', 1.4);
+      if (c.player) flash(c.kind === 'truck' || c.kind === 'stock' ? 'Lap repair' : 'Lap repair: wing fixed', 1.4);   // STOCK
     }
     if (c.laps >= totalLaps && !c.finished) {
       c.finished = true; c.finishTime = raceT; finishOrder.push(c);
@@ -523,6 +524,7 @@ function updateCamera(dt) {
   const calm = reducedMotion || feel.mode === 'calm' ? 0.35 : feel.mode === 'off' ? 0.5 : 1;
   let eye = null;
   if (camMode === 'cockpit' && truck) eye = truckEye(meshes[cars.indexOf(c)], _eye);
+  else if (camMode === 'cockpit' && c.kind === 'stock') eye = stockEye(meshes[cars.indexOf(c)], _eye);   // STOCK: the driver's seat
   else if (camMode === 'cockpit' && bikeUd) eye = bikeUd.eyeValid ? bikeUd.eye : null;
   const rig = camRig.update(c, { mode: camMode === 'cockpit' && (!bikeUd || eye) ? 'cockpit' : 'chase', calm, eye, buzz: feel.mode !== 'off' });
   camera.position.set(rig.pos.x, rig.pos.y, rig.pos.z);
@@ -534,6 +536,11 @@ function updateCamera(dt) {
     camera.rotateX(cab.p + (kick.pitch || 0));
     camera.rotateZ(-(cab.r + (kick.roll || 0)));
     if (kick.head) camera.rotateX(-kick.head);
+  } else if (camMode === 'cockpit' && c.kind === 'stock') {
+    // STOCK: from the driver's seat, pitching and rolling a little with the body on its springs
+    const sp = meshes[cars.indexOf(c)].userData.sprung, kick = c.kick || {};
+    camera.rotateX(sp.rotation.z * 0.8 + (kick.pitch || 0) * 0.5);
+    camera.rotateZ(-(sp.rotation.x * 0.8 + (kick.roll || 0) * 0.5));
   } else if (camMode === 'cockpit' && bikeUd && eye) {
     camera.rotateZ(-(bikeUd.camLean || 0) * 0.7);
   } else if (rig.roll) camera.rotateZ(-rig.roll);
@@ -1258,7 +1265,7 @@ function ghostDropMesh() {
 }
 function ghostBuildMesh() {   // built before the race (not at the line) so the first crossing doesn't hitch
   if (ghost.mesh || !player) return;
-  const build = { bike: buildBikeMesh, truck: buildTruckMesh }[ghost.kind] || buildCarMesh;
+  const build = { bike: buildBikeMesh, truck: buildTruckMesh, stock: buildStockMesh }[ghost.kind] || buildCarMesh;   // STOCK
   ghost.mesh = ghostify(THREE, build(player.livery));
   ghost.mesh.visible = false;
   scene.add(ghost.mesh);
@@ -1297,7 +1304,7 @@ function ghostFrame() {
   const elapsed = raceT - p.lapStart;
   const pose = sampleGhost(ghost.best, elapsed, ghost.pose);
   ghost.mesh.visible = !!pose;
-  if (pose) { pose.t = raceT; ({ bike: updateBikeMesh, truck: updateTruckMesh }[ghost.kind] || updateCarMesh)(ghost.mesh, pose); }
+  if (pose) { pose.t = raceT; ({ bike: updateBikeMesh, truck: updateTruckMesh, stock: updateStockMesh }[ghost.kind] || updateCarMesh)(ghost.mesh, pose); }   // STOCK
   // live delta: your lap time now minus the ghost's time at the same distance round the lap
   let s = p.s;
   if (s > T.L * 0.75 && elapsed < ghost.best.time * 0.3) s -= T.L;
@@ -1332,7 +1339,7 @@ function champMenu() {
   if (going) {
     const tab = standings(season), me = tab.findIndex((d) => d.player);
     cEl.status.textContent = `Round ${season.round + 1} of ${season.order.length} · next: ${cName(nextCircuit(season))} · ` +
-      `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${({ bike: 'Superbikes', truck: 'Race trucks' })[season.vehicle] || 'Single-seaters'}, ${season.laps} laps`;
+      `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${({ bike: 'Superbikes', truck: 'Race trucks', stock: 'Stock cars' })[season.vehicle] || 'Single-seaters'}, ${season.laps} laps`;
   } else if (season) {
     cEl.status.textContent = `Last season's champion: ${standings(season)[0].name}. Start a new season.`;
   } else cEl.status.textContent = 'Race every Earth circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
