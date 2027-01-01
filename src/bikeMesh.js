@@ -823,7 +823,7 @@ export function updateBikeMesh(mesh, c) {
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
   // DAMAGE VISUALS: sliding on its side scrapes that flank (a rotation about +X by + rolls the top to +Z)
   const zn = d.zone, dmg = c.damage || 0;
-  const imp = c.impact;
+  const imp = (c.impact || c.meshImpact);
   if (imp && imp !== d._dimp && !c.replay) {   // a contact scuffs the side (or end) it landed on
     const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = (imp.x ?? c.x) - c.x, dz = (imp.z ?? c.z) - c.z;
     addZoneDamage(zn, imp.part === 'front' ? 'nose' : imp.part === 'rear' ? 'rear' : null, dx * ch + dz * sh, -dx * sh + dz * ch, (imp.sev ?? imp.strength ?? 0) * 0.8);

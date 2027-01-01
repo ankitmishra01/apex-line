@@ -520,7 +520,7 @@ export function updateTruckMesh(mesh, c) {
   const lost = Array.isArray(c.partsLost) ? c.partsLost.length : 0;   // panels are baked: lost parts read as dirt/scuffs
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09 + lost * 0.08, 0, 0.85);
   // DAMAGE VISUALS: each new hit dents its zone (impact.js parts: nose, rear, sideL, sideR); lost panels show
-  const imp = c.impact, z = d.zone, dm = c.damage || 0;
+  const imp = (c.impact || c.meshImpact), z = d.zone, dm = c.damage || 0;
   if (imp && imp !== d._imp && !c.replay) {
     const part = imp.part === 'sideL' ? 'sidepodL' : imp.part === 'sideR' ? 'sidepodR' : imp.part;
     const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = (imp.x ?? c.x) - c.x, dz = (imp.z ?? c.z) - c.z;

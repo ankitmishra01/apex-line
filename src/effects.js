@@ -239,7 +239,7 @@ function wingGeo() {
   return g;
 }
 // One InstancedMesh per shard shape, all sharing one material (per-instance colour). Fixed ring buffer:
-// spawning overwrites the oldest piece. Pieces fly, bounce (e 0.3), slide to rest, then sink away after 6-10 s.
+// spawning overwrites the oldest piece. Pieces fly, bounce (e 0.3), slide to rest and lie on the track for 20-35 s (big parts ~30 s), then sink away.
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _col = new THREE.Color();
 class DebrisPool {
   constructor(scene, geo, mat, cap, halfH, shadows) {
@@ -459,6 +459,8 @@ export class Effects {
     if (bar === 'tyres' && this.tyreWall) this.tyreWall.hit(x, z, nx, nz, strength);
     if (bar === 'blocks') this.shoveBlocks(x, z, nx, nz, strength);
     if (band >= 3 || strength > 0.35) this.parts(x, z, Math.round(2 + strength * 6), color, y0);
+    // car-to-car contact: each car in the contact sheds a few bits of its own bodywork (this runs once per car)
+    else if (opts?.kind === 'car' && band >= 2) this.parts(x, z, 1 + Math.round(Math.random() * 2 + strength * 4), color, y0);
   }
   // spark trail along the barrier (tangent tx, tz; vt: signed scrape speed along it)
   scrape(x, z, tx, tz, vt, strength) {
@@ -491,7 +493,7 @@ export class Effects {
       const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 9;
       const pool = k % 4 === 3 ? this.debris.plate : this.debris.chip;
       pool.spawn(x, y + 0.2, z, Math.cos(a) * sp, 3 + Math.random() * 5, Math.sin(a) * sp,
-        k % 2 ? 0x15171c : color, 0.8 + Math.random() * 0.5, 6 + Math.random() * 4, Math.random() * 6, Math.random() * 6, Math.random() * 6);
+        k % 2 ? 0x15171c : color, 0.8 + Math.random() * 0.5, 20 + Math.random() * 15, Math.random() * 6, Math.random() * 6, Math.random() * 6);
     }
   }
   // A big part came off (front wing, rear wing, wheel). worldMatrix (optional, Matrix4): its pose as it left.
@@ -512,7 +514,7 @@ export class Effects {
       x = (car?.x || 0) + fx * fwd - fz * side; z = (car?.z || 0) + fz * fwd + fx * side; y = 0.35;
     }
     const color = wheel ? 0x1a1a1c : (car?.livery?.main ?? 0x888888);
-    pool.spawn(x, y + 0.2, z, fx * v * 0.6 + (Math.random() - 0.5) * 4, 2.5 + Math.random() * 3, fz * v * 0.6 + (Math.random() - 0.5) * 4, color, 1, 8 + Math.random() * 2, rx, ry, rz);
+    pool.spawn(x, y + 0.2, z, fx * v * 0.6 + (Math.random() - 0.5) * 4, 2.5 + Math.random() * 3, fz * v * 0.6 + (Math.random() - 0.5) * 4, color, 1, 28 + Math.random() * 10, rx, ry, rz);
     this.parts(x, z, 4, car?.livery?.main ?? 0x888888, y);
   }
   // world.feel from buildWorld: { tyres: { inst, spots: [[x, z, nx, nz]] }, barrierAt(k, side), surfaceAt(k, side) }

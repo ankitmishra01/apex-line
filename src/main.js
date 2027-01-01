@@ -450,7 +450,7 @@ function update(dt) {
   }
   cmtTick(dt);   // commentary hook: before impacts are consumed below
   for (const c of cars) {
-    if (c.impact) { const im = c.impact; c.impact = null; feelImpact(c, im); sfx.impact(c, im, player); }   // FEEL: effects, shake, hit-stop, crash cam; AUDIO HOOK
+    if (c.impact) { const im = c.impact; c.impact = null; c.meshImpact = im; feelImpact(c, im); sfx.impact(c, im, player); }   // FEEL: effects, shake, hit-stop, crash cam; AUDIO HOOK
     feelParts(c);                                                                // FEEL: parts off -> debris
     fx.damage(c);                                                                // DAMAGE: smoke / sparks, every driver
     tyreEvents(c, dt);                                                          // TYRES: captions, commentary, sound, particles
@@ -708,7 +708,7 @@ function feelImpact(c, im) {
     const dx = info.x - c.x, dz = info.z - c.z, d = Math.hypot(dx, dz) || 1;
     info.nx = dx / d; info.nz = dz / d;
   }
-  _fxo.y = info.y; _fxo.band = info.band; _fxo.barrier = info.barrier; _fxo.nx = info.nx; _fxo.nz = info.nz; _fxo.vt = info.vt;
+  _fxo.y = info.y; _fxo.kind = info.kind; _fxo.band = info.band; _fxo.barrier = info.barrier; _fxo.nx = info.nx; _fxo.nz = info.nz; _fxo.vt = info.vt;
   fx.impact(info.x, info.z, info.sev, c.livery.main, _fxo);
   // HUD diagram: which part took it
   if (c === player && info.band >= 2) {

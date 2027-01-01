@@ -1154,7 +1154,7 @@ export function updateCarMesh(mesh, c) {
   // Sources, newest contract first: c.kick {pitch, roll, head} (rad/s, from physics), c.impact {sev | vn |
   // strength, x/z or nx/nz, part} when the mesh sees it before it is consumed, else a new hit flagged by
   // c.hitCool rising with its speed in c.lastHit. The push direction falls back to the velocity change.
-  const imp = c.impact;
+  const imp = (c.impact || c.meshImpact);
   let fresh = false, sev = 0, dx = 0, dz = 0;
   if (!imp) d._imp = null;
   else if (imp !== d._imp || sevOf(imp) !== d._impSev) {

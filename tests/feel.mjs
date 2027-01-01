@@ -262,9 +262,13 @@ for (const level of ['low', 'medium', 'high']) {
   check(s1.sparks === SP[0] && s1.smoke === SP[1], `${level}: spark pool ${s1.sparks}, smoke/dust pool ${s1.smoke}`);
   check(s1.tyresHit > 0 && s1.blocks > 0, `${level}: tyre-wall squash and energy blocks respond (${s1.tyresHit} tyre hits, ${s1.blocks} blocks)`);
   // the debris all rests and sinks away
+  // debris lies on the track for 20-38 s, then sinks away
   for (let k = 0; k < 60 * 12; k++) fx.update(1 / 60);
+  const s12 = fx.stats();
+  check(s12.alive > 0, `${level}: debris still lies on the track after 12 s (${s12.alive})`);
+  for (let k = 0; k < 60 * 33; k++) fx.update(1 / 60);
   const s2 = fx.stats();
-  check(s2.alive === 0, `${level}: every shard and part has gone after 12 s`);
+  check(s2.alive === 0, `${level}: every shard and part has gone after 45 s`);
   const t0 = performance.now();
   for (let k = 0; k < 200; k++) { opts.band = 4; opts.barrier = 'armco'; fx.impact(k % 20, 20, 1, 0xffffff, opts); }
   const per = (performance.now() - t0) / 200;
