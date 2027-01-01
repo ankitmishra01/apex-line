@@ -20,6 +20,7 @@ import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { BodyMotion } from './springs.js';
 import { gearAndRpm } from './audio.js';
+import { identityOf, paintPattern, drawNumber, numberTexture as idNumberTexture, helmetMaterial, visorMaterial, HELMET_UV_SECOND, cached } from './identity.js';   // IDENTITY
 import { lampMaterial, lampTextures, lampUv, makeGlow, setGlow, displayTexture, setDisplay, tyreWearMaterial, poseTyreWear, TYRE_MARK } from './vehicleDetail.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
@@ -501,10 +502,12 @@ function discTextures() {
 }
 
 // Wheel face: sidewall with a compound band and lettering, a dark ten-spoke rim and a centre nut. Shared.
-let WHEEL_TEX = null;
-function wheelTexture() {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
-  if (WHEEL_TEX) return WHEEL_TEX;
+// IDENTITY: rim (the machined lip and barrel) and the sidewall lettering take the team's colours; one texture per
+// colour pair, shared.
+function wheelTexture(rim = 0xc3c8ce, letter = 0xd8d8d8) {
+  return cached(`carWheel|${rim}|${letter}`, () => wheelTextureDraw(rim, letter));
+}
+function wheelTextureDraw(rim, letter) {
   const [c, x] = canvas(512, 512), C = 128;
   x.scale(2, 2);                                       // drawn in 256 units at twice the resolution (close-ups)
   x.fillStyle = '#121212'; x.beginPath(); x.arc(C, C, 128, 0, Math.PI * 2); x.fill();
@@ -517,7 +520,7 @@ function wheelTexture() {
   x.strokeStyle = '#1e1e1e'; x.lineWidth = 3;
   for (const r of [120, 90]) { x.beginPath(); x.arc(C, C, r, 0, Math.PI * 2); x.stroke(); }
   x.strokeStyle = '#f2c230'; x.lineWidth = 5; x.beginPath(); x.arc(C, C, 99, 0, Math.PI * 2); x.stroke(); // compound band
-  x.fillStyle = '#d8d8d8'; x.font = 'bold 15px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillStyle = hex(letter); x.font = 'bold 15px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   for (const a0 of [0, Math.PI]) {                     // lettering round the sidewall
     const word = 'APEX  LINE';
     for (let k = 0; k < word.length; k++) {
@@ -551,7 +554,8 @@ function wheelTexture() {
   // open between the spokes (alpha-tested), so the brake disc behind shows through
   x.save(); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill(); x.restore();
   // machined lip at the rim opening, then ten anthracite spokes with a bright machined edge down one side
-  x.strokeStyle = '#c3c8ce'; x.lineWidth = 4; x.beginPath(); x.arc(C, C, 80, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = hex(rim); x.lineWidth = 8; x.beginPath(); x.arc(C, C, 79, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = 'rgba(255,255,255,0.35)'; x.lineWidth = 1; x.beginPath(); x.arc(C, C, 82.5, 0, Math.PI * 2); x.stroke();
   for (let k = 0; k < 10; k++) {
     x.save(); x.translate(C, C); x.rotate((k * Math.PI * 2) / 10);
     const sg = x.createLinearGradient(-9, 0, 9, 0);
@@ -564,8 +568,7 @@ function wheelTexture() {
   x.fillStyle = '#2c2f34'; x.beginPath(); x.arc(C, C, 24, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#9aa0a8'; x.beginPath(); x.arc(C, C, 20, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#d23a2a'; x.beginPath(); x.arc(C, C, 9, 0, Math.PI * 2); x.fill();   // wheel nut
-  WHEEL_TEX = tex(c);
-  return WHEEL_TEX;
+  return tex(c);
 }
 
 // Roughness (green) and metalness (blue) for the wheel face: matte rubber sidewall, smooth metallic rim.
@@ -588,108 +591,68 @@ function wheelPbrTexture() {
   return WHEEL_PBR;
 }
 
-// The race number: livery.number if given (unique per driver), else derived from the livery colours.
-const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
-function raceNumber(livery) {
-  if (livery.number) return livery.number;
-  const h = ((livery.main * 2654435761) ^ (livery.accent * 40503) ^ (livery.helmet || 0)) >>> 0;
-  return NUMBERS[h % NUMBERS.length];
-}
-function numberTexture(num, livery, w = 256, h = 160) {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
-  const [c, x] = canvas(w, h);
-  x.fillStyle = 'rgba(0,0,0,0)'; x.fillRect(0, 0, w, h);
-  x.fillStyle = '#f5f5f2';
-  const r = h * 0.22;
-  x.beginPath(); x.roundRect(w * 0.08, h * 0.08, w * 0.84, h * 0.84, r); x.fill();
-  x.fillStyle = luma(livery.accent) < 0.75 ? hex(livery.accent) : hex(livery.main);
-  x.font = `italic 900 ${Math.round(h * 0.72)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillText(String(num), w / 2, h * 0.54);
-  return tex(c);
-}
+// The race number and its plate (IDENTITY: number from the roster, plate shape and font per team; one texture per team).
+function raceNumber(livery) { return identityOf(livery).number; }
+function numberTexture(num, livery, w = 256, h = 160) { return idNumberTexture(livery, w, h); }
 
-// Main body livery: base colour, an accent spine over the top, pinstripes, darker belly, accent nose tip.
+// Main body livery (IDENTITY): the team's pattern painted by position (identity.js), a darker belly, small
+// abstract decals, panel seams and the nose number in the team's plate style. One texture per team.
 function bodyTexture(livery, num) {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
-  const [c, x] = canvas(1024, 256), W = 1024, H = 256;
-  const main = hex(livery.main), acc = hex(livery.accent);
-  const pin = luma(livery.accent) > 0.5 ? '#151515' : '#f4f4f0';
-  x.fillStyle = main; x.fillRect(0, 0, W, H);
-  // canvas row r <-> v = 1 - r / H (flipY): bottom v 0 is the last row
-  const row = (v) => (1 - v) * H;
-  x.fillStyle = '#1b1c20'; x.fillRect(0, row(0.1), W, row(0) - row(0.1)); x.fillRect(0, row(1), W, row(0.9) - row(1));
-  // accent spine over the top, widening toward the cockpit
-  x.fillStyle = acc;
-  x.beginPath();
-  x.moveTo(W * 0.05, row(0.5)); x.lineTo(W * 0.42, row(0.54)); x.lineTo(W * 0.62, row(0.57)); x.lineTo(W, row(0.53));
-  x.lineTo(W, row(0.47)); x.lineTo(W * 0.62, row(0.43)); x.lineTo(W * 0.42, row(0.46)); x.closePath(); x.fill();
-  x.fillStyle = pin;
-  for (const v of [0.585, 0.415]) x.fillRect(W * 0.45, row(v) - 1.5, W * 0.55, 3);
-  // side flash on the nose and the engine cover
-  x.fillStyle = acc;
-  for (const v of [0.25, 0.75]) {
-    x.beginPath(); x.moveTo(W * 0.68, row(v) - 10); x.lineTo(W * 0.93, row(v) - 4); x.lineTo(W * 0.93, row(v) + 4); x.lineTo(W * 0.68, row(v) + 10); x.fill();
-    x.beginPath(); x.moveTo(W * 0.08, row(v) - 3); x.lineTo(W * 0.32, row(v) - 14); x.lineTo(W * 0.32, row(v) - 4); x.lineTo(W * 0.08, row(v) + 5); x.fill();
-  }
-  x.fillStyle = acc; x.fillRect(W * 0.965, 0, W * 0.035, H);   // nose tip
-  // small abstract decals (no makers' marks): chevrons on the engine cover, tech stickers on the nose flanks,
-  // a rescue-marker triangle ahead of the cockpit and thin outline stripes along the side flashes
-  for (const v of [0.34, 0.66]) {
-    for (let k = 0; k < 3; k++) {
-      const u0 = W * (0.21 + k * 0.022), yy = row(v);
-      x.fillStyle = k === 2 ? pin : acc; x.globalAlpha = 0.9;
-      x.beginPath(); x.moveTo(u0, yy - 7); x.lineTo(u0 + 9, yy); x.lineTo(u0, yy + 7); x.lineTo(u0 - 5, yy + 7); x.lineTo(u0 + 4, yy); x.lineTo(u0 - 5, yy - 7); x.closePath(); x.fill();
+  const id = identityOf(livery);
+  return cached(`carBody|${id.key}`, () => {
+    const [c, x] = canvas(1024, 256), W = 1024, H = 256;
+    const acc = hex(id.accent);
+    const pin = luma(id.accent) > 0.5 ? '#151515' : '#f4f4f0';
+    // canvas row r <-> v = 1 - r / H (flipY): bottom v 0 is the last row
+    const row = (v) => (1 - v) * H;
+    paintPattern(x, id, 0, 0, W, H, (px, py) => [px / W, 1 - py / H]);
+    x.fillStyle = '#1b1c20'; x.fillRect(0, row(0.1), W, row(0) - row(0.1)); x.fillRect(0, row(1), W, row(0.9) - row(1));
+    // small abstract decals (no makers' marks): chevrons on the engine cover, tech stickers on the nose flanks,
+    // a rescue-marker triangle ahead of the cockpit
+    for (const v of [0.34, 0.66]) {
+      for (let k = 0; k < 3; k++) {
+        const u0 = W * (0.21 + k * 0.022), yy = row(v);
+        x.fillStyle = k === 2 ? pin : acc; x.globalAlpha = 0.9;
+        x.beginPath(); x.moveTo(u0, yy - 7); x.lineTo(u0 + 9, yy); x.lineTo(u0, yy + 7); x.lineTo(u0 - 5, yy + 7); x.lineTo(u0 + 4, yy); x.lineTo(u0 - 5, yy - 7); x.closePath(); x.fill();
+      }
+      x.globalAlpha = 1;
     }
-    x.globalAlpha = 1;
-  }
-  for (const v of [0.22, 0.78]) {
-    const u0 = W * 0.6, yy = row(v);
-    x.fillStyle = '#f2f2ee'; x.fillRect(u0, yy - 6, 30, 12);
-    x.fillStyle = '#141414'; for (let k = 0; k < 11; k++) x.fillRect(u0 + 2 + k * 2.4 + (k % 3 === 0 ? 0.6 : 0), yy - 4, k % 2 ? 0.9 : 1.6, 6);
-    x.fillStyle = acc; x.fillRect(u0, yy + 4.5, 30, 1.5);
-    x.strokeStyle = pin; x.lineWidth = 1;
-    x.beginPath(); x.moveTo(W * 0.68, row(v) - 12.5); x.lineTo(W * 0.93, row(v) - 6); x.stroke();
-    x.beginPath(); x.moveTo(W * 0.68, row(v) + 12.5); x.lineTo(W * 0.93, row(v) + 6); x.stroke();
-  }
-  x.save(); x.translate(BODY_U(0.72) * W, row(0.5)); x.rotate(Math.PI / 2);
-  x.fillStyle = '#141414'; x.beginPath(); x.moveTo(0, -9); x.lineTo(8, 6); x.lineTo(-8, 6); x.closePath(); x.fill();
-  x.fillStyle = '#f2c230'; x.beginPath(); x.moveTo(0, -6); x.lineTo(5.5, 4.2); x.lineTo(-5.5, 4.2); x.closePath(); x.fill();
-  x.restore();
-  bodyPanels(x, W, H);
-  // race number on top of the nose at x = 1.95 m (u = 0.8225), reading from behind: text up = +u, right = +Z
-  x.save(); x.translate(W * 0.8225, row(0.5)); x.rotate(Math.PI / 2);
-  x.fillStyle = '#f5f5f2'; x.beginPath(); x.roundRect(-30, -14, 60, 28, 8); x.fill();
-  x.fillStyle = luma(livery.accent) < 0.75 ? acc : main;
-  x.font = 'italic 900 24px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.scale(1, 1); x.fillText(String(num), 0, 1.5);
-  x.restore();
-  return tex(c);
+    for (const v of [0.22, 0.78]) {
+      const u0 = W * 0.6, yy = row(v);
+      x.fillStyle = '#f2f2ee'; x.fillRect(u0, yy - 6, 30, 12);
+      x.fillStyle = '#141414'; for (let k = 0; k < 11; k++) x.fillRect(u0 + 2 + k * 2.4 + (k % 3 === 0 ? 0.6 : 0), yy - 4, k % 2 ? 0.9 : 1.6, 6);
+      x.fillStyle = acc; x.fillRect(u0, yy + 4.5, 30, 1.5);
+    }
+    x.save(); x.translate(BODY_U(0.72) * W, row(0.5)); x.rotate(Math.PI / 2);
+    x.fillStyle = '#141414'; x.beginPath(); x.moveTo(0, -9); x.lineTo(8, 6); x.lineTo(-8, 6); x.closePath(); x.fill();
+    x.fillStyle = '#f2c230'; x.beginPath(); x.moveTo(0, -6); x.lineTo(5.5, 4.2); x.lineTo(-5.5, 4.2); x.closePath(); x.fill();
+    x.restore();
+    bodyPanels(x, W, H);
+    // race number on top of the nose at x = 1.95 m (u = 0.8225), reading from behind: text up = +u, right = +Z
+    x.save(); x.translate(W * 0.8225, row(0.5)); x.rotate(Math.PI / 2);
+    drawNumber(x, id, num, 66, 32);
+    x.restore();
+    return tex(c);
+  });
 }
 
-// Sidepod livery: base colour with a rising accent sweep on each outer flank and a dark belly.
+// Sidepod livery (IDENTITY): the body pattern continued over the pods (pod u mapped to the body's), a dark belly
+// and a small tech sticker by the inlet. Both pods share it (the left one is the right one mirrored).
 function podTexture(livery) {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
-  const [c, x] = canvas(256, 256), W = 256, H = 256;
-  const row = (v) => (1 - v) * H;
-  x.fillStyle = hex(livery.main); x.fillRect(0, 0, W, H);
-  x.fillStyle = '#1b1c20'; x.fillRect(0, row(0.12), W, row(0) - row(0.12)); x.fillRect(0, row(1), W, row(0.88) - row(1));
-  x.fillStyle = hex(livery.accent);
-  for (const [v, s] of [[0.25, 1], [0.75, -1]]) {
-    x.beginPath();
-    x.moveTo(0, row(v - 0.06 * s)); x.lineTo(W * 0.55, row(v - 0.02 * s)); x.lineTo(W, row(v + 0.1 * s));
-    x.lineTo(W, row(v + 0.16 * s)); x.lineTo(W * 0.55, row(v + 0.04 * s)); x.lineTo(0, row(v - 0.02 * s)); x.closePath(); x.fill();
-  }
-  // speed lines trailing the sweep and a small tech sticker by the inlet (abstract, no makers' marks)
-  const pin = luma(livery.accent) > 0.5 ? '#151515' : '#f4f4f0';
-  for (const [v, s] of [[0.25, 1], [0.75, -1]]) {
-    x.fillStyle = pin;
-    for (let k = 0; k < 3; k++) x.fillRect(W * (0.05 + k * 0.06), row(v + (0.1 + k * 0.025) * s) - 1, W * (0.32 - k * 0.08), 2);
-    x.fillStyle = '#f2f2ee'; x.fillRect(W * 0.8, row(v - 0.02 * s) - 5, 22, 10);
-    x.fillStyle = hex(livery.accent); x.fillRect(W * 0.8, row(v - 0.02 * s) - 5, 5, 10);
-    x.fillStyle = '#1a1a1a'; for (let k = 0; k < 6; k++) x.fillRect(W * 0.8 + 7 + k * 2.4, row(v - 0.02 * s) - 3, 1.1, 6);
-  }
-  podPanels(x, W, H);
-  return tex(c);
+  const id = identityOf(livery);
+  return cached(`carPod|${id.key}`, () => {
+    const [c, x] = canvas(256, 256), W = 256, H = 256;
+    const row = (v) => (1 - v) * H;
+    paintPattern(x, id, 0, 0, W, H, (px, py) => [BODY_U(-1.7 + (px / W) * 2.58), 1 - py / H]);
+    x.fillStyle = '#1b1c20'; x.fillRect(0, row(0.12), W, row(0) - row(0.12)); x.fillRect(0, row(1), W, row(0.88) - row(1));
+    for (const [v, s] of [[0.25, 1], [0.75, -1]]) {
+      x.fillStyle = '#f2f2ee'; x.fillRect(W * 0.8, row(v - 0.02 * s) - 5, 22, 10);
+      x.fillStyle = hex(id.accent); x.fillRect(W * 0.8, row(v - 0.02 * s) - 5, 5, 10);
+      x.fillStyle = '#1a1a1a'; for (let k = 0; k < 6; k++) x.fillRect(W * 0.8 + 7 + k * 2.4, row(v - 0.02 * s) - 3, 1.1, 6);
+    }
+    podPanels(x, W, H);
+    return tex(c);
+  });
 }
 
 // ---------- shared geometry (built once) ----------
@@ -747,12 +710,19 @@ function shared() {
   G.fwFlap1 = aerofoil(0.2, 0.03, 0.015, 0.66, -0.32);
   G.fwFlap2 = aerofoil(0.16, 0.025, 0.012, 0.6, -0.55);
   G.fwPlate = plate([[0.64, 0.0], [0.62, 0.08], [0.4, 0.14], [0.04, 0.19], [-0.04, 0.17], [-0.04, 0.0]], 0.016);
+  // IDENTITY: three endplate outlines (front and rear), one per team (identity parts.endplate)
+  G.fwPlates = [G.fwPlate,
+    plate([[0.64, 0.0], [0.64, 0.06], [0.5, 0.2], [0.1, 0.22], [-0.04, 0.12], [-0.04, 0.0]], 0.016),
+    plate([[0.64, 0.0], [0.6, 0.12], [0.3, 0.12], [0.2, 0.21], [-0.04, 0.21], [-0.04, 0.0]], 0.016)];
   G.fwPylon = plate([[0.15, 0.05], [0.42, 0.05], [0.3, 0.2], [0.06, 0.2]], 0.014);
   // rear wing
   G.rwMain = aerofoil(0.3, 0.05, 0.03, 0.98, -0.12);
   G.rwFlap = aerofoil(0.2, 0.03, 0.02, 0.98, -0.6);
   G.rwBeam = aerofoil(0.2, 0.03, 0.012, 0.7, -0.15);
   G.rwPlate = plate([[-2.2, 0.62], [-2.24, 0.98], [-2.32, 1.03], [-2.64, 1.03], [-2.64, 0.7], [-2.5, 0.56], [-2.3, 0.54]], 0.016);
+  G.rwPlates = [G.rwPlate,
+    plate([[-2.2, 0.62], [-2.2, 0.96], [-2.3, 1.07], [-2.66, 1.03], [-2.64, 0.66], [-2.45, 0.54], [-2.3, 0.54]], 0.016),
+    plate([[-2.2, 0.62], [-2.2, 1.03], [-2.64, 1.03], [-2.64, 0.8], [-2.57, 0.8], [-2.57, 0.6], [-2.3, 0.54]], 0.016)];
   G.rwPlateStripe = plate([[-2.27, 0.965], [-2.32, 1.0], [-2.62, 1.0], [-2.62, 0.975]], 0.02);
   G.rwPylon = plate([[-1.95, 0.5], [-2.12, 0.86], [-2.24, 0.86], [-2.14, 0.5]], 0.02);
   // tyre: tread with rounded shoulders (lathe), the face carries the canvas
@@ -801,8 +771,6 @@ function shared() {
   // driver
   G.helmet = new THREE.SphereGeometry(0.145, 18, 12); G.helmet.scale(1.12, 1, 0.97);
   G.visor = new THREE.SphereGeometry(0.149, 14, 6, Math.PI - 0.85, 1.7, 1.12, 0.55); G.visor.scale(1.12, 1, 0.97);
-  G.hStripe = new THREE.TorusGeometry(0.147, 0.022, 4, 18, Math.PI); G.hStripe.scale(1.12, 1, 1);
-  G.hStripe2 = new THREE.TorusGeometry(0.147, 0.008, 3, 18, Math.PI); G.hStripe2.scale(1.12, 1, 1);
   G.spoiler = new THREE.BoxGeometry(0.06, 0.025, 0.16);
   G.shoulders = new THREE.SphereGeometry(1, 14, 8); G.shoulders.scale(0.15, 0.09, 0.23);
   G.collar = new THREE.TorusGeometry(0.1, 0.035, 5, 14); G.collar.rotateX(Math.PI / 2);
@@ -827,6 +795,7 @@ function shared() {
   G.glove = new THREE.SphereGeometry(0.042, 8, 6); G.glove.scale(1.2, 1, 0.9);
   G.decalNose = new THREE.PlaneGeometry(0.3, 0.19).rotateZ(-Math.PI / 2).rotateX(-Math.PI / 2);
   G.decalFin = new THREE.PlaneGeometry(0.34, 0.2);
+  G.decalPod = new THREE.PlaneGeometry(0.3, 0.19);   // IDENTITY: big race number on each sidepod flank
   // ---- detail ----
   // cooling louvres on the falling rear of each sidepod: a dark recess with six raked fins (one merged mesh)
   const louvre = [[new THREE.BoxGeometry(0.4, 0.012, 0.15), M4(0, -0.002, 0)]];
@@ -865,7 +834,7 @@ function sharedMats() {
     carbon: paint(0x0f1114, { clearcoat: 0.6, clearcoatRoughness: 0.15 }, 0.5, 0.3, 0.4),
     carbon2: paint(0x1a1c20, { clearcoat: 0.8, clearcoatRoughness: 0.1 }, 0.4, 0.4, 0.5), tyre: mat(0x141414, 0.88, 0),
     // wheel face: one texture for sidewall + rim; the rim is metallic and smoother via a metalness/roughness map
-    face: shiny(mat(0xffffff, 1, 1, { map: wheelTexture(), roughnessMap: wheelPbrTexture(), metalnessMap: wheelPbrTexture() })),
+    face: faceMaterial(0xc3c8ce, 0xd8d8d8),
     metal: shiny(mat(0xb8bcc2, 0.25, 0.9)),
     hole: mat(0x0a0b0d, 0.9, 0), glass: shiny(mat(0x8fa6bb, 0.05, 0.8)), visor: shiny(mat(0x0b1116, 0.05, 0.6)),
     glove: mat(0x1e2024, 0.75, 0.05),
@@ -875,13 +844,24 @@ function sharedMats() {
     // stand-ins folded into the vertex-coloured materials when baked: mirror glass, wheel knobs, cockpit padding
     mirror: mat(0x16191c), mirrorSky: mat(0x3c4a5c), knobR: mat(0xd0302a), knobY: mat(0xe8b820), knobB: mat(0x2f6fd8), knobW: mat(0xdadada), alc: mat(0x1a1b1e),
   };
-  M.face.alphaTest = 0.5;
   // vertex-coloured materials that the baked (merged) meshes use for plain-colour parts
   const [wv, wr] = carbonWeave();
   M.vcarbon = paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12, map: wv, roughnessMap: wr }, 0.9, 0.35, 0.45);
   M.vmatte = mat(0xffffff, 0.82, 0.05, { vertexColors: true });
   M.susp = mat(0x15161a, 0.8, 0.1);                   // uprights and ducts (folded into vmatte)
   return M;
+}
+
+// IDENTITY: the wheel face material per rim / lettering colour pair (shared by every car of the team).
+const FACES = new Map();
+function faceMaterial(rim, letter) {
+  const key = `${rim}|${letter}`;
+  if (!FACES.has(key)) {
+    const m = shiny(mat(0xffffff, 1, 1, { map: wheelTexture(rim, letter), roughnessMap: wheelPbrTexture(), metalnessMap: wheelPbrTexture() }));
+    m.alphaTest = 0.5;
+    FACES.set(key, m);
+  }
+  return FACES.get(key);
 }
 
 function add(parent, geo, m, x = 0, y = 0, z = 0, shadow = false) {
@@ -900,16 +880,23 @@ export function buildCarMesh(livery) {
   const g = new THREE.Group(); root.add(g);           // sprung mass: pitches and rolls on the suspension
   const G = shared(), M = sharedMats();
   const num = raceNumber(livery);
+  const id = identityOf(livery), P = id.parts;         // IDENTITY: pattern, helmet, plate, part colours
   const grime = { value: 0 };                          // lower panels get dirtier with damage and laps
   const dmgZ = { value: new THREE.Vector4() };         // DAMAGE VISUALS: dents + scratches per zone (front, rear, left, right)
   const body = addGrime(paint(0xffffff, { map: bodyTexture(livery, num), bumpMap: bodyBump(), bumpScale: 1.2 }), grime, 0.1, 0.4, dmgZ);
   const podM = addGrime(paint(0xffffff, { map: podTexture(livery), bumpMap: podBump(), bumpScale: 1.2 }), grime, 0.16, 0.44, dmgZ);
   // plain-colour parts are built with these stand-in materials, then baked into vertex-coloured meshes
-  const main = mat(livery.main), accent = mat(livery.accent), helmetM = mat(livery.helmet), suit = mat(livery.main);
+  const main = mat(livery.main), accent = mat(livery.accent), suit = mat(livery.main);
+  // IDENTITY: the helmet (team texture) and visor tint are shared materials; team part colours are stand-ins
+  // baked into the vertex-coloured paint (no extra draw calls)
+  const helmetM = helmetMaterial(livery, quality().level === 'low' ? 128 : 256), visorM = visorMaterial(livery);
+  const faceM = faceMaterial(P.rim, P.letter);
+  const thirdM = mat(id.third), mirrorM = mat(P.mirror), airboxM = mat(P.airbox), haloM = mat(P.halo), tcamM = mat(P.tcam);
   const vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.1, 0.45, dmgZ);   // per car (grime is per car)
   const C = (h) => new THREE.Color(h);
   const vmap = new Map([
-    [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
+    [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]],
+    [thirdM, [vpaint, C(id.third)]], [mirrorM, [vpaint, C(P.mirror)]], [airboxM, [vpaint, C(P.airbox)]], [haloM, [vpaint, C(P.halo)]], [tcamM, [vpaint, C(P.tcam)]],
     [M.glass, [vpaint, C(0x8fa6bb)]], [M.titanium, [vpaint, C(0x9a8f86)]], [M.mirror, [vpaint, C(0x16191c)]], [M.mirrorSky, [vpaint, C(0x3c4a5c)]],
     [M.knobR, [M.vmatte, C(0xd0302a)]], [M.knobY, [M.vmatte, C(0xe8b820)]], [M.knobB, [M.vmatte, C(0x2f6fd8)]], [M.knobW, [M.vmatte, C(0xdadada)]],
     [M.alc, [M.vmatte, C(0x1a1b1e)]],
@@ -924,7 +911,7 @@ export function buildCarMesh(livery) {
 
   // ---- chassis ----
   add(g, G.body, body, 0, 0, 0, true);
-  add(g, G.airbox, body, 0, 0, 0, true);
+  add(g, G.airbox, airboxM, 0, 0, 0, true);   // IDENTITY: team airbox colour
   add(g, G.intake, M.hole, -0.415, 0.905, 0);
   add(g, G.fin, body, 0, 0, 0, true);
   add(g, G.floor, M.carbon, 0, 0, 0, true);
@@ -941,7 +928,7 @@ export function buildCarMesh(livery) {
     const bv = add(g, G.bargeVane, M.carbon2, 0, 0, s * 0.665); bv.rotation.y = -s * 0.12;
     // mirrors on stalks, glass facing the driver
     const st = new THREE.Mesh(ROD, M.carbon); rodBetween(st, V(0.6, 0.6, s * 0.3), V(0.62, 0.73, s * 0.47), 0.012); g.add(st);
-    add(g, G.mirror, main, 0.63, 0.75, s * 0.5);
+    add(g, G.mirror, mirrorM, 0.63, 0.75, s * 0.5);   // IDENTITY
     add(g, G.mirrorSky, M.mirrorSky, 0.588, 0.75, s * 0.5);
     add(g, G.mirrorRoad, M.mirror, 0.588, 0.75, s * 0.5);
     // nose pylons down to the front wing
@@ -949,17 +936,20 @@ export function buildCarMesh(livery) {
   }
   // onboard camera pod on the airbox
   add(g, G.camBlade, M.carbon, -0.6, 0.975, 0);
-  add(g, G.camPod, M.carbon2, -0.6, 1.03, 0, true);
+  add(g, G.camPod, tcamM, -0.6, 1.03, 0, true);   // IDENTITY: T-cam colour
   add(g, G.camLens, M.hole, -0.524, 1.03, 0);
   // cockpit: padded rim and dark opening
   add(g, G.cockpitHole, M.hole, 0.02, 0.622, 0);
   add(g, G.cockpitRim, M.carbon, 0.02, 0.63, 0);
-  add(g, G.halo, M.carbon2, 0, 0, 0, true);
-  add(g, G.haloPillar, M.carbon2, 0, 0, 0);
+  add(g, G.halo, haloM, 0, 0, 0, true);   // IDENTITY: tinted halo
+  add(g, G.haloPillar, haloM, 0, 0, 0);
   // race number on both sides of the fin (the nose number is painted into the body texture)
   for (const s of [-1, 1]) {
     const fd = add(g, G.decalFin, decal, -1.38, 0.79, s * 0.0085);
     if (s < 0) fd.rotation.y = Math.PI;
+    // IDENTITY: a big number on each sidepod flank (same decal material: baked into the same mesh)
+    const pd = add(g, G.decalPod, decal, 0.2, 0.37, s * 0.712);
+    pd.rotation.y = s > 0 ? -0.05 : Math.PI + 0.05;
   }
 
   // ---- front wing (group pivots at its rear attach point; drooped / hidden by damage) ----
@@ -968,7 +958,7 @@ export function buildCarMesh(livery) {
   for (const s of [-1, 1]) {
     add(fw, G.fwFlap1, accent, 0.13, 0.07, s * 0.6);
     add(fw, G.fwFlap2, M.carbon, 0.02, 0.13, s * 0.63);
-    add(fw, G.fwPlate, main, 0, 0, s * 0.96, true);
+    add(fw, G.fwPlates[P.endplate % 3], thirdM, 0, 0, s * 0.96, true);   // IDENTITY: team endplate shape / colour
   }
   g.add(fw);
 
@@ -978,7 +968,7 @@ export function buildCarMesh(livery) {
   add(rw, G.rwMain, M.carbon, -2.54, 0.84, 0, true);
   add(rw, G.rwFlap, accent, -2.63, 0.97, 0, true);
   add(g, G.rwBeam, M.carbon, -2.44, 0.5, 0);
-  for (const s of [-1, 1]) { add(rw, G.rwPlate, main, 0, 0, s * 0.5, true); add(rw, G.rwPlateStripe, accent, 0, 0, s * 0.5); }
+  for (const s of [-1, 1]) { add(rw, G.rwPlates[P.endplate % 3], main, 0, 0, s * 0.5, true); add(rw, G.rwPlateStripe, thirdM, 0, 0, s * 0.5); }   // IDENTITY
   add(g, G.rwPylon, M.carbon, 0, 0, 0);
   const pipe = add(g, G.exhaust, M.pipe, -2.33, 0.6, 0); pipe.scale.x = 1.6;
   add(g, G.exhaustBore, M.hole, -2.455, 0.6, 0);
@@ -1012,17 +1002,17 @@ export function buildCarMesh(livery) {
   const wheelParts = (pivot, squash, spin, z0, w, s, front) => {
     add(squash, front ? G.tyreF : G.tyreR, M.tyre, 0, 0, z0, true);
     const zo = z0 + s * (w / 2 + 0.002);
-    const outer = add(spin, G.sideRing, M.face, 0, 0, zo); if (s < 0) outer.rotation.y = Math.PI;
-    const spokes = add(spin, G.spokes, M.face, 0, 0, zo - s * G.DISH); if (s < 0) spokes.rotation.y = Math.PI;
-    const barrel = add(spin, G.barrel, M.face, 0, 0, zo - s * G.DISH / 2); barrel.userData.uv = UV_RIM;
+    const outer = add(spin, G.sideRing, faceM, 0, 0, zo); if (s < 0) outer.rotation.y = Math.PI;
+    const spokes = add(spin, G.spokes, faceM, 0, 0, zo - s * G.DISH); if (s < 0) spokes.rotation.y = Math.PI;
+    const barrel = add(spin, G.barrel, faceM, 0, 0, zo - s * G.DISH / 2); barrel.userData.uv = UV_RIM;
     if (s < 0) barrel.rotation.y = Math.PI;
-    add(spin, G.lip, M.face, 0, 0, zo).userData.uv = UV_LIP;
-    const inner = add(spin, G.face, M.face, 0, 0, z0 - s * (w / 2 + 0.002)); if (s > 0) inner.rotation.y = Math.PI;
+    add(spin, G.lip, faceM, 0, 0, zo).userData.uv = UV_LIP;
+    const inner = add(spin, G.face, faceM, 0, 0, z0 - s * (w / 2 + 0.002)); if (s > 0) inner.rotation.y = Math.PI;
     const blur = add(spin, G.face, blurMat, 0, 0, z0 + s * (w / 2 + 0.006)); if (s < 0) blur.rotation.y = Math.PI;
     blur.renderOrder = 1;
-    add(spin, G.valve, M.face, 0, 0.222, z0 + s * (w / 2 + 0.012)).userData.uv = UV_RIM;
+    add(spin, G.valve, faceM, 0, 0.222, z0 + s * (w / 2 + 0.012)).userData.uv = UV_RIM;
     const disc = add(spin, G.disc, discMat, 0, 0, z0 + s * (w / 2 - 0.085)); if (s < 0) disc.rotation.y = Math.PI;
-    add(spin, G.nut, M.face, 0, 0, z0 + s * (w / 2 - 0.012)).userData.uv = UV_HUB;
+    add(spin, G.nut, faceM, 0, 0, z0 + s * (w / 2 - 0.012)).userData.uv = UV_HUB;
     const cal = add(squash, G.caliper, M.caliper, -0.11, 0.11, z0 + s * (w / 2 - 0.075)); cal.rotation.z = -0.785;
     add(pivot, G.upright, M.susp, 0, 0, z0 - s * (w / 2 + 0.04));
     if (front) add(pivot, G.duct, M.susp, -0.02, 0.02, z0 - s * (w / 2 + 0.06));
@@ -1056,8 +1046,8 @@ export function buildCarMesh(livery) {
       vm.set(M.tyre, [wear, TYRE_MARK]); vm.set(M.caliper, [wear, C(0x2c2f35)]); vm.set(M.susp, [wear, C(0x15161a)]);
     }
     bake(a.pivot, vm, true);
-    m.get(M.face)[0].castShadow = true;   // wheel faces fill the tyre ring in the shadow (the tyre already casts)
-    return { face: m.get(M.face)[0], blur: m.get(blurMat)[0], wear };
+    m.get(faceM)[0].castShadow = true;   // wheel faces fill the tyre ring in the shadow (the tyre already casts)
+    return { face: m.get(faceM)[0], blur: m.get(blurMat)[0], wear };
   };
   for (const z of [0.85, -0.85]) {
     const a = axle(XF, z);
@@ -1083,12 +1073,10 @@ export function buildCarMesh(livery) {
   for (const s of [-1, 1]) add(driver, G.headrest, M.alc, -0.33, 0.655, s * 0.2);
   add(driver, G.dashPad, M.alc, 0.42, 0.63, 0);
   const helmet = new THREE.Group(); helmet.position.set(-0.24, 0.88, 0); driver.add(helmet);
+  // IDENTITY: the helmet design is the team texture (identity.js); the spoiler samples its second-colour swatch
   add(helmet, G.helmet, helmetM, 0, 0, 0, true);
-  add(helmet, G.visor, M.visor);
-  add(helmet, G.hStripe, accent);
-  const hs2 = add(helmet, G.hStripe2, accent, 0, 0, 0.04); const hs3 = add(helmet, G.hStripe2, accent, 0, 0, -0.04);
-  hs2.scale.set(0.98, 0.98, 1); hs3.scale.set(0.98, 0.98, 1);
-  add(helmet, G.spoiler, accent, -0.15, 0.08, 0).rotation.z = 0.35;
+  add(helmet, G.visor, visorM);
+  const spl = add(helmet, G.spoiler, helmetM, -0.15, 0.08, 0); spl.rotation.z = 0.35; spl.userData.uv = HELMET_UV_SECOND;
   // steering wheel with grips and a small display; the gloves hold it
   const swT = new THREE.Group(); swT.position.set(0.34, 0.64, 0); swT.rotation.z = -0.35; driver.add(swT);
   const sw = new THREE.Group(); swT.add(sw);          // turns about the column

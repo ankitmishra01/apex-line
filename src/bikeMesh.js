@@ -24,6 +24,7 @@ import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { RAIN, rainPulse, addGrime, addZoneDamage, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos, carbonWeave } from './carMesh.js';
 import { tyreWearMaterial, poseTyreWear, TYRE_MARK } from './vehicleDetail.js';
+import { identityOf, paintPattern, numberTexture as idNumberTexture, helmetMaterial, visorMaterial, HELMET_UV_SECOND, cached } from './identity.js';   // IDENTITY
 import { BodyMotion, Spring, slideAlong, slideTime, RIDER_MU, G as GRAV } from './springs.js';
 // Rain lights are one switch for cars and bikes; re-exported here for convenience.
 export { setRainLights };
@@ -240,38 +241,21 @@ function spokeBlurTexture() {
   return SPOKE_BLUR;
 }
 
-// The race number: livery.number if given (unique per driver), else derived from the livery colours.
-const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
-function raceNumber(livery) {
-  if (livery.number) return livery.number;
-  const h = ((livery.main * 2654435761) ^ (livery.accent * 40503) ^ (livery.helmet || 0)) >>> 0;
-  return NUMBERS[h % NUMBERS.length];
-}
-function numberTexture(num, livery) {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
-  const [c, x] = canvas(256, 160);
-  x.fillStyle = '#f5f5f2'; x.beginPath(); x.ellipse(128, 80, 120, 74, 0, 0, Math.PI * 2); x.fill();
-  x.fillStyle = luma(livery.accent) < 0.75 ? hex(livery.accent) : hex(livery.main);
-  x.font = 'italic 900 112px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillText(String(num), 128, 86);
-  return tex(c);
-}
+// The race number and its plate (IDENTITY: roster number, the team's plate shape and font; one texture per team).
+function raceNumber(livery) { return identityOf(livery).number; }
+function numberTexture(num, livery) { return idNumberTexture(livery, 256, 160); }
 
 // Fairing flank livery, in profile metres: x -0.15..1.0, y 0.2..1.1 (cap UVs are positions).
 const FX0 = -0.15, FX1 = 1.0, FY0 = 0.2, FY1 = 1.1;
 function flankTexture(livery) {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  const id = identityOf(livery);
+  return cached(`bikeFlank|${id.key}`, () => flankTextureDraw(id));
+}
+function flankTextureDraw(id) {
   const [c, x] = canvas(512, 400), W = 512, H = 400;
   const px = (X) => ((X - FX0) / (FX1 - FX0)) * W, py = (Yv) => (1 - (Yv - FY0) / (FY1 - FY0)) * H;
-  x.fillStyle = hex(livery.main); x.fillRect(0, 0, W, H);
-  // accent sweep from the nose down and back to the belly
-  x.fillStyle = hex(livery.accent);
-  x.beginPath(); x.moveTo(px(0.95), py(0.78)); x.lineTo(px(0.55), py(0.62)); x.lineTo(px(0.05), py(0.36)); x.lineTo(px(-0.1), py(0.33));
-  x.lineTo(px(-0.1), py(0.44)); x.lineTo(px(0.08), py(0.46)); x.lineTo(px(0.55), py(0.7)); x.lineTo(px(0.95), py(0.86)); x.closePath(); x.fill();
-  // thin contrasting pinstripe above it
-  x.fillStyle = luma(livery.accent) > 0.5 ? '#151515' : '#f2f2ee';
-  x.beginPath(); x.moveTo(px(0.92), py(0.885)); x.lineTo(px(0.55), py(0.73)); x.lineTo(px(0.1), py(0.5)); x.lineTo(px(0.1), py(0.485));
-  x.lineTo(px(0.55), py(0.715)); x.lineTo(px(0.92), py(0.87)); x.closePath(); x.fill();
+  // IDENTITY: the team pattern in profile (fairing length -> pattern u 0.25..1, height -> round the section)
+  paintPattern(x, id, 0, 0, W, H, (a, b) => [0.25 + 0.75 * (a / W), 0.5 - (0.12 + 0.78 * (b / H)) / 2]);
   // dark lower belly and cooling vents
   x.fillStyle = '#18191d'; x.fillRect(0, py(0.3), W, H - py(0.3));
   for (let k = 0; k < 3; k++) {
@@ -301,11 +285,13 @@ function flankTexture(livery) {
 
 // Nose cone livery (loft UVs): main colour, an accent stripe over the top, darker underside.
 function noseTexture(livery) {
-  if (typeof document === 'undefined') return null;   // Node tests build the scene graph without a canvas
+  const id = identityOf(livery);
+  return cached(`bikeNose|${id.key}`, () => noseTextureDraw(id));
+}
+function noseTextureDraw(id) {
   const [c, x] = canvas(128, 128), H = 128;
   const row = (v) => (1 - v) * H;
-  x.fillStyle = hex(livery.main); x.fillRect(0, 0, 128, 128);
-  x.fillStyle = hex(livery.accent); x.fillRect(0, row(0.56), 128, row(0.44) - row(0.56));
+  paintPattern(x, id, 0, 0, 128, 128, (a, b) => [0.88 + 0.12 * (a / 128), 1 - b / H]);   // IDENTITY: the pattern's nose end
   x.fillStyle = '#18191d'; x.fillRect(0, row(0.08), 128, H); x.fillRect(0, 0, 128, row(0.92));
   return tex(c);
 }
@@ -364,7 +350,6 @@ function shared() {
   G.shell = new THREE.SphereGeometry(0.15, 12, 9); G.shell.scale(1.12, 1, 0.98);
   G.chin = new THREE.SphereGeometry(1, 8, 5); G.chin.scale(0.075, 0.06, 0.12);
   G.visor = new THREE.SphereGeometry(0.153, 10, 4, Math.PI - 0.95, 1.9, 1.08, 0.62); G.visor.scale(1.12, 1, 0.98);
-  G.hStripe = new THREE.TorusGeometry(0.152, 0.02, 3, 12, Math.PI); G.hStripe.scale(1.12, 1, 1);
   G.hSpoiler = new THREE.BoxGeometry(0.08, 0.025, 0.15);
   G.chest = new THREE.SphereGeometry(1, 12, 8); G.chest.scale(0.125, 0.27, 0.165);
   G.yoke = new THREE.SphereGeometry(1, 9, 5); G.yoke.scale(0.115, 0.075, 0.2);
@@ -432,11 +417,10 @@ function wheel(m, front) {
 // Full-face helmet, shared by the riding and the thrown rider.
 function helmetMesh(m) {
   const h = new THREE.Group();
-  add(h, G.shell, m.helmet);
-  add(h, G.chin, m.helmet, 0.085, -0.075, 0);
+  add(h, G.shell, m.helmet);   // IDENTITY: the team helmet texture; chin bar and spoiler in its second colour
+  add(h, G.chin, m.helmet, 0.085, -0.075, 0).userData.uv = HELMET_UV_SECOND;
   add(h, G.visor, m.visor, 0, 0, 0, false);
-  add(h, G.hStripe, m.accent, 0, 0, 0, false);
-  const sp = add(h, G.hSpoiler, m.accent, -0.15, 0.06, 0, false); sp.rotation.z = 0.5;
+  const sp = add(h, G.hSpoiler, m.helmet, -0.15, 0.06, 0, false); sp.rotation.z = 0.5; sp.userData.uv = HELMET_UV_SECOND;
   return h;
 }
 
@@ -444,17 +428,20 @@ export function buildBikeMesh(livery) {
   shared();
   const S = sharedMats();
   const num = raceNumber(livery);
+  const id = identityOf(livery), P = id.parts;   // IDENTITY
   const m = {
     ...S,
     main: paint(livery.main), accent: paint(livery.accent, {}, 0.38, 0.2),
-    spoke: paint(livery.accent, {}, 0.3, 0.6), helmet: paint(livery.helmet, {}, 0.3, 0.3),
+    spoke: paint(livery.accent, {}, 0.3, 0.6),
+    helmet: helmetMaterial(livery, quality().level === 'low' ? 128 : 256), visor: visorMaterial(livery),   // IDENTITY: shared per team
+    third: mat(id.third, 0.55, 0.1), mirror: mat(P.mirror),
     flank: paint(0xffffff, { map: flankTexture(livery) }),
     // per-bike brake discs (they glow when hot) and spoke blur
     disc: shiny(mat(0xffffff, 0.35, 0.8, { map: discTexture(), side: THREE.DoubleSide, emissive: 0xff5a14, emissiveMap: discTexture(), emissiveIntensity: 0 })),
     blur: new THREE.MeshStandardMaterial({ color: livery.accent, map: spokeBlurTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.4, metalness: 0.5 }),
     nose: paint(0xffffff, { map: noseTexture(livery) }),
     suit: mat(livery.main, 0.55, 0.1), suit2: mat(0x1b1d22, 0.7, 0.05),
-    panel: mat(luma(livery.main) > 0.6 ? 0x1b1d22 : (luma(livery.accent) > 0.35 ? livery.accent : 0xf0f0ec), 0.55, 0.1),
+    panel: mat(id.third, 0.55, 0.1),   // IDENTITY: leathers in three colours: main, accent yoke and hump, third-colour panels
     num: paint(0xffffff, { map: numberTexture(num, livery), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   };
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff6dd, emissive: 0xfff1c4, emissiveIntensity: 1.4 });
@@ -498,7 +485,7 @@ export function buildBikeMesh(livery) {
   const hole = add(body, G.silencerHole, m.hole, -0.58, 0.545, 0.19, false); hole.rotation.z = -0.38;
   // tail unit, rising to a sharp point over the rear wheel, with an accent flash and the race number
   extrude([[-0.22, 0.84], [-0.3, 0.93], [-0.74, 1.04], [-0.77, 0.99], [-0.5, 0.86], [-0.34, 0.8]], 0.22, m.main, body, 0.03, null, 2);
-  extrude([[-0.62, 1.01], [-0.72, 1.035], [-0.73, 1.015], [-0.64, 0.99]], 0.24, m.accent, body, 0.005);
+  extrude([[-0.62, 1.01], [-0.72, 1.035], [-0.73, 1.015], [-0.64, 0.99]], 0.24, m.third, body, 0.005);   // IDENTITY
   for (const s of [-1, 1]) {
     const n = add(body, G.tailNum, m.num, -0.5, 0.925, s * 0.1125, false);
     n.rotation.set(0, s < 0 ? Math.PI : 0, s < 0 ? 0.245 : -0.245);
@@ -537,7 +524,7 @@ export function buildBikeMesh(livery) {
     surround.rotation.y = s > 0 ? 0.3 : Math.PI - 0.3; surround.scale.set(1.25, 1.35, 1);
     const hl = add(body, G.headlight, headMat, 0.874, 0.8, s * 0.1015, false);
     hl.rotation.y = s > 0 ? 0.3 : Math.PI - 0.3;
-    const mir = add(body, G.mirror, m.main, 0.64, 1.0, s * 0.22, false);
+    const mir = add(body, G.mirror, m.mirror, 0.64, 1.0, s * 0.22, false);   // IDENTITY
     const mst = limb(0.008, m.dark, body); setLimb(mst, V(0.66, 0.96, s * 0.15), V(0.645, 0.99, s * 0.2));
     mir.castShadow = false;
   }
@@ -617,11 +604,12 @@ export function buildBikeMesh(livery) {
   // ---- bake static parts: one mesh per material in each moving group (wheels, steering, helmet, torso, body) ----
   const C = (h) => new THREE.Color(h);
   const vmap = new Map([
-    [m.main, [m.vpaint, C(livery.main)]], [m.accent, [m.vpaint, C(livery.accent)]], [m.helmet, [m.vpaint, C(livery.helmet)]],
+    [m.main, [m.vpaint, C(livery.main)]], [m.accent, [m.vpaint, C(livery.accent)]], [m.third, [m.vpaint, C(id.third)]], [m.mirror, [m.vpaint, C(P.mirror)]],
     [m.dark, [m.vmatte, C(0x15171c)]], [m.tyre, [m.vmatte, C(0x141414)]], [m.boot, [m.vmatte, C(0x18191c)]],
     [m.glove, [m.vmatte, C(0x1e2024)]], [m.slider, [m.vmatte, C(0xe6e6e2)]], [m.suit, [m.vmatte, C(livery.main)]],
     [m.suit2, [m.vmatte, C(0x1b1d22)]], [m.panel, [m.vmatte, m.panel.color.clone()]],
-    [m.frame, [m.vmetal, C(0x8a9098)]], [m.metal, [m.vmetal, C(0xb8bcc2)]], [m.rim, [m.vmetal, C(0x2a2d32)]],
+    [m.frame, [m.vmetal, C(0x8a9098)]], [m.metal, [m.vmetal, C(0xb8bcc2)]], [m.rim, [m.vmetal, C(P.rim)]],   // IDENTITY: team-coloured rims
+   
     [m.gold, [m.vmetal, C(0xc9a24a)]], [m.chain, [m.vmetal, C(0x3a3a3a)]], [m.titanium, [m.vmetal, C(0x8d96a2)]],
     [m.carbon, [m.vcarbon, C(0x121418)]],
   ]);

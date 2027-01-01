@@ -15,6 +15,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { detail } from './quality.js';
 import { useSkyEnv } from './sky.js';
+import { identityOf, ROSTER_BY_NUMBER, helmetTexture, visorMaterial, suitTexture } from './identity.js';   // IDENTITY: who each driver is
 
 const SKINS = [0xf1c9a5, 0xe0ae88, 0xc68c62, 0xa36b46, 0x7a4b2f, 0xf5d6bd];
 const HAIRS = [0x2a1c14, 0x121010, 0x6a4a2c, 0xc29a58, 0x7f3a1c, 0x3b2a20];
@@ -53,7 +54,7 @@ const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
 const shade = (c, k) => hex((Math.min(255, ((c >> 16) & 255) * k) << 16) | (Math.min(255, ((c >> 8) & 255) * k) << 8) | Math.min(255, (c & 255) * k));
 
 // Draw a face on the canvas (the front patch of the head; u across, v down; eyes at v 0.54, mouth at 0.84).
-function drawFace(x, S, skin, hair, f, blink) {
+function drawFace(x, S, skin, hair, f, blink, bald = false) {
   x.save(); x.scale(S, S);
   x.fillStyle = hex(skin); x.fillRect(0, 0, 1, 1);
   // cheeks flush with joy
@@ -64,7 +65,7 @@ function drawFace(x, S, skin, hair, f, blink) {
   }
   const ink = shade(hair, 0.45), dark = '#1d1412';
   // hairline: a fringe across the top of the face patch
-  x.fillStyle = hex(hair);
+  x.fillStyle = hex(bald ? skin : hair);   // IDENTITY: no fringe on a shaved head
   x.beginPath(); x.moveTo(0, 0); x.lineTo(1, 0); x.lineTo(1, 0.36); x.quadraticCurveTo(0.8, 0.27, 0.6, 0.29);
   x.quadraticCurveTo(0.45, 0.31, 0.3, 0.27); x.quadraticCurveTo(0.12, 0.25, 0, 0.36); x.closePath(); x.fill();
   x.lineCap = 'round'; x.lineJoin = 'round';
@@ -329,12 +330,15 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     face: G(new THREE.SphereGeometry(HEAD_R * 1.006, q.hs[0], q.hs[1], Math.PI / 2 - 1.0, 2.0, 0.5, 1.75)),
     hair: G(new THREE.SphereGeometry(HEAD_R * 1.07, q.hs[0], Math.max(6, q.hs[1] >> 1), 0, Math.PI * 2, 0, 1.5)),
     ear: G(new THREE.SphereGeometry(0.025, 6, 5).scale(0.5, 1, 0.8)),
+    // IDENTITY: hair styles beyond the cap (long hair down the back, a ponytail, a bun)
+    hairLong: G(new THREE.CapsuleGeometry(0.085, 0.14, q.cap[0], q.cap[1]).scale(1.25, 1, 0.55).translate(0, -0.1, -0.075)),
+    pony: G(new THREE.CapsuleGeometry(0.03, 0.12, q.cap[0], q.cap[1]).translate(0, -0.08, 0)),
+    bun: G(new THREE.SphereGeometry(0.045, q.sph[0], q.sph[1])),
     helmet: G(new THREE.SphereGeometry(0.145, q.sph[0] + 4, q.sph[1] + 2, 0, Math.PI * 2, 0, 2.3).scale(1.05, 1, 1.12)),
     visor: G(new THREE.SphereGeometry(0.148, q.sph[0] + 2, 4, Math.PI / 2 - 0.85, 1.7, 1.1, 0.5).scale(1.05, 1, 1.12)),
   };
   const gloveM = M(new THREE.MeshStandardMaterial({ color: 0x1c1d21, roughness: 0.8 }));
   const bootM = M(new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.6 }));
-  const visorM = M(new THREE.MeshStandardMaterial({ color: 0x0b1015, roughness: 0.1, metalness: 0.6 }));
   // the trophy: a gold cup with handles on a dark plinth, origin at the grip
   let trophy = null;
   {
@@ -353,8 +357,13 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
 
   const figures = drivers.map((dv, k) => {
     const h = hash(dv.name || k), r = rng(h ^ 0x5bd1e995);
-    const skin = SKINS[h % SKINS.length], hairC = HAIRS[(h >> 8) % HAIRS.length];
-    const suit = M(new THREE.MeshStandardMaterial({ color: dv.livery.main, roughness: 0.7 }));
+    // IDENTITY: roster drivers have their own look (skin, hair, height, build, face); others from the name hash
+    const id = identityOf(dv.livery), pr = ROSTER_BY_NUMBER.has(dv.livery.number) ? id.person : null;
+    const skin = pr ? pr.skin : SKINS[h % SKINS.length], hairC = pr ? pr.hair : HAIRS[(h >> 8) % HAIRS.length];
+    const hairStyle = pr ? pr.hairStyle : 'short', size = pr ? pr.height : 1, build = pr ? pr.build : 1;
+    // race suit in the team pattern (a shared texture per team), plain main colour without a document
+    const suitMap = hasDoc ? suitTexture(dv.livery) : null;
+    const suit = M(new THREE.MeshStandardMaterial({ color: suitMap ? 0xffffff : dv.livery.main, map: suitMap, roughness: 0.7 }));
     const acc = M(new THREE.MeshStandardMaterial({ color: dv.livery.accent, roughness: 0.6 }));
     const skinM = M(new THREE.MeshStandardMaterial({ color: skin, roughness: 0.75 }));
     const hairM = M(new THREE.MeshStandardMaterial({ color: hairC, roughness: 0.9 }));
@@ -367,16 +376,24 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     const mesh = (g, m, par, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = q.shadow; par.add(o); return o; };
     const root = new THREE.Group(); root.position.set(dv.x, dv.y, dv.z); root.rotation.y = Math.PI / 2; group.add(root);
     const hips = new THREE.Group(); hips.position.y = HIPS_STAND; root.add(hips);
-    mesh(geo.pelvis, suit, hips, 0, 0.02, 0);
+    mesh(geo.pelvis, suit, hips, 0, 0.02, 0).scale.set(build, 1, build);
     const spine = new THREE.Group(); spine.position.y = 0.04; hips.add(spine);
-    mesh(geo.torso, suit, spine); mesh(geo.belt, acc, spine);
+    mesh(geo.torso, suit, spine).scale.set(build, 1, build); mesh(geo.belt, acc, spine).scale.set(build, 1, build);
     if (lvl !== 'low') { mesh(geo.collar, acc, spine); mesh(geo.stripe, acc, spine); }
     const neck = new THREE.Group(); neck.position.y = 0.6; spine.add(neck);
     mesh(geo.neck, skinM, neck);
     const head = new THREE.Group(); head.position.y = 0.1; head.rotation.order = 'YXZ'; neck.add(head);
-    const skull = new THREE.Group(); skull.position.y = HEAD_R * 0.95; skull.scale.set(0.9, 1.1, 0.97); head.add(skull);
+    const face = pr ? pr.face : [0.9, 1.1];
+    const skull = new THREE.Group(); skull.position.y = HEAD_R * 0.95; skull.scale.set(face[0], face[1], 0.97); head.add(skull);
     mesh(geo.head, skinM, skull); mesh(geo.face, faceM, skull).castShadow = false;
-    const hair = mesh(geo.hair, hairM, skull, 0, 0.006, -0.012); hair.rotation.x = -0.55;
+    if (hairStyle !== 'bald') {
+      const hair = mesh(geo.hair, hairM, skull, 0, 0.006, -0.012); hair.rotation.x = -0.55;
+      if (hairStyle === 'buzz') hair.scale.setScalar(0.955);
+      if (hairStyle === 'curly') hair.scale.set(1.12, 1.1, 1.1);
+    }
+    if (hairStyle === 'long') mesh(geo.hairLong, hairM, skull, 0, 0, 0);
+    if (hairStyle === 'pony') mesh(geo.pony, hairM, skull, 0, 0.02, -HEAD_R * 1.02).rotation.x = 0.35;
+    if (hairStyle === 'bun') mesh(geo.bun, hairM, skull, 0, HEAD_R * 0.55, -HEAD_R * 0.85);
     if (q.ears) for (const s of [-1, 1]) mesh(geo.ear, skinM, skull, s * HEAD_R * 0.98, -0.005, -0.01);
     const arm = (s) => {
       const up = new THREE.Group(); up.position.set(s * SH_X, SH_Y, 0); spine.add(up);
@@ -398,8 +415,10 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     const arms = [arm(1), arm(-1)], legs = [leg(1), leg(-1)];
     // the helmet, off, resting on the step by the driver's feet
     const helm = new THREE.Group(); helm.position.set(dv.x + 0.5, dv.y + 0.1, dv.z + (dv.side || 1) * 0.45); helm.rotation.y = Math.PI / 2 + 0.5 * (dv.side || 1); group.add(helm);
-    const hm = M(new THREE.MeshStandardMaterial({ color: dv.livery.helmet ?? 0xffffff, roughness: 0.3 }));
-    mesh(geo.helmet, hm, helm); mesh(geo.visor, visorM, helm);
+    // IDENTITY: the helmet in the driver's own design and visor tint (shared team texture)
+    const hTex = hasDoc ? helmetTexture(dv.livery, 256) : null;
+    const hm = M(new THREE.MeshStandardMaterial({ color: hTex ? 0xffffff : (dv.livery.helmet ?? 0xffffff), map: hTex, roughness: 0.3 }));
+    mesh(geo.helmet, hm, helm); mesh(geo.visor, visorMaterial(dv.livery), helm);
     if (k === 0 && trophy) spine.add(trophy);
     // which way the winner is, as a turn from the driver's forward (+x in the parent frame)
     let toWin = 0;
@@ -410,7 +429,7 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     }
     const plan = planner(k, !!dv.player, r, calm);
     const f = {
-      root, hips, spine, head, arms, legs, canvas, ctx, faceTex, skin, hairC, name: dv.name, player: !!dv.player, role: k,
+      root, hips, spine, head, arms, legs, canvas, ctx, faceTex, skin, hairC, bald: hairStyle === 'bald', size, name: dv.name, player: !!dv.player, role: k,
       plan, segs: [], i: 0, t: -(k === 0 ? 0 : k === 1 ? 0.18 + 0.15 * r() : 0.38 + 0.2 * r()),
       c: { e: plan.e, ph: r() * 6.28, toWin }, baseY: dv.y, blinkAt: 1 + 3 * r(), blinkT: 0,
       faceKey: '', faceT: 0, maxAir: 0, beats: new Set(), pose: null,
@@ -441,7 +460,7 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     const { root, hips, spine, head, arms, legs } = f;
     root.position.y = f.baseY + p.air;
     root.rotation.y = Math.PI / 2 + p.yaw;
-    root.scale.set(1 + p.squash * 0.5, 1 - p.squash, 1 + p.squash * 0.5);
+    root.scale.set((1 + p.squash * 0.5) * f.size, (1 - p.squash) * f.size, (1 + p.squash * 0.5) * f.size);   // IDENTITY: height
     hips.position.y = HIPS_STAND - p.drop;
     spine.rotation.set(p.lean, p.twist, p.side);
     head.rotation.set(p.hx, p.hy, p.hz);
@@ -470,7 +489,7 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     if (key === f.faceKey) return;
     if (f.faceT > 0 && blink === f.faceKey.endsWith('b')) return;   // expression drift waits; blinks never do
     f.faceKey = key; f.faceT = q.redraw;
-    drawFace(f.ctx, q.face, f.skin, f.hairC, face, blink);
+    drawFace(f.ctx, q.face, f.skin, f.hairC, face, blink, f.bald);
     f.faceTex.needsUpdate = true;
   }
 

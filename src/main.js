@@ -43,6 +43,7 @@ import { touchActive } from './input.js';
 import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
 import { controlsHtml } from './ui/help.js';   // UI: controls help (pause screen, first-race coach card)
 import { LapTiming, neighbours, signed } from './ui/timing.js';   // UI: sectors, lap delta, gaps either side
+import { applyIdentity, chipHtml, paintChip } from './identity.js';   // IDENTITY: per-driver livery pattern, helmet, number plate, HUD chip
 import { parseGrid, backGrid, randomGrid, gridFromTimes, qualiOrder, qualiPace, aiQualiTimes, rollingStart } from './qualifying.js';   // QUALI
 
 const params = new URLSearchParams(location.search);
@@ -53,20 +54,22 @@ const STEP = 1 / 120;
 // The field: 11 computer drivers (quickest first) and you. QUALI: the grid comes from the menu's Start option
 // (qualifying lap, back of the grid = this order, or random); team, livery and pit box stay with the driver.
 // All names, teams and liveries are made up. Bikes use the same roster. number = race number.
+// IDENTITY: colours retuned so every team and helmet is at least OKLab ΔE 15 from the others (tests/identity.mjs)
 const DRIVERS = [
-  { name: 'R. Okafor', team: 'Aqualis Racing', livery: { main: 0x0fb5a6, accent: 0xf4f4f4, helmet: 0xffffff, number: 7 }, skill: 0.965 },
-  { name: 'E. Lindqvist', team: 'Nordhav Racing', livery: { main: 0x4fb3e8, accent: 0x0e1a33, helmet: 0xffffff, number: 12 }, skill: 0.958 },
-  { name: 'L. Moreau', team: 'Norvel GP', livery: { main: 0x1d3f9a, accent: 0xffc72c, helmet: 0xffc72c, number: 19 }, skill: 0.95 },
-  { name: 'K. Mensah', team: 'Akoma GP', livery: { main: 0xa8642a, accent: 0xf3e2c0, helmet: 0xf3e2c0, number: 21 }, skill: 0.943 },
-  { name: 'S. Tanaka', team: 'Hoshiro Works', livery: { main: 0xd6336c, accent: 0x111111, helmet: 0xf4f4f4, number: 28 }, skill: 0.935 },
-  { name: 'Y. Haddad', team: 'Cedrus Racing', livery: { main: 0xc1121f, accent: 0xf4f4f4, helmet: 0xf4f4f4, number: 36 }, skill: 0.928 },
-  { name: 'M. Ferreira', team: 'Verdanta Racing', livery: { main: 0x8bc926, accent: 0x1b1b1b, helmet: 0x8bc926, number: 42 }, skill: 0.92 },
-  { name: 'P. Raghavan', team: 'Suryan Motorsport', livery: { main: 0xf2c800, accent: 0x7a1030, helmet: 0x7a1030, number: 58 }, skill: 0.913 },
-  { name: 'A. Novak', team: 'Morava Corse', livery: { main: 0x6b3fd1, accent: 0xf0f0f0, helmet: 0xff8fd0, number: 64 }, skill: 0.905 },
-  { name: 'I. Valdivia', team: 'Andesta Corse', livery: { main: 0xf0f0f0, accent: 0xff4f5e, helmet: 0x1b1b1b, number: 71 }, skill: 0.898 },
-  { name: 'H. Seo', team: 'Hanul Motorsport', livery: { main: 0x2a2d34, accent: 0x3ef0e0, helmet: 0x3ef0e0, number: 86 }, skill: 0.89 },
+  { name: 'R. Okafor', team: 'Aqualis Racing', livery: { main: 0x0fb5a6, accent: 0xf4f4f4, helmet: 0xf5f5f2, number: 7 }, skill: 0.965 },
+  { name: 'E. Lindqvist', team: 'Nordhav Racing', livery: { main: 0x5b9bff, accent: 0x0e1a33, helmet: 0x5b9bff, number: 12 }, skill: 0.958 },
+  { name: 'L. Moreau', team: 'Norvel GP', livery: { main: 0x1c3aa8, accent: 0xffc72c, helmet: 0x1c3aa8, number: 19 }, skill: 0.95 },
+  { name: 'K. Mensah', team: 'Akoma GP', livery: { main: 0x8c6434, accent: 0xf3e2c0, helmet: 0x1f6b3a, number: 21 }, skill: 0.943 },
+  { name: 'S. Tanaka', team: 'Hoshiro Works', livery: { main: 0xea3f9e, accent: 0x111111, helmet: 0x141414, number: 28 }, skill: 0.935 },
+  { name: 'Y. Haddad', team: 'Cedrus Racing', livery: { main: 0xcc1420, accent: 0xf4f4f4, helmet: 0xcc1420, number: 36 }, skill: 0.928 },
+  { name: 'M. Ferreira', team: 'Verdanta Racing', livery: { main: 0x74cc2a, accent: 0x0f3b24, helmet: 0x74cc2a, number: 42 }, skill: 0.92 },
+  { name: 'P. Raghavan', team: 'Suryan Motorsport', livery: { main: 0xf2c800, accent: 0x7a1030, helmet: 0x6a0f3a, number: 58 }, skill: 0.913 },
+  { name: 'A. Novak', team: 'Morava Corse', livery: { main: 0x7a3fd6, accent: 0xf0f0f0, helmet: 0xff8fd0, number: 64 }, skill: 0.905 },
+  { name: 'I. Valdivia', team: 'Andesta Corse', livery: { main: 0xf0f0f0, accent: 0xff4f5e, helmet: 0x16c7d6, number: 71 }, skill: 0.898 },
+  { name: 'H. Seo', team: 'Hanul Motorsport', livery: { main: 0x232428, accent: 0xc6f432, helmet: 0x7a3fd6, number: 86 }, skill: 0.89 },
   { name: 'You', team: 'Ember Works', livery: { main: 0xff6a13, accent: 0x161616, helmet: 0xffd400, number: 93 }, player: true },
 ];
+applyIdentity(DRIVERS);   // IDENTITY: colours above match src/identity.js; adds the third colour (pattern, helmet, number style live there)
 
 // ---------- renderer, scene, camera ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -509,7 +512,7 @@ function showResults() {
     let gap;
     if (c.finished) gap = c === winner ? fmt(c.finishTime) : `+${(c.finishTime - winner.finishTime).toFixed(3)}s`;
     else gap = `on lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}`;
-    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}${c === fastest ? '<span class="fl" title="Fastest lap of the race">FASTEST</span>' : ''}</td>${stopsCol ? `<td>${c.pit?.stops || 0}</td>` : ''}${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
+    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td>${chipHtml(c.livery, 'dot')}${c.name}</td><td>${gap}</td><td>${fmt(c.best)}${c === fastest ? '<span class="fl" title="Fastest lap of the race">FASTEST</span>' : ''}</td>${stopsCol ? `<td>${c.pit?.stops || 0}</td>` : ''}${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;   // IDENTITY
   }).join('');
   resultsSummary(order, winner);   // UI: your result, big, above the table
   champResults(order);
@@ -964,7 +967,7 @@ function updateTower(order) {
       const down = Math.floor((progress(lead) - progress(c)) / T.L);
       g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : c._gap != null && state !== 'countdown' && c.laps >= 0 ? `+${c._gap.toFixed(1)}` : '';   // UI: no gap until over the line (grid order)
     }
-    html += `<li class="${c.player ? 'me' : ''}${k === 0 ? ' lead' : ''}${c.finished ? ' fin' : ''}"><span class="p">${k + 1}</span><span class="c" style="background:${hex(c.livery.main)}"></span><span class="n">${shortName(c)}</span><span class="g">${g}</span></li>`;
+    html += `<li class="${c.player ? 'me' : ''}${k === 0 ? ' lead' : ''}${c.finished ? ' fin' : ''}"><span class="p">${k + 1}</span>${chipHtml(c.livery)}<span class="n">${shortName(c)}</span><span class="g">${g}</span></li>`;   // IDENTITY
   }
   if (html !== towerHtml) { towerHtml = html; towerEl.innerHTML = html; }   // rebuild only when order or gaps change
 }
@@ -1009,7 +1012,7 @@ function relHud(order) {
     if (!x) continue;
     const lapped = Math.abs(progress(x.car) - progress(player)) > T.L;
     elr.classList.toggle('close', !lapped && x.gap < 1);
-    elr.querySelector('.c').style.background = hex(x.car.livery.main);
+    paintChip(elr.querySelector('.c'), x.car.livery);   // IDENTITY
     elr.querySelector('.n').textContent = shortName(x.car);
     elr.querySelector('.g').textContent = lapped ? '1 lap' : isFinite(x.gap) ? x.gap.toFixed(1) : '';
   }
@@ -1254,7 +1257,7 @@ function replayFrame(real) {
     rp.time.textContent = `${fmtClock(replay.t - replay.t0)} / ${fmtClock(span)}`;
     rp.cam.textContent = info.name;
     const c = info.target;
-    rp.who.innerHTML = `<span class="dot" style="background:${hex(c.livery.main)}"></span>${c.player ? 'You' : c.name}`;
+    rp.who.innerHTML = `${chipHtml(c.livery, 'dot')}${c.player ? 'You' : c.name}`;   // IDENTITY
     rpSync();
   }
 }
@@ -1573,7 +1576,7 @@ function qualiShow() {
     : pos === 1 ? `<b>Pole</b>You start from pole position, ${fmt(quali.time)}` : `<b>P${pos}</b>on the grid, +${(quali.time - pole).toFixed(3)} s off pole`;
   qEl.body.innerHTML = '<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Gap</td></tr>' + order.map((k, p) => {
     const d = DRIVERS[k], t = quali.times[k];
-    return `<tr class="${d.player ? 'me' : ''}"><td>${p + 1}</td><td><span class="dot" style="background:${hex(d.livery.main)}"></span>${esc(d.name)}${p === 0 && isFinite(t) ? '<span class="fl" title="Pole position">POLE</span>' : ''}</td>` +
+    return `<tr class="${d.player ? 'me' : ''}"><td>${p + 1}</td><td>${chipHtml(d.livery, 'dot')}${esc(d.name)}${p === 0 && isFinite(t) ? '<span class="fl" title="Pole position">POLE</span>' : ''}</td>` +   // IDENTITY
       `<td>${isFinite(t) ? fmt(t) : 'No time'}</td><td>${p && isFinite(t) ? '+' + (t - pole).toFixed(3) : ''}</td></tr>`;
   }).join('');
   el.hud.classList.add('hidden'); qEl.box.classList.remove('hidden'); el.msg.textContent = ''; flashT = 0;
