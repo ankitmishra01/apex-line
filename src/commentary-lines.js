@@ -442,6 +442,56 @@ export const MORE = {
     '{B} is hit by gunfire from {A} and goes round!',
     '{A} lights up {B} with the guns! Spin!',
   ],
+  // ARCADE BOOST (original lines): Overdrive, big slide boosts, Launch Boosts, a full haul of Charge Cells
+  hit_overdrive: [
+    '{A} in Overdrive barges {B} out of the way {where}!',
+    'Nothing stops {A} in Overdrive, and {B} is shoved aside!',
+    '{B} bounces off the Overdrive {A}! Move over!',
+    '{A} just bulldozes through {B} {where}!',
+  ],
+  overdrive: [
+    '{A} hits Overdrive! Untouchable for a few seconds!',
+    'Overdrive for {A}! Get out of the way {where}!',
+    '{A} lights up the Overdrive and the whole car glows!',
+    'Here comes {A} in Overdrive, and nothing can touch them now!',
+  ],
+  overdrive_you: [
+    'Overdrive! You are untouchable, so use it!',
+    'You are in Overdrive! Barge your way through!',
+    'Overdrive on! Nothing can stop you for a few seconds!',
+    'Full Overdrive! Anyone in your way is going for a ride!',
+  ],
+  slide_boost: [
+    '{A} holds a huge slide {where} and fires out of it!',
+    'What a slide from {A}! That boost is worth a few car lengths!',
+    '{A} hangs the back out {where} and rockets away!',
+    'Sideways {where}, and {A} gets the big slide boost!',
+  ],
+  slide_boost_you: [
+    'Big slide, big boost! You fire out of that corner!',
+    'You held that slide all the way! Full boost!',
+    'Lovely! You hang it out {where} and shoot away!',
+    'That is how you slide a car! Maximum boost!',
+  ],
+  launch_boost: [
+    '{A} nails the launch! Straight off the line!',
+    'A perfect launch from {A}!',
+  ],
+  launch_boost_you: [
+    'Perfect launch! You timed the lights beautifully!',
+    'What a getaway! You were on the throttle at exactly the right moment!',
+    'Launch Boost for you! Great timing at the lights!',
+  ],
+  cell_haul: [
+    '{A} has a full set of Charge Cells! Top speed and a loaded magazine!',
+    '{A} sweeps up every cell going! Full charge!',
+    'Full charge for {A}. They are quicker down the straights now.',
+  ],
+  cell_haul_you: [
+    'You have collected a full set of Charge Cells! More speed, more ammo!',
+    'Full charge! Every cell you have picked up is paying off now!',
+    'That is a full haul of cells for you! Do not get hit now!',
+  ],
   hit_by_you: [
     'You hit {B} with the {item}!',
     'Your {item} finds {B}!',

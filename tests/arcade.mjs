@@ -111,7 +111,7 @@ for (const id of ['lakeside-park', 'marina-quay']) {
     for (const c of cars) {
       if (!c.finished && aiItemDecision(c, cars, T, A)) A.use(c);
       if (!c.finished && aiShootDecision(c, cars, A)) { if (t < 4) earlyShot = true; A.shoot(c); }
-      if ((c.ammo ?? 0) > 20 || (c.ammo ?? 0) < 0) badAmmo = true;
+      if ((c.ammo ?? 0) > Arcade.GUN.max || (c.ammo ?? 0) < 0) badAmmo = true;   // Charge Cells top up past 20, to GUN.max
       c.impact = null;                       // main.js consumes impacts
       if (!nanAt) for (const k of KEYS) if (typeof c[k] === 'number' && !Number.isFinite(c[k])) nanAt = `${c.name}.${k} at t=${t.toFixed(2)}`;
     }
@@ -134,7 +134,7 @@ for (const id of ['lakeside-park', 'marina-quay']) {
   check(st.shots > 60, `${id}: guns fired (${st.shots} rounds)`);
   check(st.gunHits > 10, `${id}: rounds hit cars ahead (${st.gunHits})`);
   check(st.reloads >= 3, `${id}: magazines refill on a new lap (${st.reloads})`);
-  check(!earlyShot && !badAmmo, `${id}: no firing in the first 4 s and ammo stays within 0..20`);
+  check(!earlyShot && !badAmmo, `${id}: no firing in the first 4 s and ammo stays within 0..${Arcade.GUN.max}`);
   check(!nanAt, `${id}: no NaN in car state${nanAt ? ' (' + nanAt + ')' : ''}`);
   check(events.filter((e) => e.type === 'pickup').length === st.pickups && events.some((e) => e.type === 'hit'), `${id}: onEvent reports pickups and hits`);
   A.dispose();

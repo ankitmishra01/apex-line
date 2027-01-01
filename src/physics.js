@@ -429,10 +429,11 @@ function step(c, inp, dt, T) {
   const tarmacRunoff = (T.runoff ?? 11) <= 4;          // street circuit: run-off is tarmac
   // Arcade effects (items): timers in seconds, counted down here. Missing keys mean off.
   const fx = c.fx;
-  let spin = false, slick = false, nitro = false, emp = false, boost = false;
+  let spin = false, slick = false, nitro = false, emp = false, boost = false, surge = false, bog = false;
   if (fx) {
     for (const k in fx) if (typeof fx[k] === 'number' && fx[k] > 0) fx[k] = Math.max(0, fx[k] - dt);
     spin = fx.spin > 0; slick = fx.slick > 0; nitro = fx.nitro > 0; emp = fx.emp > 0; boost = fx.boost > 0;
+    surge = fx.surge > 0; bog = fx.bog > 0;   // ARCADE BOOST: slide / launch / Overdrive surge, a bogged launch
     if (boost && !c._boosted) { c.v = c.v > 0 ? c.v * 1.15 : c.v + 6; c._boosted = true; }
     if (!boost) c._boosted = false;
   }
@@ -449,6 +450,9 @@ function step(c, inp, dt, T) {
   }
   const PF = c.partsFx || NOFX;   // IMPACT: handling cost of broken parts (all zero when intact)
   const v = c.v, sp = Math.abs(v);
+  // ARCADE BOOST: c.vK stretches the engine curve and cuts the drag so the top speed scales by vK (Charge Cells,
+  // Overdrive, surges); c.vCap is the ceiling every boost together may reach. Both unset outside Arcade: vK = 1.
+  const vK = c.vK > 0 ? c.vK : 1, vCap = c.vCap > 0 ? c.vCap : Infinity;
   const gF = T.gravity ?? 1;                            // circuit gravity (space circuits), 1 = Earth
   const throttle = spin ? 0 : clamp(inp.throttle || 0, 0, 1), brakeIn = clamp(inp.brake || 0, 0, 1);
   const TY = tyreGrip(c, S, sp) || NOTY;   // TYRES: grip, braking, pull and speed cap from the tyres' state
@@ -479,17 +483,19 @@ function step(c, inp, dt, T) {
   let a = 0, reversing = false, drive = 0, braking = 0;
   if (throttle > 0 && v > -0.5 && !emp && !airborne) {
     drive = throttle * dmgEng * (nitro
-      ? S.ENG0 * Math.max(0, 1 - (S.ENGK * sp) / (S.VTOP * 1.12)) * (1.6 - 0.36 * Math.min(1.1, sp / S.VTOP))
-      : engineAccel(sp, S));
+      ? S.ENG0 * Math.max(0, 1 - (S.ENGK * sp) / (S.VTOP * 1.12 * vK)) * (1.6 - 0.36 * Math.min(1.1, sp / (S.VTOP * vK)))
+      : engineAccel(sp / vK, S));
     // Traction control by feel: once the rear is sliding, part of the drive is cut so a keyboard
     // driver at full throttle gets a slide, not a doughnut. S.TC = 0 turns it off.
     const slideR = Math.abs(c.slipAngle || 0) / S.ALPHA_PEAK_R - 1;
     if (slideR > 0) drive *= Math.max(0.3, 1 - S.TC * slideR);
     if (c.onGrass) drive *= tarmacRunoff ? S.RUNOFF_DRIVE : S.GRASS_DRIVE + (1 - S.GRASS_DRIVE) * 0.6 * Math.max(0, 1 - sp / 20); // wheelspin off the track, less when crawling
     if (gF < 1) drive = Math.min(drive, lowGTraction(c, S, gF, sp, T));   // low gravity: the rear tyres spin up
-    if (S.LIMIT) drive *= clamp((S.LIMIT * (nitro ? 1.1 : 1) - sp) / 0.6, 0, 1);   // TRUCK: speed limiter
+    if (S.LIMIT) drive *= clamp((S.LIMIT * (nitro ? 1.1 : 1) * vK - sp) / 0.6, 0, 1);   // TRUCK: speed limiter
     drive *= TY.driveK;   // TYRES: a punctured tyre caps the speed
+    if (bog) drive *= 0.4;   // ARCADE BOOST: on the throttle too early at the start
     a += drive;
+    if (surge) a += (c.surgeA || 0) * clamp((vCap - sp) / 2, 0, 1) * (c.onGrass ? 0.4 : 1);   // ARCADE BOOST
   }
   if (brakeIn > 0) {
     if (airborne) { /* no tyre contact */ }
@@ -504,8 +510,9 @@ function step(c, inp, dt, T) {
     else if (throttle <= 0) { reversing = true; if (v > -9) a -= (c.onGrass ? 7 : 5) * brakeIn; }
   }
   if (throttle > 0 && v < -0.5) a += brakeDecel(0, S);      // throttle stops a reversing car
-  const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag + (S.DMG_DRAG || 0) * dmg);   // DAMAGE: bodywork drag
+  const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag + (S.DMG_DRAG || 0) * dmg) / (vK * vK);   // DAMAGE: bodywork drag
   a -= Math.sign(v) * (drag * v * v + S.ROLL + TY.drag);   // TYRES: a flapping tyre drags
+  if (sp > vCap) a -= Math.sign(v) * (sp - vCap) * 4;   // ARCADE BOOST: stacked boosts bleed back to the ceiling
   if (c.onGrass) a -= Math.sign(v) * (tarmacRunoff ? S.RUNOFF_DRAG : S.GRASS_DRAG + S.GRASS_DRAGV * sp);
   // FEEL: two wheels off (c.edge 0..1, set below from the position): half the car on the grass pays half the price
   const edge = c.onGrass || c.kerb || tarmacRunoff ? 0 : c.edge || 0;

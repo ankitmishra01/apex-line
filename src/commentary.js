@@ -761,7 +761,8 @@ const fmtLap = (t) => {
   const m = Math.floor(t / 60), s = t - m * 60;
   return m ? `${m}:${s.toFixed(3).padStart(6, '0')}` : s.toFixed(3);
 };
-const ITEM_NAME = { cannon: 'Pulse Cannon', seeker: 'Seeker', oil: 'oil', mine: 'Spike Mine', emp: 'EMP', gun: 'twin guns', nitro: 'Nitro', shield: 'Shield' };
+const ITEM_NAME = { cannon: 'Pulse Cannon', seeker: 'Seeker', oil: 'oil', mine: 'Spike Mine', emp: 'EMP', gun: 'twin guns', nitro: 'Nitro', shield: 'Shield',
+  nitro3: 'Nitro Pack', overdrive: 'Overdrive', ammo: 'Ammo Crate' };
 
 // order helpers (no allocation): same cars in the same order?
 function sameOrder(x, y) {
@@ -903,7 +904,7 @@ export class Commentary {
     this.lapTimes = []; this.fastest = Infinity; this.fastestBy = null;
     this.leaderLap = 0; this.finalSaid = false; this.finished = []; this.podiumSaid = false;
     this.wx = { rain: false, deep: false, clearing: false, dryLine: false, dry: true, clouds: false, everWet: (weather?.wet || 0) > 0.08 };
-    this.arcBuf = []; this.pitBuf = []; this.startChecked = false; this.lap1Checked = false; this.dmgCool = 0;
+    this.arcBuf = []; this.pitBuf = []; this.boostSaid = {}; this.startChecked = false; this.lap1Checked = false; this.dmgCool = 0;
     this.night = night;
     this.player = cars.find((c) => c.player) || null;
     this.ready = true;
@@ -949,10 +950,30 @@ export class Commentary {
     }
     // PITS: { type: 'pit_in' | 'pit_out', car, secs } from pits.js
     if (e.type === 'pit_in' || e.type === 'pit_out') { (this.pitBuf || (this.pitBuf = [])).push({ ...e, t: this.raceT }); return; }
+    if (e.type === 'boost' || e.type === 'haul' || (e.type === 'use' && e.item === 'overdrive')) { this._boostCall(e); return; }
     if (e.type !== 'hit' && e.type !== 'blocked') return;
     this.arcBuf.push({ ...e, t: this.raceT });
     const I = this.info.get(e.target);
     if (I && e.type === 'hit') I.hitT = this.raceT;      // so the spin it causes is not called twice
+  }
+
+  // ARCADE BOOST: Overdrive switched on, a big (tier 2) slide boost, a Launch Boost, a full haul of Charge Cells.
+  // Live news like the rest: said now or dropped. Yours always (15 s apart per kind); rivals only near the
+  // front, after the opening scramble, and at most one of each kind every 30 s. Rivals' launches are left to
+  // the lights call.
+  _boostCall(e) {
+    const c = e.by;
+    if (!c || !this.info.has(c) || c.finished) return;
+    const bank = e.type === 'use' ? 'overdrive' : e.type === 'haul' ? 'cell_haul'
+      : e.item === 'launch' ? 'launch_boost' : e.item === 'slide2' ? 'slide_boost' : null;
+    if (!bank) return;
+    const you = !!c.player;
+    if (!you && (bank === 'launch_boost' || this.raceT < 7 || this._pos(c) > 4)) return;
+    const key = (you ? 'you:' : '') + bank;
+    this.boostSaid = this.boostSaid || {};
+    if (this.raceT - (this.boostSaid[key] ?? -99) < (you ? 15 : 30)) return;
+    this.boostSaid[key] = this.raceT;
+    this._say(you ? `${bank}_you` : bank, { pri: you ? 5 : 4, ttl: 2.5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) } });
   }
 
   // ctx: { state, raceT, progress(c), finishOrder }
