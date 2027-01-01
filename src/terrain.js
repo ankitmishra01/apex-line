@@ -774,7 +774,9 @@ export function buildTableMountain(scene, mx, mz, seed = 11) {
     if (Math.hypot(lx + 220, lz - HALF - 900) < 200 && y > 380) out.lerp(granite, 0.6);   // bare granite cap on the head
     out.multiplyScalar(0.92 + v * 0.16);
   };
-  const mesh = terrainPatch({ x0: mx - 2300, z0: mz - HALF - 2000, x1: mx + 2300, z1: mz + HALF + 2200, nx: 230, nz: 330, height, paint, base: -2 });
+  // PERF: 40% of the grid on Low (about 24k triangles instead of 152k). Backdrop only: nothing samples this mesh.
+  const k = quality().level === 'low' ? 0.4 : 1;
+  const mesh = terrainPatch({ x0: mx - 2300, z0: mz - HALF - 2000, x1: mx + 2300, z1: mz + HALF + 2200, nx: Math.round(230 * k), nz: Math.round(330 * k), height, paint, base: -2 });
   mesh.name = 'table-mountain';
   scene.add(mesh);
   return { mesh, top: TOP, half: HALF, depth: DEPTH };
