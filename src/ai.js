@@ -187,24 +187,26 @@ export function aiInput(c, T, drv, cars) {
   }
   if (ahead) {
     const closing = v - ahead.v;
-    const inLine = Math.abs(ahead.lat - off) < 3.2;
+    // FEEL: a car turned across the track (spun, crashed) sticks out further sideways than one pointing down it
+    const aI = ahead.idx ?? c.idx, aH = Math.abs(wrap((ahead.h ?? 0) - (T.ang[aI] ?? 0))), xw = aH > 0.5 ? 1.3 * Math.abs(Math.sin(aH)) : 0;
+    const inLine = Math.abs(ahead.lat - off) < 3.2 + xw;
     // A much slower car in the way (spun, crashed, recovering) is a hazard: go round it now.
     hazard = closing > 8 && aheadGap < 12 + (v * v - ahead.v * ahead.v) / 25;
     // Attack: in the tow and a braking zone coming, or simply faster; go for the inside of the corner.
     if ((c.tow > 0.25 && brakingSoon && aheadGap < 50) || (aheadGap < 24 && closing > 0.5 && inLine) || (hazard && inLine)) {
       if (!st.attack) {
         let side = (!hazard && realCorner && corner.side) || (ahead.lat > 0 ? -1 : 1);
-        const room = (sd) => sd > 0 ? T.hw - 1.6 - ahead.lat : ahead.lat + T.hw - 1.6;
+        const room = (sd) => (sd > 0 ? T.hw - 1.6 - ahead.lat : ahead.lat + T.hw - 1.6) - xw;
         if (room(side) < 3.8) side = -side;
         st.attack = side; st.attackT = 3;
       }
     }
     if (st.attack) {
-      const want = ahead.lat + st.attack * 4.2;
+      const want = ahead.lat + st.attack * (4.2 + xw);
       off = st.attack > 0 ? Math.max(off, want) : Math.min(off, want);
     }
     // Don't drive into the back of it: match speed if there is no room to pass.
-    const stillInLine = Math.abs(ahead.lat - c.lat) < 2.6 || Math.abs(ahead.lat - off) < 2.6;
+    const stillInLine = Math.abs(ahead.lat - c.lat) < 2.6 + xw || Math.abs(ahead.lat - off) < 2.6 + xw;
     if (stillInLine && aheadGap < 7 + Math.max(0, closing) * 1.3) followCap = Math.max(0, ahead.v - 0.5 - (aheadGap < 5 ? 2 : 0));
     // Not past it yet and it is a hazard: brake so we could stop behind it if the gap doesn't open.
     if (hazard && stillInLine) {
@@ -342,9 +344,10 @@ export function aiInput(c, T, drv, cars) {
   if (throttle > 0 && sa > 0.05 && !gun) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
   // FEEL: brakes by feel too: braking moves the weight forward and shares the rear tyres' grip, so when the rear
   // starts to step out under braking the driver gives some pedal back (unless a planned lock-up is playing out);
-  // only at speed: after a spin the slip angle is huge and the brakes are needed to gather the car up
+  // only at speed and only while the slide can still be caught: once it is a spin (slip past ~3.5x peak) it is
+  // both feet in, and at crawling speed after a spin the brakes are needed to gather the car up
   const saK = sa / (S.ALPHA_PEAK_R || 0.07);
-  if (brake > 0 && v > 15 && saK > 0.6 && st.lockPlan !== 2 && st.mistake !== 'lock') brake *= clamp(1 - (saK - 0.6) * 1.5, 0, 1);
+  if (brake > 0 && v > 15 && saK > 0.6 && saK < 3.5 && st.lockPlan !== 2 && st.mistake !== 'lock') brake *= clamp(1 - (saK - 0.6) * 1.5, 0, 1);
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
   if (c.onGrass && gF < 1 && v < 8 && !brake) throttle = Math.max(throttle, 0.4);   // low gravity: keep driving back to the track
   st.off = off; st.target = target;

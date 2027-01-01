@@ -572,7 +572,7 @@ function step(c, inp, dt, T) {
     io.xF = Math.abs(aF) / S.ALPHA_PEAK; io.xR = Math.abs(aR) / S.ALPHA_PEAK_R; io.spin = drive > 0 ? tr : 0;
     io.ay = ay; io.kerb = c.kerb; io.steer = d; io.lean = c.lean || 0;
     // a bike's front locks under a big handful of front brake while leaned over
-    io.lock = S.KIND === 'bike' ? Math.max(c.lockup, braking > 0 ? clamp((brakeIn - 0.9) / 0.1, 0, 1) * clamp((Math.abs(c.lean || 0) - 0.3) / 0.3, 0, 1) : 0) : c.lockup;
+    io.lock = S.KIND === 'bike' ? Math.max(c.lockup, braking > 0 ? clamp((brakeIn - 0.9) / 0.1, 0, 1) * clamp((Math.abs(c.lean || 0) - 0.25) / 0.3, 0, 1) : 0) : c.lockup;   // FEEL: from 0.25 rad, the ellipse shares the front with braking
     if (tyreStep(c, T, dt, io) && S.KIND === 'bike') { c._brk = brakeIn; c._exF = Math.max(exF, 0.6); crashBike(c); }
   }
 
