@@ -5,6 +5,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { partsMask, partsFromMask, CRASH_TYPES } from './impact.js';   // IMPACT
 import { makeTyres, packTyres, unpackTyres } from './tyres.js';      // TYRES
+import { pitCode } from './pits.js';   // PITS
 
 const HZ = 30;
 const MAX_SECONDS = 300;                       // keep the last 5 minutes
@@ -20,6 +21,7 @@ const F = {
   roll: 35, pitch: 36,   // race trucks: body roll / pitch (the truck mesh's userData.pose)
   tyres: 37,   // TYRES: wear / flat spot / puncture of every wheel in one exact integer (tyres.js packTyres);
                // the locked wheel rides in the brake field (brake + 2 x (wheel + 1)), so 12 cars still fit 5 min
+  pit: 38,               // PITS: pit state (pits.js pitCode: 0 racing, 1 lane, 2 box, 3 + frac service, 4 release)
 };
 export const NF = Math.max(...Object.values(F)) + 1;
 export { F as REPLAY_FIELDS };
@@ -58,6 +60,7 @@ export class ReplayRecorder {
       b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
       b[p + F.roll] = c.roll || 0; b[p + F.pitch] = c.pitch || 0;
+      b[p + F.pit] = pitCode(c);   // PITS
       b[p + F.crash] = Math.max(0, CRASH_TYPES.indexOf(c.crashType ?? null)); b[p + F.parts] = partsMask(c.partsLost);
       b[p + F.fallenT] = c.fallen > 0 ? c.fallenT || 0 : 0;
       const wb = c.wheelBend;
@@ -92,7 +95,7 @@ export function makeProxies(cars) {
     damage: 0, wingDamage: 0, laps: 0, lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallSide: 1, roll: 0, pitch: 0,
     rider: null, onGrass: false, vy: 0, prog: 0, ammo: -1, s: 0,
     crashType: null, partsLost: {}, kick: { pitch: 0, roll: 0, head: 0 }, kickSeq: 0,
-    replay: true, fallenT: 0, wheelBend: [0, 0, 0, 0],   // replay: meshes skip one-shot hooks (part-lost debris)
+    replay: true, fallenT: 0, wheelBend: [0, 0, 0, 0], pitCode: 0, box: c.box ?? 0,   // PITS: pit state + team box; replay: meshes skip one-shot hooks (part-lost debris)
     tyres: makeTyres(c.kind || 'car'),   // TYRES: filled from the recording each frame
   }));
 }
@@ -185,6 +188,8 @@ export class ReplayPlayer {
       c.prog = b[pa + F.prog]; c.ammo = b[pa + F.ammo]; c.s = b[pa + F.s];
       c.crashType = CRASH_TYPES[b[pa + F.crash]] ?? null; c.partsLost = partsFromMask(b[pa + F.parts], c.partsLost || {});
       c.fallenT = c.fallen > 0 ? L(F.fallenT) : 0;
+      c.pitCode = b[pa + F.pit];   // PITS: the crew works on the car in its box; a bike stands on its rear stand
+      if (c.pitCode >= 3 && c.pitCode < 4 && c.kind === 'bike') { c.stoppie = 0.12; c.lean = 0; }
       c.wheelBend = c.wheelBend || [0, 0, 0, 0];
       if (c.tyres) {   // TYRES: tyre state for the meshes (deflated / shredded) and the replay particles
         unpackTyres(c.tyres, b[pa + F.tyres], this.t);

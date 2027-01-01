@@ -379,6 +379,36 @@ const B = {
     'The damage costs a little everywhere: on the straights, under braking, in every corner.',
     'That car will be a sitting duck on the next straight.',
   ],
+  // PITS: pit stops (main.js forwards pits.js events through commentary.event())
+  pit_in: [
+    '{A} dives into the pits.',
+    '{A} peels off into the pit lane.',
+    'And {A} is coming in! {A} heads down the pit lane.',
+    '{A} takes to the pit lane. Repairs coming.',
+  ],
+  pit_in_you: [
+    'You dive into the pits.',
+    'Into the pit lane you go. The crew is ready for you.',
+    'You are coming in. Watch the limiter.',
+  ],
+  pit_stop: [
+    'A {secs}-second stop for {A}.',
+    '{A} is back out after {secs} seconds in the pit lane.',
+    'That stop cost {A} {secs} seconds.',
+  ],
+  pit_stop_you: [
+    'A {secs}-second stop for you.',
+    'You are away after {secs} seconds in the pit lane.',
+  ],
+  c_pit_out: [
+    '{A} comes out of the pits in {pos}.',
+    'And {A} rejoins in {pos}.',
+    '{A} is back in the race, {pos} now.',
+  ],
+  c_pit_out_you: [
+    'You come out of the pits in {pos}.',
+    'You rejoin in {pos}. Go and get them.',
+  ],
   c_wing_arcade: [
     'In Arcade the crew patches it at the line. Survive until then.',
     'They will bolt a new wing on as they cross the line. Just get there.',
@@ -789,7 +819,7 @@ export class Commentary {
     this.lapTimes = []; this.fastest = Infinity; this.fastestBy = null;
     this.leaderLap = 0; this.finalSaid = false; this.finished = []; this.podiumSaid = false;
     this.wx = { rain: false, deep: false, clearing: false, dryLine: false, dry: true, clouds: false, everWet: (weather?.wet || 0) > 0.08 };
-    this.arcBuf = []; this.startChecked = false; this.lap1Checked = false; this.dmgCool = 0;
+    this.arcBuf = []; this.pitBuf = []; this.startChecked = false; this.lap1Checked = false; this.dmgCool = 0;
     this.night = night;
     this.player = cars.find((c) => c.player) || null;
     this.ready = true;
@@ -828,6 +858,8 @@ export class Commentary {
       this._say(c.player ? 'puncture_you' : 'puncture', { pri: c.player ? 8 : this._pos(c) <= 3 ? 7 : 6, ttl: 3, vars, follow: c.player ? null : 'c_puncture', fp: 0.4, fvars: vars });
       return;
     }
+    // PITS: { type: 'pit_in' | 'pit_out', car, secs } from pits.js
+    if (e.type === 'pit_in' || e.type === 'pit_out') { (this.pitBuf || (this.pitBuf = [])).push({ ...e, t: this.raceT }); return; }
     if (e.type !== 'hit' && e.type !== 'blocked') return;
     this.arcBuf.push({ ...e, t: this.raceT });
     const I = this.info.get(e.target);
@@ -862,6 +894,7 @@ export class Commentary {
     this._watchLaps(ctx);
     this._watchIncidents(ddt);
     this._watchArcade();
+    this._watchPits();   // PITS
     this._watchBattles(ddt);
     this._watchWeather();
     this._idle();
@@ -884,8 +917,9 @@ export class Commentary {
     for (const a of raw) {
       const was = old.indexOf(a), now = raw.indexOf(a);
       if (now >= was) continue;
-      const beaten = old.slice(0, was).filter((b) => raw.indexOf(b) > now && !b.finished);
-      if (beaten.length && !a.finished) moves.push({ a, beaten, now: now + 1, oldLead: old[0] });
+      // PITS: a car dropping back in the pit lane is not being overtaken, and one in the pits passes nobody
+      const beaten = old.slice(0, was).filter((b) => raw.indexOf(b) > now && !b.finished && !b.pit?.phase);
+      if (beaten.length && !a.finished && !a.pit?.phase) moves.push({ a, beaten, now: now + 1, oldLead: old[0] });
     }
     if (!moves.length) return;
     // count passes
@@ -1142,6 +1176,25 @@ export class Commentary {
       else if (e.item === 'emp' && list.length > 1) this._say('hit_emp_multi', { pri: 6, ttl: 2.5, vars });
       else if (this.raceT < 7 && !top) continue;      // the opening scramble is busy enough
       else if (B[`hit_${e.item}`]) this._say(`hit_${e.item}`, { pri: top ? 7 : 4, ttl: 2.5, vars, follow, fp: 0.3, fvars });
+    }
+  }
+
+  // PITS: into the pits, and the stop's length + where the car rejoins (a moment after, once the order settles)
+  _watchPits() {
+    const buf = this.pitBuf; if (!buf || !buf.length) return;
+    for (let k = 0; k < buf.length; k++) {
+      const e = buf[k], c = e.car;
+      if (!c || !this.info.has(c) || c.finished) { buf.splice(k--, 1); continue; }
+      if (e.type === 'pit_in') {
+        buf.splice(k--, 1);
+        this.info.get(c).trouble = this.raceT;
+        this._say(c.player ? 'pit_in_you' : 'pit_in', { pri: c.player ? 6 : this._pos(c) <= 3 ? 6 : 4, ttl: 4, vars: { A: c } });
+      } else if (this.raceT - e.t > 1) {
+        buf.splice(k--, 1);
+        const secs = String(Math.round(e.secs || 0)), pos = `P${this._pos(c)}`;
+        this._say(c.player ? 'pit_stop_you' : 'pit_stop', { pri: c.player ? 6 : 4, ttl: 5, vars: { A: c, secs },
+          follow: c.player ? 'c_pit_out_you' : 'c_pit_out', fp: 1, fvars: { A: c, pos } });
+      }
     }
   }
 

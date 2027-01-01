@@ -381,6 +381,31 @@ export class Sfx {
     if (shred) e.burst({ t, dur: 0.02, type: 'highpass', f: 2500, q: 0.7, gain: g * 0.7 });   // rim on tarmac
     else e.tone({ t, dur: 0.04, f: 55, gain: g });
   }
+
+  // PITS: pit-lane one-shots, only through the engine's master gate and the one-shot budget (silent until M).
+  //   'limiter': two short beeps as your pit limiter engages; 'gun': a wheel gun rattling on a wheel nut.
+  pit(type, c, listener) {
+    const e = this.engine;
+    if (!e.ctx || !this.built || e.masterTarget <= 0 || !c) return false;
+    const lis = listener || this._listener || c;
+    const d = c.player ? 2 : Math.hypot((c.x ?? 0) - (lis.x ?? 0), (c.z ?? 0) - (lis.z ?? 0));
+    const att = distanceGain(d, 6);
+    if (att < 0.05) return false;
+    const t = e.ctx.currentTime;
+    if (type === 'limiter') {
+      e.tone({ t, dur: 0.07, f: 1568, type: 'square', gain: dbToGain(-30), decay: 0.02 });
+      e.tone({ t: t + 0.11, dur: 0.07, f: 1568, type: 'square', gain: dbToGain(-30), decay: 0.02 });
+      return true;
+    }
+    if (type === 'gun') {
+      // an impact wrench: a bright noise rattle with a fast hammer AM, ~0.35 s (one node)
+      const g = e.burst({ t, dur: 0.35, type: 'bandpass', f: Math.min(2400, absorptionCutoff(d)), q: 2.5, gain: dbToGain(-16) * att, decay: 0.12 });
+      if (g) for (let k = 0; k < 14; k++) { const tk = t + 0.01 + k * 0.024; g.gain.setValueAtTime(dbToGain(-16) * att * (1 - k / 18), tk); g.gain.setValueAtTime(dbToGain(-16) * att * 0.25, tk + 0.012); }
+      return !!g;
+    }
+    return false;
+  }
+
   // Contact sound from c.impact. Tolerates {strength, x, z, kind} and {vn, vt, nx, nz, part, barrier, sev, band}.
   impact(c, im, listener) {
     const e = this.engine;

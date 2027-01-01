@@ -275,12 +275,13 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 | X / Shift | Use your item (Arcade) |
 | ← → / A D | Steer |
 | C | Chase or cockpit camera |
-| R | Reset onto the track |
+| B | Box this lap; again for Full repair / Tyres only / cancel |
+| R | Reset onto the track (never repairs: box for that) |
 | P / Esc | Pause |
 | M | Sound on/off: engine, tyres, other cars, crowd (silent by default; trucks add an air-brake hiss) |
 | V | Commentary captions on/off |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
-| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
+| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade, and BOX when a stop makes sense. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
 
 The touch controls appear on touch screens and hide again when you use a keyboard or gamepad. It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
 
@@ -345,6 +346,7 @@ node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or i
 node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
 node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
 node tests/damage.mjs       # damage: lap-time bands per state (car, bike, truck), same physics for player and AI, overtaking a damaged car, smoke budget, booth, determinism
+node tests/pits.mjs         # pit stops: right garage, service times, repairs, total loss, laps through the line, limiter, AI, queue, unsafe release, hooks, every circuit
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every Earth circuit vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M
@@ -401,6 +403,7 @@ node tools/readme-circuits.mjs                                # refresh the circ
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine voices per vehicle class (`AUDIO_PROFILES`: car, bike, truck), virtual gearbox with shift events, master mute gate |
 | `src/sfx.js` | Tyres, kerbs, surfaces, wind, impacts, nearest-three AI cars with Doppler and air absorption, tunnel/grandstand reverb, crowd, view mix and commentary ducking |
+| `src/pits.js` | Pit stops: the lane (entry and exit roads, limiter, walls with gaps), the autopilot into the team's box, service plan and times, unsafe-release hold, teammate queue, AI decisions, `pitAdvice(c)`, `registerPitService(fn)` / `pitService(c, plan)` hook for tyre models, crew targets |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 | `tools/capture.mjs` | Makes the README images and GIF in headless Chrome |
 | `tools/readme-circuits.mjs` | Writes the circuit count, ids and table in this README from `src/circuits.js` |
