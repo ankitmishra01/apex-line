@@ -219,9 +219,12 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
     // two marshals: the flag marshal at the front rail, a second one on the ground beside the post on the radio
     post.marshal = specs.length;
     specs.push({ kind: 'marshal', pos: [...local(x, z, yaw, 0.35, -0.55), 1.14], yaw, post });
-    const [mx, mz] = local(x, z, yaw, 2.2, -0.5);
-    if (Math.random() < 0.6) kit.radio.push([specs.length, 1]);
-    specs.push({ kind: 'marshal2', pos: [mx, mz, 0], yaw: yaw + rnd(-0.4, 0.4), radio: kit.radio.length && kit.radio[kit.radio.length - 1][0] === specs.length });
+    // PERF: Low: the flag marshal only (the Low pit crews have two people each, pitcrew.js CREW_ROLES.low)
+    if (lvl !== 'low') {
+      const [mx, mz] = local(x, z, yaw, 2.2, -0.5);
+      if (Math.random() < 0.6) kit.radio.push([specs.length, 1]);
+      specs.push({ kind: 'marshal2', pos: [mx, mz, 0], yaw: yaw + rnd(-0.4, 0.4), radio: kit.radio.length && kit.radio[kit.radio.length - 1][0] === specs.length });
+    }
     posts.push(post);
   }
 

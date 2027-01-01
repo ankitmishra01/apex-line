@@ -346,6 +346,15 @@ function asphaltMaps(street, res) {
 }
 
 // opts.teamColors: the field's livery colours (crowd shirts and flags).
+// PERF: drop whole faces of an indexed geometry by group (BoxGeometry: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z;
+// CylinderGeometry: 0 side, 1 top cap, 2 bottom cap). Unused vertices stay; nothing draws them.
+function dropGroups(geo, drop) {
+  const src = geo.index.array, keep = [];
+  geo.groups.forEach((g, gi) => { if (!drop.includes(gi)) for (let i = g.start; i < g.start + g.count; i++) keep.push(src[i]); });
+  geo.setIndex(keep); geo.clearGroups();
+  return geo;
+}
+
 export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const hw = T.hw, WALL = T.wall, TRACK_WIDTH = T.width;
   const updaters = [];
@@ -935,6 +944,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       }
     }));
     const geo = new THREE.CylinderGeometry(0.3, 0.3, 0.92, lo ? 8 : 12, 1);   // PERF: 8 sides on Low
+    if (lo) dropGroups(geo, [2]);   // PERF: Low: no bottom cap (on the ground, never seen): 24 triangles, not 32
     geo.translate(0, 0.46, 0);
     // dark caps: vertex colours (white on the sides, near-black on top/bottom)
     const cols = [], nrm = geo.attributes.normal;
@@ -1486,6 +1496,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   // Steel posts (armco, catch fences): one instanced mesh
   if (postSpots.length) {
     const geo = new THREE.BoxGeometry(0.09, 1, 0.12); geo.translate(0, 0.5, 0);
+    if (lo) dropGroups(geo, [2, 3]);   // PERF: Low: four sides only (the 9 x 12 cm top and the buried bottom): 8 triangles, not 12
     const inst = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0x7d838c, metalness: 0.5, roughness: 0.5 }), postSpots.length);
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     postSpots.forEach(([x, z, h, ang], i) => { m4.compose(p.set(x, 0, z), yawQ(ang), sc.set(1, h, 1)); inst.setMatrixAt(i, m4); });
@@ -1597,7 +1608,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
   else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1);   // PERF: 20-triangle crown on Low
     leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
-  else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
+  else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, lo ? 7 : 9); leafY = trunkH + 0.8; }   // PERF: 7 sides on Low
   else { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1); leafY = trunkH + 2.6; }   // PERF: 20-triangle crown on Low
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
   // self-shading: crowns darken toward their base and underside (vertex colour x the instance colour)
@@ -1657,7 +1668,8 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
   if (!theme.street && theme.tufts !== false) {
     const tuftGeo = grassClump(lo ? 4 : 5, 0.38, 0.85, 11); tuftGeo.translate(0, -0.03, 0);   // PERF: 5 blades = the old cone's 5 triangles; 4 on Low
-    const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
+    // PERF: Low: an 8-triangle stone (the dodecahedron is 36)
+    const stoneGeo = lo ? new THREE.OctahedronGeometry(0.5, 0).rotateY(0.4) : new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
     const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
     const tuftBase = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, side: THREE.DoubleSide });
     // blades are seen from both sides but lit as the lawn: keep the (upward) normal on back faces too
