@@ -22,7 +22,7 @@ import * as THREE from '../vendor/three.module.js';
 import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
-import { RAIN, rainPulse, addGrime, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
+import { RAIN, rainPulse, addGrime, addZoneDamage, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
 import { BodyMotion, Spring, slideAlong, slideTime, RIDER_MU, G as GRAV } from './springs.js';
 // Rain lights are one switch for cars and bikes; re-exported here for convenience.
 export { setRainLights };
@@ -586,16 +586,16 @@ export function buildBikeMesh(livery) {
   for (const s of [-1, 1]) add(torso, G.joint, m.panel, 0.04, 0.46, s * 0.175).scale.set(0.06, 0.05, 0.05);   // shoulder armour
   const eyeMark = new THREE.Object3D(); eyeMark.position.set(0.16, 0.66, 0); torso.add(eyeMark);
   const arms = [-1, 1].map(() => {
-    const elbow = skinPart(rider, G.joint, col.panel, skin); elbow.scale.setScalar(0.042);
+    const elbow = skinPart(rider, G.joint, col.panel, skin); elbow.scale.setScalar(0.058);
     const hand = skinPart(rider, G.glove, col.glove, skin);
-    return { up: skinLimb(0.05, col.suit, rider, skin), lo: skinLimb(0.043, col.suit, rider, skin, 0.8), hand, elbow };
+    return { up: skinLimb(0.062, col.suit, rider, skin), lo: skinLimb(0.053, col.suit, rider, skin, 0.8), hand, elbow };   // leathers: arms fuller than bare limbs
   });
   const legs = [-1, 1].map(() => {
-    const kneeCap = skinPart(rider, G.joint, col.suit, skin); kneeCap.scale.setScalar(0.068);
+    const kneeCap = skinPart(rider, G.joint, col.suit, skin); kneeCap.scale.setScalar(0.084);
     const knee = skinPart(rider, G.slider, col.slider, skin);
     const boot = skinPart(rider, G.boot, col.boot, skin);
     const toe = skinPart(rider, G.slider, col.slider, skin); toe.scale.set(0.5, 0.5, 0.8);
-    return { up: skinLimb(0.072, col.suit, rider, skin), lo: skinLimb(0.058, col.suit, rider, skin, 0.8),
+    return { up: skinLimb(0.085, col.suit, rider, skin), lo: skinLimb(0.064, col.suit, rider, skin, 0.8),
       shaft: skinLimb(0.055, col.boot, rider, skin, 0.9), boot, knee, kneeCap, toe };
   });
   const skinMesh = buildSkin(skin, m.vmatte); rider.add(skinMesh);
@@ -823,6 +823,12 @@ export function updateBikeMesh(mesh, c) {
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
   // DAMAGE VISUALS: sliding on its side scrapes that flank (a rotation about +X by + rolls the top to +Z)
   const zn = d.zone, dmg = c.damage || 0;
+  const imp = c.impact;
+  if (imp && imp !== d._dimp && !c.replay) {   // a contact scuffs the side (or end) it landed on
+    const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = (imp.x ?? c.x) - c.x, dz = (imp.z ?? c.z) - c.z;
+    addZoneDamage(zn, imp.part === 'front' ? 'nose' : imp.part === 'rear' ? 'rear' : null, dx * ch + dz * sh, -dx * sh + dz * ch, (imp.sev ?? imp.strength ?? 0) * 0.8);
+  }
+  d._dimp = imp || null;
   if (fallen && dt > 0 && sp > 2 && !c.replay) { const k = d.roll.rotation.x > 0 ? 3 : 2; zn[k] = Math.min(1, zn[k] + dt * (0.25 + sp * 0.05)); }
   if (dmg < (d._dmg0 || 0) - 0.05 && !c.replay) zn.fill(0);   // a repair / reset took the damage away
   d._dmg0 = dmg;
