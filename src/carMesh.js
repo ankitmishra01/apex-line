@@ -184,20 +184,85 @@ export function rainPulse(t, phase = 0) {
 // Grime: lower panels pick up a dusty, streaky film. u = { value: 0..1 } (one per vehicle), height range in
 // metres above the road (world Y, the road is at y = 0). Patches the standard/physical shader.
 const GRIME_COL = new THREE.Color(0x4a4236);
-export function addGrime(material, u, y0 = 0.12, y1 = 0.42) {
+// VFX: wet bodywork. One shared uniform (0..1, the track wetness; effects.js setWet writes it): paint darkens a
+// touch and turns glassier, top surfaces most (rain sits on them), and the road grime is washed thin.
+export const VEHICLE_WET = { value: 0 };
+// DAMAGE VISUALS (optional dmg = { value: Vector4(front, rear, left, right) 0..1 }, plus dmgBox = the vehicle's
+// zone extents [front x0, x1, rear x0, x1, side z0, z1] in the mesh's local metres): panels in a hit zone are
+// pushed in by a lumpy dent field (vertex displacement, with the normal bent to match so the light catches the
+// crumples), and scraped: lengthwise scratches through the paint to grey primer and dark carbon, and black
+// rubber scuffs. Both fade in with the zone's damage, so a light tap leaves scuffs and a big hit a crumpled nose.
+const DENT_GLSL = `
+  uniform vec4 uDmg, uDmgF; uniform vec3 uDmgS;
+  varying vec3 vDmgP; varying float vDmgW;
+  float dmgW(vec3 p) {
+    return uDmg.x * smoothstep(uDmgF.x, uDmgF.y, p.x) + uDmg.y * (1.0 - smoothstep(uDmgF.w, uDmgF.z, p.x))
+      + uDmg.z * smoothstep(uDmgS.x, uDmgS.y, -p.z) + uDmg.w * smoothstep(uDmgS.x, uDmgS.y, p.z);
+  }
+  float dentF(vec3 p) {
+    vec3 q = p * vec3(5.3, 6.1, 5.7);
+    float n = sin(q.x + 1.7 * sin(q.y * 0.9 + q.z * 0.6)) * sin(q.z * 1.3 + q.y * 0.8 + 0.6 * sin(q.x * 1.9));
+    return clamp(dmgW(p), 0.0, 1.0) * (0.3 + 0.7 * (0.5 + 0.5 * n)) * uDmgS.z;
+  }`;
+export function addGrime(material, u, y0 = 0.12, y1 = 0.42, dmg = null, dmgBox = null) {
   if (!material) return material;
+  const B = dmgBox || [0.9, 2.5, -0.9, -2.3, 0.22, 0.55, 0.05];
   material.onBeforeCompile = (sh) => {
     sh.uniforms.uGrime = u; sh.uniforms.uGrimeCol = { value: GRIME_COL }; sh.uniforms.uGrimeY = { value: new THREE.Vector2(y0, y1) };
+    sh.uniforms.uWet = VEHICLE_WET;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGrimeP;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrimeP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGrimeP; uniform float uGrime; uniform vec3 uGrimeCol; uniform vec2 uGrimeY;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGrimeP; uniform float uGrime, uWet; uniform vec3 uGrimeCol; uniform vec2 uGrimeY;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         float gStreak = 0.55 + 0.45 * sin(vGrimeP.x * 21.0 + sin(vGrimeP.z * 13.0) * 2.0 + vGrimeP.y * 9.0);
-        float gk = uGrime * (1.0 - smoothstep(uGrimeY.x, uGrimeY.y, vGrimeP.y)) * gStreak;
-        diffuseColor.rgb = mix(diffuseColor.rgb, uGrimeCol, clamp(gk, 0.0, 0.85));`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, clamp(gk, 0.0, 1.0));');
+        float gk = uGrime * (1.0 - smoothstep(uGrimeY.x, uGrimeY.y, vGrimeP.y)) * gStreak * (1.0 - 0.5 * uWet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uGrimeCol, clamp(gk, 0.0, 0.85));
+        diffuseColor.rgb *= 1.0 - 0.14 * uWet;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.85, clamp(gk, 0.0, 1.0));
+        float wetUp = uWet * (0.55 + 0.45 * clamp(normalize(cross(dFdx(vGrimeP), dFdy(vGrimeP))).y, 0.0, 1.0));
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.35, wetUp);`);
+    if (!dmg) return;
+    // uDmgF = (front zone start, front zone full, rear zone start, rear zone full) along x
+    sh.uniforms.uDmg = dmg; sh.uniforms.uDmgF = { value: new THREE.Vector4(B[0], B[1], B[2], B[3]) };
+    sh.uniforms.uDmgS = { value: new THREE.Vector3(B[4], B[5], B[6]) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + DENT_GLSL)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        vec3 dN0 = objectNormal; float dDent = 0.0;
+        if (dot(uDmg, vec4(1.0)) > 0.001) {
+          dDent = dentF(position);
+          const float e = 0.045;
+          vec3 dg = vec3(dentF(position + vec3(e, 0.0, 0.0)), dentF(position + vec3(0.0, e, 0.0)), dentF(position + vec3(0.0, 0.0, e))) - dDent;
+          dg /= e;
+          objectNormal = normalize(objectNormal + (dg - dN0 * dot(dN0, dg)) * 2.2);
+        }`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed -= dN0 * dDent;
+        vDmgP = position; vDmgW = clamp(dmgW(position), 0.0, 1.0);`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vDmgP; varying float vDmgW;
+        float dH(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float dN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(dH(i), dH(i + vec2(1.0, 0.0)), f.x), mix(dH(i + vec2(0.0, 1.0)), dH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        if (vDmgW > 0.01) {
+          vec3 dp = vDmgP;
+          // scratches run lengthwise (the car slides along what it hits): thin random lines across y / z, each
+          // broken into dashes along x; a few cut through to the dark carbon, most to grey primer
+          float lane = (dp.y * 0.8 + dp.z * 0.6) * 260.0;
+          float id = floor(lane), fr = fract(lane);
+          float rnd = dH(vec2(id, 7.1));
+          float dash = smoothstep(0.35, 0.65, dN(vec2(dp.x * (2.0 + rnd * 6.0) + rnd * 40.0, id)));
+          float scr = step(1.0 - 0.2 * vDmgW, rnd) * dash * smoothstep(0.5, 0.2, abs(fr - 0.5)) * smoothstep(0.08, 0.45, vDmgW);
+          // rubber and road scuffs: soft blotchy patches
+          float n = dN(dp.xz * vec2(7.0, 9.0) + dp.y * 6.0) * 0.65 + dN(dp.xz * 23.0 - dp.y * 11.0) * 0.35;
+          float scuff = smoothstep(0.62 - 0.22 * vDmgW, 0.85, n) * smoothstep(0.0, 0.3, vDmgW);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.03), scuff * 0.7);
+          diffuseColor.rgb = mix(diffuseColor.rgb, rnd > 0.985 ? vec3(0.05) : vec3(0.66, 0.66, 0.64), scr * 0.75);
+          roughnessFactor = mix(roughnessFactor, 0.8, clamp(scr + scuff * 0.6, 0.0, 1.0));
+        }`);
   };
-  material.customProgramCacheKey = () => `grime${y0},${y1}`;
+  material.customProgramCacheKey = () => `grime${y0},${y1}${dmg ? 'd' : ''}`;
   return material;
 }
 
@@ -423,12 +488,18 @@ function wheelTexture() {
   x.fillStyle = g; x.beginPath(); x.arc(C, C, 84, 0, Math.PI * 2); x.fill();
   // open between the spokes (alpha-tested), so the brake disc behind shows through
   x.save(); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; x.beginPath(); x.arc(C, C, 74, 0, Math.PI * 2); x.fill(); x.restore();
-  x.fillStyle = '#6d727a';
+  // machined lip at the rim opening, then ten anthracite spokes with a bright machined edge down one side
+  x.strokeStyle = '#c3c8ce'; x.lineWidth = 4; x.beginPath(); x.arc(C, C, 80, 0, Math.PI * 2); x.stroke();
   for (let k = 0; k < 10; k++) {
     x.save(); x.translate(C, C); x.rotate((k * Math.PI * 2) / 10);
+    const sg = x.createLinearGradient(-9, 0, 9, 0);
+    sg.addColorStop(0, '#2a2d32'); sg.addColorStop(0.55, '#3d4148'); sg.addColorStop(1, '#4a4f57');
+    x.fillStyle = sg;
     x.beginPath(); x.moveTo(-5, 14); x.lineTo(5, 14); x.lineTo(9, 76); x.lineTo(-9, 76); x.closePath(); x.fill();
+    x.strokeStyle = '#a9afb7'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(5, 16); x.lineTo(9, 75); x.stroke();
     x.restore();
   }
+  x.fillStyle = '#2c2f34'; x.beginPath(); x.arc(C, C, 24, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#9aa0a8'; x.beginPath(); x.arc(C, C, 20, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#d23a2a'; x.beginPath(); x.arc(C, C, 9, 0, Math.PI * 2); x.fill();   // wheel nut
   WHEEL_TEX = tex(c);
@@ -603,6 +674,19 @@ function shared() {
   };
   G.tyreF = tyreLathe(0.3); G.tyreR = tyreLathe(0.4);
   G.face = new THREE.CircleGeometry(R - 0.004, 30);
+  // VFX: deep-dish wheel. The outer face is split: the sidewall ring stays flush with the tyre, the spoked
+  // centre sits 4.5 cm inboard at the bottom of a rim barrel, with a machined lip round the opening. UVs keep
+  // the shared wheel texture's layout (uv = 0.5 + xy / 2R), so both pieces draw from the same canvas.
+  const RIN = (R - 0.004) * 84 / 128;
+  G.sideRing = new THREE.RingGeometry(RIN, R - 0.004, 30, 1);
+  G.spokes = new THREE.CircleGeometry(RIN, 30);
+  { const U = G.spokes.attributes.uv, k = RIN / (R - 0.004); for (let i = 0; i < U.count; i++) U.setXY(i, 0.5 + (U.getX(i) - 0.5) * k, 0.5 + (U.getY(i) - 0.5) * k); }
+  G.barrel = new THREE.CylinderGeometry(RIN, RIN, 0.045, 30, 1, true).rotateX(Math.PI / 2);
+  { const I = G.barrel.index.array, N = G.barrel.attributes.normal.array;   // seen from inside: turn it inside out
+    for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; }
+    for (let i = 0; i < N.length; i++) N[i] = -N[i]; }
+  G.lip = new THREE.TorusGeometry(RIN, 0.007, 3, 30);
+  G.DISH = 0.045;
   G.nut = new THREE.CylinderGeometry(0.035, 0.045, 0.05, 8).rotateX(Math.PI / 2);
   G.upright = new THREE.BoxGeometry(0.12, 0.22, 0.06);
   G.duct = new THREE.BoxGeometry(0.22, 0.14, 0.08);
@@ -696,7 +780,7 @@ function add(parent, geo, m, x = 0, y = 0, z = 0, shadow = false) {
 }
 
 // The wheel texture's hub and rim lip, as flat uv patches for the nut and the valve stem (merged into the face).
-const UV_HUB = [0.5 + 15 / 256, 0.5], UV_RIM = [0.5 + 79 / 256, 0.5];
+const UV_HUB = [0.5 + 15 / 256, 0.5], UV_RIM = [0.5 + 79 / 256, 0.5], UV_LIP = [0.5 + 76 / 256, 0.5];
 
 export function buildCarMesh(livery) {
   const root = new THREE.Group();
@@ -704,11 +788,12 @@ export function buildCarMesh(livery) {
   const G = shared(), M = sharedMats();
   const num = raceNumber(livery);
   const grime = { value: 0 };                          // lower panels get dirtier with damage and laps
-  const body = addGrime(paint(0xffffff, { map: bodyTexture(livery, num), bumpMap: bodyBump(), bumpScale: 1.2 }), grime, 0.1, 0.4);
-  const podM = addGrime(paint(0xffffff, { map: podTexture(livery), bumpMap: podBump(), bumpScale: 1.2 }), grime, 0.16, 0.44);
+  const dmgZ = { value: new THREE.Vector4() };         // DAMAGE VISUALS: dents + scratches per zone (front, rear, left, right)
+  const body = addGrime(paint(0xffffff, { map: bodyTexture(livery, num), bumpMap: bodyBump(), bumpScale: 1.2 }), grime, 0.1, 0.4, dmgZ);
+  const podM = addGrime(paint(0xffffff, { map: podTexture(livery), bumpMap: podBump(), bumpScale: 1.2 }), grime, 0.16, 0.44, dmgZ);
   // plain-colour parts are built with these stand-in materials, then baked into vertex-coloured meshes
   const main = mat(livery.main), accent = mat(livery.accent), helmetM = mat(livery.helmet), suit = mat(livery.main);
-  const vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.1, 0.45);   // per car (grime is per car)
+  const vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.1, 0.45, dmgZ);   // per car (grime is per car)
   const C = (h) => new THREE.Color(h);
   const vmap = new Map([
     [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
@@ -798,14 +883,19 @@ export function buildCarMesh(livery) {
   const wheels = [];
   const wheelParts = (pivot, squash, spin, z0, w, s, front) => {
     add(squash, front ? G.tyreF : G.tyreR, M.tyre, 0, 0, z0, true);
-    const outer = add(spin, G.face, M.face, 0, 0, z0 + s * (w / 2 + 0.002)); if (s < 0) outer.rotation.y = Math.PI;
+    const zo = z0 + s * (w / 2 + 0.002);
+    const outer = add(spin, G.sideRing, M.face, 0, 0, zo); if (s < 0) outer.rotation.y = Math.PI;
+    const spokes = add(spin, G.spokes, M.face, 0, 0, zo - s * G.DISH); if (s < 0) spokes.rotation.y = Math.PI;
+    const barrel = add(spin, G.barrel, M.face, 0, 0, zo - s * G.DISH / 2); barrel.userData.uv = UV_RIM;
+    if (s < 0) barrel.rotation.y = Math.PI;
+    add(spin, G.lip, M.face, 0, 0, zo).userData.uv = UV_LIP;
     const inner = add(spin, G.face, M.face, 0, 0, z0 - s * (w / 2 + 0.002)); if (s > 0) inner.rotation.y = Math.PI;
     const blur = add(spin, G.face, blurMat, 0, 0, z0 + s * (w / 2 + 0.006)); if (s < 0) blur.rotation.y = Math.PI;
     blur.renderOrder = 1;
     add(spin, G.valve, M.face, 0, 0.222, z0 + s * (w / 2 + 0.012)).userData.uv = UV_RIM;
-    const disc = add(spin, G.disc, discMat, 0, 0, z0 + s * (w / 2 - 0.05)); if (s < 0) disc.rotation.y = Math.PI;
+    const disc = add(spin, G.disc, discMat, 0, 0, z0 + s * (w / 2 - 0.085)); if (s < 0) disc.rotation.y = Math.PI;
     add(spin, G.nut, M.face, 0, 0, z0 + s * (w / 2 - 0.012)).userData.uv = UV_HUB;
-    const cal = add(squash, G.caliper, M.caliper, -0.11, 0.11, z0 + s * (w / 2 - 0.028)); cal.rotation.z = -0.785;
+    const cal = add(squash, G.caliper, M.caliper, -0.11, 0.11, z0 + s * (w / 2 - 0.075)); cal.rotation.z = -0.785;
     add(pivot, G.upright, M.susp, 0, 0, z0 - s * (w / 2 + 0.04));
     if (front) add(pivot, G.duct, M.susp, -0.02, 0.02, z0 - s * (w / 2 + 0.06));
   };
@@ -906,6 +996,7 @@ export function buildCarMesh(livery) {
   d.helmetBase = helmet.position.clone();
   d._imp = null; d._impSev = 0; d._kick = null; d._kseq = 0; d._hc = 0; d._vy = 0;
   d.blurMat = blurMat; d.discMat = discMat; d.numMat = decal; d.grime = grime;
+  d.dmgZ = dmgZ.value; d.zone = [0, 0, 0, 0];            // DAMAGE VISUALS: shown / accumulated zone damage
   d.phase = (num % 7) * 0.13;
   Object.assign(d, { _t: null, _v: 0, _ax: 0, _ay: 0, _heat: 0, _hy: 0 });
   poseArms(root, 0);
@@ -964,6 +1055,17 @@ export function cornerOf(part) {
 // Impact severity 0..1 from the shared contract (sev), the old {strength}, or vn.
 const sevOf = (imp) => (imp.sev !== undefined ? imp.sev : imp.vn !== undefined ? clamp((imp.vn - 1.5) / 28.5, 0, 1) : imp.strength || 0);
 
+// DAMAGE VISUALS: spread a hit of severity sev over the zones [front, rear, left, right]. part (impact.js partOf)
+// when known, else the direction of the contact in the car frame (f + forward, l + right).
+const NO_PARTS = {};
+const PART_ZONE = { nose: [1, 0, 0, 0], rear: [0, 1, 0, 0], sidepodL: [0, 0, 1, 0], sidepodR: [0, 0, 0, 1],
+  wheelFL: [0.7, 0, 0.6, 0], wheelFR: [0.7, 0, 0, 0.6], wheelRL: [0, 0.7, 0.6, 0], wheelRR: [0, 0.7, 0, 0.6] };
+export function addZoneDamage(zone, part, f, l, sev) {
+  const w = PART_ZONE[part] || [Math.max(0, f), Math.max(0, -f), Math.max(0, -l), Math.max(0, l)];
+  const amt = clamp(sev * 1.7, 0, 1);
+  for (let k = 0; k < 4; k++) zone[k] = Math.min(1, zone[k] + amt * w[k]);
+  return zone;
+}
 export function updateCarMesh(mesh, c) {
   mesh.position.set(c.x, c.airY || 0, c.z);
   mesh.rotation.y = -c.h;
@@ -1040,6 +1142,7 @@ export function updateCarMesh(mesh, c) {
     if (Math.hypot(lx, lz) < 1e-6) { lx = v - d._v; lz = (c.vy || 0) - d._vy; }    // impulse direction = dv
     if (Math.hypot(lx, lz) < 1e-3) { lx = -1; lz = 0; }
     const L = Math.hypot(lx, lz); lx /= L; lz /= L;
+    if (fresh && !c.replay && sev > 0.03) addZoneDamage(d.zone, imp && imp === d._imp ? imp.part : null, -lx, -lz, sev);
     if (kickNew) {
       // our pitch is + nose up: negate; roll + right side down is our + (top toward +Z)
       mo.front.kick(-(kk.pitch || 0) * mo.wb * 0.5); mo.rear.kick((kk.pitch || 0) * mo.wb * 0.5);
@@ -1107,5 +1210,12 @@ export function updateCarMesh(mesh, c) {
     d._fire = 0;
   }
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
+  // DAMAGE VISUALS: zone dents / scratches; a replay or a car with no recorded hits shows its overall damage
+  const z = d.zone, dm = c.damage || 0;
+  if (dm < (d._dmg0 || 0) - 0.05 && !c.replay) z.fill(0);   // a repair / reset took the damage away
+  d._dmg0 = dm;
+  const base = dm * 0.3, pl2 = c.partsLost || NO_PARTS;
+  d.dmgZ.set(Math.max(z[0], base, pl2.frontWing ? 0.7 : pl2.frontEndplate ? 0.35 : 0), Math.max(z[1], base, pl2.rearWing ? 0.6 : 0),
+    Math.max(z[2], base, pl2.sidepodL ? 0.85 : 0), Math.max(z[3], base, pl2.sidepodR ? 0.85 : 0));
   poseTyres(mesh, c, THREE);   // TYRES: a punctured tyre squashes, shreds and runs on the rim
 }

@@ -13,12 +13,14 @@
 import * as THREE from '../vendor/three.module.js';
 import { quality } from './quality.js';
 import { gearAndRpm } from './audio.js';
+import { VEHICLE_WET } from './carMesh.js';   // VFX: wet bodywork follows the track wetness
 
+// extra = (seed 0..1 fixed per particle, age 0..1 over its life), shared by every particle shader.
 const VERT = `
-  attribute float size; attribute float alpha; attribute vec3 tint;
-  varying float vA; varying vec3 vC;
+  attribute float size; attribute float alpha; attribute vec3 tint; attribute vec2 extra;
+  varying float vA; varying vec3 vC; varying vec2 vX;
   void main() {
-    vC = tint;
+    vC = tint; vX = extra;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vA = alpha * smoothstep(0.8, 3.5, -mv.z);   // fade sprites the camera is about to fly through
     gl_PointSize = size * (300.0 / -mv.z);
@@ -27,11 +29,75 @@ const VERT = `
 // uLight dims lit particles (smoke, dust, spray) at dusk and night; sparks and flames pass 1.
 const FRAG = `
   uniform float uLight;
-  varying float vA; varying vec3 vC;
+  varying float vA; varying vec3 vC; varying vec2 vX;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     if (d > 0.5) discard;
     gl_FragColor = vec4(vC * uLight, vA * smoothstep(0.5, 0.15, d));
+  }`;
+// VFX: billowing smoke (Medium / High). Each puff is a soft blob broken up by two octaves of value noise,
+// turned by its own seed and slowly churning with age, lit a little brighter on top (sun from above) and
+// thinner at the rim, so overlapping puffs read as a rolling cloud instead of a stack of discs.
+const SMOKE_FRAG = `
+  uniform float uLight, uTime;
+  varying float vA; varying vec3 vC; varying vec2 vX;
+  float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  void main() {
+    vec2 q = gl_PointCoord - 0.5;
+    float d = length(q);
+    if (d > 0.5) discard;
+    float a = vX.x * 6.2832 + vX.y * 1.3;
+    vec2 r = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
+    vec2 o = vec2(vX.x * 37.0, vX.x * 11.0);
+    float n = vnoise(r * 4.2 + o + vX.y * 0.9) * 0.62 + vnoise(r * 9.0 - o * 0.5 - vX.y * 1.7) * 0.38;
+    float body = smoothstep(0.5, 0.08, d + (n - 0.5) * 0.34);
+    float dens = body * (0.5 + 0.75 * n);
+    float shade = 0.84 + 0.3 * (0.5 - q.y) + 0.12 * (n - 0.5);   // gl_PointCoord y runs down the screen
+    gl_FragColor = vec4(vC * uLight * shade, clamp(vA * dens * 1.15, 0.0, 1.0));
+  }`;
+// VFX: sparks and flames stretched along their motion relative to the camera (a ~1/28 s shutter), so a spark
+// reads as a bright streak rather than a dot; hot white at the head, cooling to orange and red with age.
+// uVp: drawing-buffer size in pixels, uCamV: camera velocity (world m/s, from onBeforeRender).
+const STREAK_VERT = `
+  attribute float size; attribute float alpha; attribute vec3 tint; attribute vec2 extra; attribute vec3 vel;
+  uniform vec2 uVp; uniform vec3 uCamV;
+  varying float vA; varying vec3 vC; varying vec2 vX; varying vec2 vDir; varying float vW;
+  void main() {
+    vC = tint; vX = extra;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 c0 = projectionMatrix * mv;
+    vec4 c1 = projectionMatrix * modelViewMatrix * vec4(position - (vel - uCamV) * 0.036, 1.0);
+    vec2 s0 = c0.xy / c0.w * 0.5 * uVp, s1 = c1.xy / max(c1.w, 0.05) * 0.5 * uVp;
+    vec2 dl = s0 - s1;
+    float len = min(length(dl), 90.0);
+    float w = max(1.6, size * (300.0 / -mv.z));
+    float ps = max(w, len + w);
+    vDir = len > 0.5 ? normalize(dl) * len / ps : vec2(0.0);
+    vDir.y = -vDir.y;                           // gl_PointCoord y runs down
+    vW = w / ps * 0.5;
+    vA = alpha * smoothstep(0.6, 2.5, -mv.z) * clamp(w / max(len, w) * 2.2, 0.35, 1.0);   // long streaks spread their light
+    gl_PointSize = ps;
+    gl_Position = c0;
+  }`;
+const STREAK_FRAG = `
+  varying float vA; varying vec3 vC; varying vec2 vX; varying vec2 vDir; varying float vW;
+  void main() {
+    vec2 p = gl_PointCoord - 0.5;
+    // segment from the tail (-vDir / 2) to the head (+vDir / 2)
+    vec2 a = -vDir * 0.5, b = vDir * 0.5, ab = b - a;
+    float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-5), 0.0, 1.0);
+    float dist = length(p - (a + ab * t));
+    float core = smoothstep(vW, vW * 0.25, dist);
+    if (core <= 0.0) discard;
+    float cool = vX.y;
+    vec3 hot = mix(vec3(1.0, 0.97, 0.85), vC, smoothstep(0.0, 0.45, cool));
+    hot = mix(hot, vec3(0.95, 0.25, 0.05), smoothstep(0.5, 1.0, cool) * 0.8);
+    float head = 0.55 + 0.45 * t;
+    gl_FragColor = vec4(hot * (1.0 + core * 0.6), vA * core * head);
   }`;
 // Heat haze: faint rippling rings that wobble with time, so the air behind the exhaust seems to shimmer.
 const HAZE_FRAG = `
@@ -46,26 +112,48 @@ const HAZE_FRAG = `
     gl_FragColor = vec4(vC * uLight * (0.92 + 0.12 * w), max(a, 0.0));
   }`;
 
+// opts: { streak: draw motion-stretched sparks (STREAK_VERT / FRAG), drag: 1/s air drag on velocity (smoke hangs
+// in the air instead of coasting), fadeIn: seconds-fraction of life spent fading in (puffs swell into view) }
+const _cp = new THREE.Vector3(), _vp = new THREE.Vector2();
 class Pool {
-  constructor(scene, n, additive, frag = FRAG) {
+  constructor(scene, n, additive, frag = FRAG, opts = {}) {
     this.n = n; this.i = 0;
     this.p = new Float32Array(n * 3); this.v = new Float32Array(n * 3);
     this.life = new Float32Array(n); this.max = new Float32Array(n);
     this.size0 = new Float32Array(n); this.grow = new Float32Array(n); this.g = new Float32Array(n);
     this.size = new Float32Array(n); this.alpha = new Float32Array(n); this.tint = new Float32Array(n * 3);
-    this.a0 = new Float32Array(n);
+    this.a0 = new Float32Array(n); this.extra = new Float32Array(n * 2);
+    this.drag = opts.drag || 0; this.fadeIn = opts.fadeIn || 0;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.p, 3));
     geo.setAttribute('size', new THREE.BufferAttribute(this.size, 1));
     geo.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1));
     geo.setAttribute('tint', new THREE.BufferAttribute(this.tint, 3));
+    geo.setAttribute('extra', new THREE.BufferAttribute(this.extra, 2));
+    if (opts.streak) geo.setAttribute('vel', new THREE.BufferAttribute(this.v, 3));
     this.geo = geo;
-    this.uniforms = { uLight: { value: 1 }, uTime: { value: 0 } };
+    this.uniforms = { uLight: { value: 1 }, uTime: { value: 0 }, uVp: { value: new THREE.Vector2(1280, 760) }, uCamV: { value: new THREE.Vector3() } };
     this.lit = !additive;
-    const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, transparent: true, depthWrite: false,
-      uniforms: this.uniforms, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
+    const mat = new THREE.ShaderMaterial({ vertexShader: opts.streak ? STREAK_VERT : VERT, fragmentShader: opts.streak ? STREAK_FRAG : frag,
+      transparent: true, depthWrite: false, uniforms: this.uniforms, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;
+    if (opts.streak) {
+      // camera velocity for the relative-motion streaks: a spark riding along with a chase camera stays a dot
+      let last = null, lt = 0;
+      const U = this.uniforms;
+      this.points.onBeforeRender = (renderer, scene_, camera) => {
+        const t = (globalThis.performance ? performance.now() : Date.now()) / 1000;
+        _cp.setFromMatrixPosition(camera.matrixWorld);
+        if (last && t - lt > 1e-3 && t - lt < 0.25) {
+          const k = 1 / (t - lt);
+          U.uCamV.value.set((_cp.x - last.x) * k, (_cp.y - last.y) * k, (_cp.z - last.z) * k);
+          if (U.uCamV.value.lengthSq() > 250 * 250) U.uCamV.value.set(0, 0, 0);   // a camera cut, not motion
+        } else U.uCamV.value.set(0, 0, 0);
+        if (t - lt > 1e-3) { last = last || new THREE.Vector3(); last.copy(_cp); lt = t; }
+        renderer.getDrawingBufferSize(_vp); U.uVp.value.copy(_vp);
+      };
+    }
     scene.add(this.points);
   }
   emit(x, y, z, vx, vy, vz, life, size, grow, gravity, color, alpha) {
@@ -75,28 +163,32 @@ class Pool {
     this.v[j] = vx; this.v[j + 1] = vy; this.v[j + 2] = vz;
     this.life[k] = life; this.max[k] = life; this.size0[k] = size; this.grow[k] = grow; this.g[k] = gravity;
     this.tint[j] = color.r; this.tint[j + 1] = color.g; this.tint[j + 2] = color.b; this.a0[k] = alpha;
+    this.extra[k * 2] = Math.random(); this.extra[k * 2 + 1] = 0;
     this.live = true;
   }
   update(dt) {
     if (!this.live) return;                            // nothing emitted since the pool last went idle
     let any = false;
+    const drag = this.drag ? Math.exp(-this.drag * dt) : 1, fi = this.fadeIn;
     for (let k = 0; k < this.n; k++) {
       if (this.life[k] <= 0) { this.alpha[k] = 0; continue; }
       this.life[k] -= dt;
       const j = k * 3;
       this.v[j + 1] -= this.g[k] * dt;
+      if (drag !== 1 && this.g[k] <= 1) { this.v[j] *= drag; this.v[j + 1] *= drag; this.v[j + 2] *= drag; }   // stones and clods fly on
       this.p[j] += this.v[j] * dt; this.p[j + 1] += this.v[j + 1] * dt; this.p[j + 2] += this.v[j + 2] * dt;
       if (this.p[j + 1] < 0.05 && this.g[k] > 0) { this.p[j + 1] = 0.05; this.v[j + 1] *= -0.3; this.v[j] *= 0.6; this.v[j + 2] *= 0.6; }
-      const t = 1 - this.life[k] / this.max[k];
+      const t = Math.min(1, 1 - this.life[k] / this.max[k]);
       this.size[k] = this.size0[k] + this.grow[k] * t;
-      this.alpha[k] = this.a0[k] * (1 - t);
+      this.alpha[k] = this.a0[k] * (1 - t) * (fi && t < fi ? 0.25 + 0.75 * t / fi : 1);
+      this.extra[k * 2 + 1] = t;
       any = true;
     }
     this.live = any;
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.size.needsUpdate = true;
-    this.geo.attributes.alpha.needsUpdate = true;
-    this.geo.attributes.tint.needsUpdate = true;
+    const A = this.geo.attributes;
+    A.position.needsUpdate = true; A.size.needsUpdate = true; A.alpha.needsUpdate = true; A.tint.needsUpdate = true;
+    A.extra.needsUpdate = true;
+    if (A.vel) A.vel.needsUpdate = true;
   }
 }
 
@@ -271,8 +363,10 @@ export class Effects {
     this.scene = scene;
     this.level = FX_LEVEL[quality().level] || FX_LEVEL.medium;
     const L = this.level;
-    this.sparks = new Pool(scene, L.sparks, true);
-    this.smoke = new Pool(scene, L.smoke, false);
+    // VFX: streaked sparks everywhere (cheap: same point count); billowing noise smoke on Medium / High
+    const rich = quality().level !== 'low';
+    this.sparks = new Pool(scene, L.sparks, true, FRAG, { streak: true });
+    this.smoke = new Pool(scene, L.smoke, false, rich ? SMOKE_FRAG : FRAG, { drag: 0.7, fadeIn: 0.1 });
     this.dirt = theme.ground.startsWith('#c') || theme.ground.startsWith('#b') ? DUST : GRASS;
     // debris: shards (carbon chips, endplates) and big parts (wing, wheel); one shared material
     this.debrisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0.15 });
@@ -294,7 +388,7 @@ export class Effects {
     scene.add(this.blocks);
     this.tyreWall = null; this.surfaceAt = null; this.barrierAt = null;
     this.impacts = 0;
-    this.spray = new Pool(scene, this.level.spray, false);
+    this.spray = new Pool(scene, this.level.spray, false, rich ? SMOKE_FRAG : FRAG, { drag: 0.5 });
     this.haze = this.level.haze ? new Pool(scene, 160, false, HAZE_FRAG) : null;
     this.wet = 0;
     this.time = 0;
@@ -303,7 +397,7 @@ export class Effects {
     Effects.current = this;                            // debug / test hook (the latest instance)
   }
   // Track wetness 0..1. Above 0.05 every vehicle over ~15 m/s throws spray; dust is damped.
-  setWet(k) { this.wet = Math.max(0, Math.min(1, +k || 0)); }
+  setWet(k) { this.wet = Math.max(0, Math.min(1, +k || 0)); VEHICLE_WET.value = Math.min(1, this.wet * 1.4); }
   // A contact. strength 0..1 (vn / 30). opts (optional; reuse one object): { y, band, barrier, nx, nz, vt }
   // nx, nz: normal pointing into the barrier / other car. barrier: 'concrete' | 'armco' | 'energy' | 'tyres' |
   // 'blocks' | 'car' | null ('energy' = 'safer', the steel-and-foam wall). Allocates nothing.
@@ -420,6 +514,35 @@ export class Effects {
           1.4 + Math.random(), 0.9, 5, 0, SMOKE, 0.28 * amt + 0.1);
       }
     }
+    const spd = Math.abs(c.v || 0);
+    // VFX: the floor's titanium skid blocks strike the road at high speed over kerbs and bumps and when the nose
+    // dives under heavy braking: a shower of white-hot sparks from under the car, left hanging behind it
+    if (c.kind !== 'truck' && c.kind !== 'bike' && !c.onGrass && !(c.air > 0)) {
+      const v = c.v || 0, brk = c.input?.brake || 0;
+      const p = spd < 55 ? 0 : (c.kerb ? 0.7 : brk > 0.7 ? 0.35 : 0.025) * Math.min(1, (spd - 55) / 20) * (0.4 + 0.6 * this.level.rate);
+      if (p > 0 && Math.random() < p) {
+        const n = 2 + Math.floor(Math.random() * (c.kerb ? 6 : 4));
+        for (let k = 0; k < n; k++) {
+          const at = -0.3 - Math.random() * 1.2, lat = (Math.random() - 0.5) * 0.5;
+          this.sparks.emit(c.x + fx * at + rx * lat, 0.05, c.z + fz * at + rz * lat,
+            fx * v * (0.45 + Math.random() * 0.25) + rx * (Math.random() - 0.5) * 3, 0.3 + Math.random() * 1.6, fz * v * (0.45 + Math.random() * 0.25) + rz * (Math.random() - 0.5) * 3,
+            0.12 + Math.random() * 0.22, 0.12, -0.06, 9.8, Math.random() < 0.6 ? SPARK2 : SPARK, 1);
+        }
+      }
+    }
+    // VFX: wheelspin (full throttle, rears spinning up, not locked): smoke boils off the rear tyres and rolls
+    // forward round them, thickest at low speed (a launch, a slow corner exit)
+    const thr = c.input?.throttle || 0;
+    let spin = thr > 0.7 && lock < 0.1 && spd > 1 && spd < 35 ? Math.min(1, Math.max(0, ((c.slip || 0) - 0.6) / 0.3)) : 0;
+    if (thr > 0.9 && spd > 0.3 && spd < 9 && c.kind !== 'truck') spin = Math.max(spin, 0.4 * (1 - spd / 9));   // a standing start: a little launch smoke
+    if (spin > 0.1 && !c.onGrass && Math.random() < spin * (0.5 + 0.5 * this.level.rate)) {
+      const k = 1 - spd / 35;
+      for (const s of [-1, 1]) {
+        this.smoke.emit(c.x - fx * 1.85 + rx * s * 0.82, 0.25, c.z - fz * 1.85 + rz * s * 0.82,
+          fx * c.v * 0.35 + rx * s * (0.6 + Math.random()), 0.5 + Math.random() * 0.8, fz * c.v * 0.35 + rz * s * (0.6 + Math.random()),
+          1.6 + Math.random() * 1.2, 0.8, 4 + 3 * k, -0.1, SMOKE, (0.16 + 0.22 * k) * spin);
+      }
+    }
     const dry = 1 - Math.min(1, this.wet * 1.5);
     // gravel trap: a dust plume off every wheel that hangs behind the car, and stones flicked up
     const gravel = c.onGrass && (c.surface === 'gravel' || (this.surfaceAt ? this.surfaceAt(c.idx, c.lat >= 0 ? 1 : -1) === 'gravel' : false));
@@ -533,6 +656,15 @@ export class Effects {
           0.4 + Math.random() * 0.35, bike ? 0.14 : 0.2, (bike ? 0.45 : 0.8) * (0.6 + k), 7, SPRAY, 0.1 + 0.16 * k);
       }
     }
+    // VFX: wet, humid air condenses in the rear wing's tip vortices: two thin grey threads trailing off the
+    // endplates at speed (cars only)
+    if (kind === 'car' && sp > 42 && !c.partsLost?.rearWing && Math.random() < (sp - 42) / 30 * L.rate * Math.min(1, w * 1.5)) {
+      for (const s of [-1, 1]) {
+        const x = c.x + fx * -2.66 + rx * s * 0.5, z = c.z + fz * -2.66 + rz * s * 0.5;
+        this.spray.emit(x, 1.0 + (c.airY || 0), z, fx * v * 0.82 + rx * s * 0.3, -0.1, fz * v * 0.82 + rz * s * 0.3,
+          0.45 + Math.random() * 0.2, 0.07, 0.35, 0, MIST, 0.16);
+      }
+    }
     if (Math.random() < 0.35 * k + 0.05) {
       const x = c.x + fx * (back - 0.5), z = c.z + fz * (back - 0.5);
       this.spray.emit(x + (Math.random() - 0.5) * 1.2, 0.5 + Math.random() * 0.5, z + (Math.random() - 0.5) * 1.2,
@@ -547,6 +679,7 @@ export class Effects {
     const f = this.scene.fog?.color;
     const light = f ? Math.max(0.42, Math.min(1, (f.r * 0.3 + f.g * 0.59 + f.b * 0.11) / 0.4)) : 1;   // never inky: smoke and spray scatter light
     for (const p of [this.smoke, this.haze]) if (p) p.uniforms.uLight.value = light;
+    this.smoke.uniforms.uTime.value = this.time;
     this.spray.uniforms.uLight.value = 0.7 + 0.3 * light;   // water droplets catch what light there is
     if (this.haze) this.haze.uniforms.uTime.value = this.time;
     this.sparks.update(dt); this.smoke.update(dt); this.spray.update(dt);

@@ -461,7 +461,9 @@ export function buildBikeMesh(livery) {
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
   // grime on the lower fairing, belly pan and mudguard, rising with damage and laps
   const grime = { value: 0 };
-  addGrime(m.flank, grime, 0.22, 0.55);
+  // DAMAGE VISUALS: the fairing the bike slid on is scraped through to primer (zones front, rear, left, right)
+  const dmgZ = { value: new THREE.Vector4() };
+  addGrime(m.flank, grime, 0.22, 0.55, dmgZ, [0.35, 1.0, -0.2, -0.8, 0.05, 0.22, 0.01]);
   m.vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.25, 0.6);   // main / accent / helmet, baked
 
   const root = new THREE.Group();
@@ -640,7 +642,7 @@ export function buildBikeMesh(livery) {
   root.userData = {
     kind: 'bike', roll, wheelieP, stoppieP, susp, body, arm, forkLow, rearSpin, frontSpin, forkP, steer, gripL, gripR,
     rider, pelvis, torso, helmet, shoulderL, shoulderR, eyeMark, arms, legs, thrown, tb, skin: skinMesh,
-    rearLight: lightMat, headLight: headMat, number: num, rainLight: rainMat, discMat: m.disc, blurMat: m.blur, grime,
+    rearLight: lightMat, headLight: headMat, number: num, rainLight: rainMat, discMat: m.disc, blurMat: m.blur, grime, dmgZ: dmgZ.value, zone: [0, 0, 0, 0],
     phase: (num % 7) * 0.13, _t: null, _heat: 0, _look: 0,
     camHeight: 1.22, camFwd: 0.1, camLean: 0, eye: new THREE.Vector3(), eyeValid: false,
     // springs (springs.js, sim clock): fork / shock, rider head, countersteer cue
@@ -819,6 +821,13 @@ export function updateBikeMesh(mesh, c) {
   d.rainLight.emissiveIntensity = rainPulse(t, d.phase) * 1.2;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
+  // DAMAGE VISUALS: sliding on its side scrapes that flank (a rotation about +X by + rolls the top to +Z)
+  const zn = d.zone, dmg = c.damage || 0;
+  if (fallen && dt > 0 && sp > 2 && !c.replay) { const k = d.roll.rotation.x > 0 ? 3 : 2; zn[k] = Math.min(1, zn[k] + dt * (0.25 + sp * 0.05)); }
+  if (dmg < (d._dmg0 || 0) - 0.05 && !c.replay) zn.fill(0);   // a repair / reset took the damage away
+  d._dmg0 = dmg;
+  const db = dmg * 0.35, fl = c.partsLost?.fairing ? 0.6 : 0;
+  d.dmgZ.set(Math.max(zn[0], db), Math.max(zn[1], db), Math.max(zn[2], db, fl), Math.max(zn[3], db, fl));
 
   // highside: the rider stays on for the first instant while the rear steps out
   // (a physics ragdoll rider, c.rider.mu set, is launched at once: follow it)

@@ -23,7 +23,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
-import { RAIN, rainPulse, addGrime, bake, mergeGeos, loft } from './carMesh.js';
+import { RAIN, rainPulse, addGrime, addZoneDamage, bake, mergeGeos, loft } from './carMesh.js';
 import { gearAndRpm } from './audio.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
@@ -333,9 +333,11 @@ export function buildTruckMesh(livery) {
   const G = shared(), M = sharedMats();
   const num = raceNumber(livery);
   const grime = { value: 0 };
-  const cabM = addGrime(paint(0xffffff, { map: cabTexture(livery) }), grime, 0.9, 1.5);
+  // DAMAGE VISUALS: dents + scrapes per zone (front, rear, left, right) on the cab shell and painted panels
+  const dmgZ = { value: new THREE.Vector4() }, DBOX = [1.7, 3.1, -1.0, -2.9, 0.85, 1.3, 0.07];
+  const cabM = addGrime(paint(0xffffff, { map: cabTexture(livery) }), grime, 0.9, 1.5, dmgZ, DBOX);
   const main = mat(livery.main), accent = mat(livery.accent), helmetM = mat(livery.helmet), suit = mat(livery.main);
-  const vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.25, 0.95);   // per truck (grime)
+  const vpaint = addGrime(paint(0xffffff, { vertexColors: true }), grime, 0.25, 0.95, dmgZ, DBOX);   // per truck (grime)
   const C = (h) => new THREE.Color(h);
   const vmap = new Map([
     [main, [vpaint, C(livery.main)]], [accent, [vpaint, C(livery.accent)]], [helmetM, [vpaint, C(livery.helmet)]],
@@ -477,6 +479,7 @@ export function buildTruckMesh(livery) {
   d.steeringWheel = sw;
   d.eyeMark = eyeMark;
   d.number = num; d.numMat = decal; d.grime = grime;
+  d.dmgZ = dmgZ.value; d.zone = [0, 0, 0, 0]; d._imp = null;
   d.phase = (num % 7) * 0.13;
   d.pose = { roll: 0, pitch: 0, steer: 0 };   // what the mesh shows (replays can record and set this)
   d.cab = { r: 0, p: 0, rv: 0, pv: 0, t: undefined };   // cab-on-chassis lag spring state
@@ -516,6 +519,18 @@ export function updateTruckMesh(mesh, c) {
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
   const lost = Array.isArray(c.partsLost) ? c.partsLost.length : 0;   // panels are baked: lost parts read as dirt/scuffs
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09 + lost * 0.08, 0, 0.85);
+  // DAMAGE VISUALS: each new hit dents its zone (impact.js parts: nose, rear, sideL, sideR); lost panels show
+  const imp = c.impact, z = d.zone, dm = c.damage || 0;
+  if (imp && imp !== d._imp && !c.replay) {
+    const part = imp.part === 'sideL' ? 'sidepodL' : imp.part === 'sideR' ? 'sidepodR' : imp.part;
+    const ch = Math.cos(c.h), sh = Math.sin(c.h), dx = (imp.x ?? c.x) - c.x, dz = (imp.z ?? c.z) - c.z;
+    addZoneDamage(z, part, dx * ch + dz * sh, -dx * sh + dz * ch, imp.sev ?? imp.strength ?? 0);
+  }
+  d._imp = imp || null;
+  if (dm < (d._dmg0 || 0) - 0.05 && !c.replay) z.fill(0);   // a repair / reset took the damage away
+  d._dmg0 = dm;
+  const pl = c.partsLost && !Array.isArray(c.partsLost) ? c.partsLost : {}, base = dm * 0.3;
+  d.dmgZ.set(Math.max(z[0], base, pl.bumper ? 0.7 : 0), Math.max(z[1], base), Math.max(z[2], base, pl.panelL ? 0.8 : 0), Math.max(z[3], base, pl.panelR ? 0.8 : 0));
   poseTyres(mesh, c, THREE);   // TYRES: a punctured tyre squashes, shreds and runs on the rim
 }
 

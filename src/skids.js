@@ -1,4 +1,4 @@
-// Skid marks: dark, semi-transparent strips laid under the rear tyres while a car locks up, slides or is
+// Skid marks: dark, semi-transparent strips laid under the tyres while a car locks up (fronts), slides (rears) or is
 // spun by an item, and under a fallen bike as it scrapes along. One ring-buffer mesh of quads (one draw
 // call); the oldest marks are overwritten. Marks fade out slowly in the shader (no per-frame CPU work).
 // No DOM use, so it can be imported in Node.
@@ -57,7 +57,7 @@ export function createSkids(scene, max = 4000) {
   scene.add(mesh);
 
   let head = 0, lo = Infinity, hiQ = -1;
-  const last = new WeakMap();     // car -> [{x, z} | null per wheel]
+  const last = new WeakMap();     // car -> [front points | null, rear points | null]
   const Y = 0.045;
 
   function quad(ax, az, bx, bz, w, str) {
@@ -74,37 +74,54 @@ export function createSkids(scene, max = 4000) {
     head = (head + 1) % max;
   }
 
-  // How hard this car is marking the road, 0..1 (0 = no marks).
-  function strength(c) {
-    if (!c || c.air > 0 || c.onGrass) return 0;
+  // How hard this car is marking the road, 0..1 (0 = no marks), per axle: [front, rear].
+  // VFX: a lock-up marks the axle that locks (the fronts on a car under braking), a slide marks the rears, and
+  // full throttle with the rears spinning (c.slip high, not locked) lays two black launch / exit stripes.
+  const AX = [0, 0];
+  function strengths(c) {
+    AX[0] = 0; AX[1] = 0;
+    if (!c || c.air > 0 || c.onGrass) return AX;
     const sp = Math.hypot(c.v || 0, c.vy || 0);
-    if (sp < 3) return 0;
-    if (c.kind === 'bike' && c.fallen > 0) return 0.75;
-    let s = Math.max(c.lockup || 0, Math.min(1, (Math.abs(c.slipAngle || 0) - 0.09) / 0.14));
-    if (c.fx && (c.fx.spin > 0 || c.fx.slick > 0)) s = Math.max(s, 0.9);
-    return s > 0.18 ? Math.min(1, 0.35 + s * 0.65) : 0;
+    if (sp < 3) return AX;
+    if (c.kind === 'bike' && c.fallen > 0) { AX[1] = 0.75; return AX; }
+    const lock = c.lockup || 0;
+    let rear = Math.min(1, (Math.abs(c.slipAngle || 0) - 0.09) / 0.14);
+    const thr = c.input?.throttle || 0;
+    if (thr > 0.7 && lock < 0.1 && sp < 40) rear = Math.max(rear, ((c.slip || 0) - 0.6) / 0.3);
+    let front = lock;
+    if (c.kind === 'bike') { rear = Math.max(rear, lock); front = 0; }   // one line: the bike marks with the rear
+    if (c.fx && (c.fx.spin > 0 || c.fx.slick > 0)) { rear = Math.max(rear, 0.9); front = Math.max(front, 0.6); }
+    AX[0] = front > 0.18 ? Math.min(1, 0.35 + front * 0.65) : 0;
+    AX[1] = rear > 0.18 ? Math.min(1, 0.35 + rear * 0.65) : 0;
+    return AX;
   }
+  function strength(c) { const a = strengths(c); return Math.max(a[0], a[1]); }
 
   // Call once per car per frame (or per physics step).
   function add(c, dt) {
     void dt;
-    const s = strength(c);
+    const S = strengths(c);
     let prev = last.get(c);
-    if (!s) { if (prev) last.set(c, null); return; }
-    const bike = c.kind === 'bike';
+    if (!prev) { prev = [null, null]; last.set(c, prev); }
+    if (!S[0] && !S[1]) { prev[0] = prev[1] = null; return; }
+    const bike = c.kind === 'bike', truck = c.kind === 'truck';   // TRUCK: axles ~1.85 m out, tyres ~1.1 m either side
     const ch = Math.cos(c.h), sh = Math.sin(c.h);
-    // rear contact patches: car rear axle 1.8 m behind the middle, tyres 0.8 m either side; bike one line
-    const truck = c.kind === 'truck';   // TRUCK: rear axle 1.85 m back, tyres ~1.08 m either side
-    const back = bike ? (c.fallen > 0 ? 0 : 0.7) : truck ? 1.85 : 1.8;
-    const wheels = bike ? [0] : truck ? [-1.08, 1.08] : [-0.8, 0.8];
-    const w = bike ? (c.fallen > 0 ? 0.35 : 0.16) : truck ? 0.38 : 0.36;
-    const pts = wheels.map((l) => ({ x: c.x - ch * back - sh * l, z: c.z - sh * back + ch * l }));
-    if (!prev) { last.set(c, pts); return; }
-    const d = Math.hypot(pts[0].x - prev[0].x, pts[0].z - prev[0].z);
-    if (d < MIN_STEP) return;
-    if (d > 6) { last.set(c, pts); return; }        // a reset or teleport: start a fresh mark
-    pts.forEach((p, i) => quad(prev[i].x, prev[i].z, p.x, p.z, w, s));
-    last.set(c, pts);
+    for (let a = 0; a < 2; a++) {
+      const s = S[a];
+      if (!s) { prev[a] = null; continue; }
+      // contact patches: car axles 1.8 m either side of the middle, tyres ~0.8 m out; bike one line
+      const back = a === 0 ? -(truck ? 1.85 : 1.8) : bike ? (c.fallen > 0 ? 0 : 0.7) : truck ? 1.85 : 1.8;
+      const wheels = bike ? [0] : truck ? [-1.08, 1.08] : a === 0 ? [-0.85, 0.85] : [-0.8, 0.8];
+      const w = bike ? (c.fallen > 0 ? 0.35 : 0.16) : truck ? 0.38 : a === 0 ? 0.28 : 0.36;
+      const pts = wheels.map((l) => ({ x: c.x - ch * back - sh * l, z: c.z - sh * back + ch * l }));
+      const pv = prev[a];
+      if (!pv) { prev[a] = pts; continue; }
+      const d = Math.hypot(pts[0].x - pv[0].x, pts[0].z - pv[0].z);
+      if (d < MIN_STEP) continue;
+      if (d > 6) { prev[a] = pts; continue; }       // a reset or teleport: start a fresh mark
+      pts.forEach((p, i) => quad(pv[i].x, pv[i].z, p.x, p.z, w, s));
+      prev[a] = pts;
+    }
   }
 
   // Call once per frame: uploads the new quads and moves the fade clock.
@@ -127,5 +144,5 @@ export function createSkids(scene, max = 4000) {
     lo = Infinity; hiQ = -1; head = 0;
   }
 
-  return { add, update, clear, mesh };
+  return { add, update, clear, mesh, strength };
 }
