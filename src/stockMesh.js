@@ -20,7 +20,9 @@
 //
 // userData used elsewhere: kind 'stock', wheels [{pivot, spin, front}] (FR, FL, RR, RL), sprung, motion
 // (BodyMotion), rearLight / rainLight (materials), parts { spoiler, splitter } (Groups, hidden when lost),
-// eyeMark (driver's eyes; stockEye(mesh, out) gives its world position), number / numMat, grime, dmgZ.
+// eyeMark (driver's eyes; stockEye(mesh, out) gives its world position), number / numMat, grime, dmgZ, glow
+// (headlight / tail / rain light glows, Medium / High), disp (steering-wheel gear + rev display, Medium / High),
+// wheels[k].wear (tyre wear material, Medium / High). Shared close-up detail comes from vehicleDetail.js.
 import * as THREE from '../vendor/three.module.js';
 import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
@@ -28,6 +30,8 @@ import { quality, detail } from './quality.js';
 import { BodyMotion } from './springs.js';
 import { setLightProfile } from './lights.js';
 import { RAIN, rainPulse, addGrime, addZoneDamage, bake, loft } from './carMesh.js';
+import { makeGlow, setGlow, displayTexture, setDisplay, tyreWearMaterial, poseTyreWear, TYRE_MARK } from './vehicleDetail.js';
+import { gearAndRpm } from './audio.js';
 
 // night lights / wet reflections: where a stock car carries its lamps
 setLightProfile('stock', { front: 2.65, rear: -2.52, rearY: 0.85, spread: 0.62, head: 1, tail: 0.9 });
@@ -345,6 +349,22 @@ function noseTexture() {
   NOSE_TEX = tex(c);
   return NOSE_TEX;
 }
+// Emissive mask for the nose sticker: only the three lamp dots of each printed headlight light up after dark.
+let NOSE_GLOW = null;
+function noseGlowTexture() {
+  if (!hasDoc()) return null;
+  if (NOSE_GLOW) return NOSE_GLOW;
+  const [c, x] = canvas(512, 128);
+  x.fillStyle = '#000'; x.fillRect(0, 0, 512, 128);
+  for (const s of [-1, 1]) {
+    x.save(); x.translate(256 + s * 178, 52); x.scale(s, 1);
+    x.fillStyle = '#3a3a3a'; x.beginPath(); x.moveTo(-50, -14); x.lineTo(44, -19); x.lineTo(60, -6); x.lineTo(54, 16); x.lineTo(-46, 15); x.closePath(); x.fill();
+    x.fillStyle = '#fff'; for (const px of [-28, 0, 28]) { x.beginPath(); x.arc(px, 0, 9, 0, Math.PI * 2); x.fill(); }
+    x.restore();
+  }
+  NOSE_GLOW = tex(c);
+  return NOSE_GLOW;
+}
 function tailTexture() {
   if (!hasDoc()) return null;
   if (TAIL_TEX) return TAIL_TEX;
@@ -378,14 +398,23 @@ function netTexture() {
   NET_TEX = tex(c);
   return NET_TEX;
 }
-// Wheel face: sidewall with plain lettering, a dark five-window rim and a single centre nut.
+// Wheel face: sidewall with lettering, a compound band and small moulded markings (compound, size, rotation
+// arrows, wear-indicator marks), a dark five-window rim and a single centre nut. Drawn at 512 px (close-ups).
 let WHEEL_TEX = null;
 function wheelTexture() {
   if (!hasDoc()) return null;
   if (WHEEL_TEX) return WHEEL_TEX;
-  const [c, x] = canvas(256, 256), C = 128, k = 128 / R;
+  const [c, x] = canvas(512, 512), C = 128, k = 128 / R;
+  x.scale(2, 2);                                       // drawn in 256 units at twice the resolution
   x.fillStyle = '#131313'; x.beginPath(); x.arc(C, C, 128, 0, Math.PI * 2); x.fill();
+  // moulded sidewall: a faint radial sheen and fine concentric rings
+  const sg = x.createRadialGradient(C, C, 0.25 * k, C, C, 128);
+  sg.addColorStop(0, '#0d0d0d'); sg.addColorStop(0.5, '#191919'); sg.addColorStop(1, '#0e0e0e');
+  x.fillStyle = sg; x.beginPath(); x.arc(C, C, 128, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,0.035)'; x.lineWidth = 0.5;
+  for (let r = 0.25 * k; r < 127; r += 1.5) { x.beginPath(); x.arc(C, C, r, 0, Math.PI * 2); x.stroke(); }
   x.strokeStyle = '#212121'; x.lineWidth = 3; x.beginPath(); x.arc(C, C, 0.33 * k, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = '#e9e7df'; x.lineWidth = 3; x.beginPath(); x.arc(C, C, 0.268 * k, 0, Math.PI * 2); x.stroke();   // compound band
   x.fillStyle = '#e9e7df'; x.font = 'bold 15px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   for (const a0 of [0, Math.PI]) {
     const word = 'RACE SLICK';
@@ -393,6 +422,24 @@ function wheelTexture() {
       const a = a0 - 0.6 + i * 0.13;
       x.save(); x.translate(C + Math.cos(a) * 0.3 * k, C + Math.sin(a) * 0.3 * k); x.rotate(a + Math.PI / 2); x.fillText(word[i], 0, 0); x.restore();
     }
+  }
+  // small markings between the words (generic: compound, size, rotation arrows, wear-indicator triangles)
+  const ring = (text, a0, r, size, col, step) => {
+    x.fillStyle = col; x.font = `bold ${size}px sans-serif`;
+    for (let i = 0; i < text.length; i++) {
+      const a = a0 - ((text.length - 1) * step) / 2 + i * step;
+      x.save(); x.translate(C + Math.cos(a) * r, C + Math.sin(a) * r); x.rotate(a + Math.PI / 2); x.fillText(text[i], 0, 0); x.restore();
+    }
+  };
+  for (const a0 of [Math.PI / 2, -Math.PI / 2]) {
+    ring('OVAL  D2  DRY', a0, 0.3 * k, 7, '#a9a9a9', 0.07);
+    ring('280/660 R15', a0, 0.342 * k, 5.5, '#6e6e6e', 0.055);
+    ring('\u25B6', a0 - 0.7, 0.3 * k, 7, '#e9e7df', 0); ring('\u25B6', a0 + 0.7, 0.3 * k, 7, '#e9e7df', 0);
+  }
+  for (let i = 0; i < 6; i++) {                        // tread-wear indicator marks near the shoulder
+    const a = (i / 6) * Math.PI * 2 + 0.26;
+    x.save(); x.translate(C + Math.cos(a) * 0.35 * k, C + Math.sin(a) * 0.35 * k); x.rotate(a + Math.PI / 2);
+    x.fillStyle = '#2a2a2a'; x.beginPath(); x.moveTo(-2.2, 1.5); x.lineTo(2.2, 1.5); x.lineTo(0, -1.5); x.closePath(); x.fill(); x.restore();
   }
   const g = x.createRadialGradient(C, C, 0.03 * k, C, C, 0.24 * k);
   g.addColorStop(0, '#5b6068'); g.addColorStop(0.7, '#2c2f34'); g.addColorStop(1, '#4a4e55');
@@ -482,6 +529,9 @@ function shared(lvl) {
   G.wheelHub = new THREE.CylinderGeometry(0.045, 0.045, 0.06, 8).rotateZ(Math.PI / 2);
   G.wheelSpoke = boxAt(-0.01, -0.17, -0.018, 0.01, 0.0, 0.018);
   G.glove = new THREE.SphereGeometry(0.042, 7, 5);
+  // steering-wheel display on the hub, facing the driver (-X): a bezel and the screen (2:1, like the atlas cell)
+  G.screenBezel = boxAt(-0.012, -0.034, -0.066, 0.012, 0.034, 0.066);
+  G.screen = new THREE.PlaneGeometry(0.11, 0.055).rotateY(-Math.PI / 2);
   // tyres: tread with rounded shoulders; faces carry the canvas
   const lathe = (w) => {
     const hw = w / 2;
@@ -511,7 +561,12 @@ function sharedMats() {
     visor: shiny(mat(0x0b1116, 0.05, 0.6)), rotor: mat(0x3b3d40, 0.55, 0.7),
   };
   const sticker = (map, extra = {}) => paint(0xffffff, { map, transparent: true, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra });
-  M.decals = sticker(decalTexture()); M.nose = sticker(noseTexture()); M.tail = sticker(tailTexture());
+  M.decals = sticker(decalTexture()); M.tail = sticker(tailTexture());
+  // the nose sticker's printed headlights come up after dark (emissive mask; shared, updateStockMesh sets it)
+  const noseGlow = noseGlowTexture();
+  M.nose = sticker(noseTexture(), noseGlow ? { emissive: 0xfff1dc, emissiveMap: noseGlow, emissiveIntensity: 0 } : {});
+  // the steering-wheel screen without a canvas (Node): a plain dark face, so the scene graph is the same
+  M.screen = mat(0x050607, 0.1, 0.3);
   M.net = new THREE.MeshStandardMaterial({ color: 0xffffff, map: netTexture(), transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
   if (!M.net.map) { M.net.opacity = 0.35; }
   M.liner = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.85, metalness: 0.05, side: THREE.BackSide, alphaMap: windowTexture(512, false), alphaTest: 0.5 });
@@ -587,6 +642,11 @@ export function buildStockMesh(livery) {
   add(g, G.ledBar, lightMat, X0 - 0.012, 0.93, 0);
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
   add(g, G.rainLamp, rainMat, X0 - 0.01, 0.52, 0);
+  // soft glows (Medium / High; one Points draw call, hidden on Low): the printed headlights, the taillight
+  // stickers (brighter on the brakes) and the rain light
+  const glow = makeGlow([[X1 + 0.02, 0.38, 0.54, 1, 0, 0, 0.5], [X1 + 0.02, 0.38, -0.54, 1, 0, 0, 0.5],
+    [X0 - 0.03, 0.79, 0.545, -1, 0, 0, 0.5], [X0 - 0.03, 0.79, -0.545, -1, 0, 0, 0.5], [X0 - 0.03, 0.52, 0, -1, 0, 0, 0.45]]);
+  g.add(glow);
   // ---- trim (not on Low) ----
   if (Lq.trim) {
     add(g, G.mirror, M.black, 0.42, 1.0, -0.9);
@@ -613,11 +673,19 @@ export function buildStockMesh(livery) {
   add(helmet, G.helmet, helmetM);
   add(helmet, G.visor, M.visor);
   add(helmet, G.hStripe, accent);
-  const swT = new THREE.Group(); swT.position.set(0.08, 0.9, DRV_Z); swT.rotation.z = -0.45;   // low and forward: the cockpit view looks over it g.add(swT);
+  // low and forward: the cockpit view looks over it
+  const swT = new THREE.Group(); swT.position.set(0.08, 0.9, DRV_Z); swT.rotation.z = -0.45; g.add(swT);
   const sw = new THREE.Group(); swT.add(sw);
   add(sw, G.wheelRim, M.black);
+  let dispTex = null;
   if (Lq.interior) {
     add(sw, G.wheelHub, M.dark);
+    // live display (gear + rev lights, Medium / High): a per-car window into the shared atlas (vehicleDetail.js)
+    dispTex = displayTexture();
+    const screenMat = dispTex ? shiny(new THREE.MeshStandardMaterial({ color: 0x000000, map: dispTex, emissive: 0xffffff, emissiveMap: dispTex,
+      emissiveIntensity: 1.15, roughness: 0.08, metalness: 0.3 }), 0.5) : M.screen;
+    add(sw, G.screenBezel, M.black, -0.03, 0.06, 0);
+    add(sw, G.screen, screenMat, -0.043, 0.06, 0);
     for (const a of [0, 2.1, -2.1]) add(sw, G.wheelSpoke, M.dark).rotation.x = a;
     for (const s of [-1, 1]) {
       add(sw, G.glove, M.black, -0.02, 0.02, s * 0.175);
@@ -636,8 +704,15 @@ export function buildStockMesh(livery) {
     const outer = add(spin, G.face, M.face, 0, 0, s * 0.125); if (s < 0) outer.rotation.y = Math.PI;
     if (Lq.trim) { add(spin, G.hub, M.metal, 0, 0, s * 0.12).scale.z = s; add(pivot, G.rotor, M.rotor, 0, 0, -s * 0.02); }
     bake(spin, vmap);
-    bake(pivot, vmap, true);
-    wheels.push({ pivot, spin, front });
+    // Medium / High: the pivot's matte parts (tyre, brake rotor) bake into the tyre wear material in place of
+    // the shared matte one, so the draw calls stay the same; only the tyre (TYRE_MARK) gets the tread shader
+    let wear = null, vm = vmap;
+    if (lvl !== 'low') {
+      wear = tyreWearMaterial(R, 0.15, 0);
+      vm = new Map(vmap); vm.set(M.tyre, [wear, TYRE_MARK]); vm.set(M.rotor, [wear, new THREE.Color(0x3b3d40)]);
+    }
+    bake(pivot, vm, true);
+    wheels.push({ pivot, spin, front, wear });
   };
   wheel(XF, TRACK, true); wheel(XF, -TRACK, true);
   wheel(XR, TRACK, false); wheel(XR, -TRACK, false);
@@ -654,7 +729,8 @@ export function buildStockMesh(livery) {
   d.wheels = wheels;
   d.sprung = sprung; d.body = g;
   d.parts = { spoiler, splitter }; d.lost = { spoiler: false, splitter: false };
-  d.rearLight = lightMat; d.rainLight = rainMat;
+  d.rearLight = lightMat; d.rainLight = rainMat; d.glow = glow; d.headMat = M.nose;
+  d.disp = dispTex;
   d.steeringWheel = sw; d.helmet = helmet; d.helmetBase = helmet.position.clone();
   d.eyeMark = eyeMark;
   d.number = num; d.numMat = numM; d.grime = grime;
@@ -690,7 +766,8 @@ export function updateStockMesh(mesh, c) {
     w.spin.rotation.z = -(c.wheelRot || 0);
   }
   d.steeringWheel.rotation.x = clamp((c.steer || 0) * 7, -2.4, 2.4);
-  d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 ? 3.5 : 0.5;
+  const braking = (c.input?.brake || 0) > 0.1;
+  d.rearLight.emissiveIntensity = braking ? 3.5 : 0.5;
 
   // ---- body on its springs (sim clock; a replay seek or reset settles them) ----
   const t = c.t || 0, mo = d.motion;
@@ -731,6 +808,20 @@ export function updateStockMesh(mesh, c) {
   d.rainLight.emissiveIntensity = rainPulse(t, d.phase) * 1.1;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.4;
+  // headlights (the printed lamps) come up after dark and in the rain; glows on Medium / High
+  const head = clamp(RAIN.night * 1.5 + (RAIN.on ? 0.45 : 0), 0, 1), rp = rainPulse(t, d.phase);
+  d.headMat.emissiveIntensity = 2.2 * head;
+  const gl = d.glow;
+  gl.visible = quality().level !== 'low' && (head > 0.02 || braking || RAIN.on);
+  if (gl.visible) {
+    const hk = head * 1.1, tk = braking ? 0.8 + 0.5 * RAIN.night : 0.22 * RAIN.night, rk = rp * 0.5;
+    setGlow(gl, 0, hk, hk * 0.93, hk * 0.8); setGlow(gl, 1, hk, hk * 0.93, hk * 0.8);
+    setGlow(gl, 2, tk, tk * 0.07, tk * 0.03); setGlow(gl, 3, tk, tk * 0.07, tk * 0.03); setGlow(gl, 4, rk, rk * 0.06, rk * 0.03);
+  }
+  // steering-wheel display: gear and rev lights (the V8 pulls from ~1,800 to 9,200 rpm)
+  if (d.disp) { const gr = gearAndRpm(v, 'stock'); setDisplay(d.disp, v < -0.3 ? -1 : sp < 0.3 ? 0 : gr.gear, (gr.rpm - 4000) / 5200); }
+  // tyre wear, heat and flat spots on the tread (Medium / High)
+  for (let k = 0; k < 4; k++) if (d.wheels[k].wear) poseTyreWear(d.wheels[k].wear, c.tyres, k ^ 1, c.wheelRot || 0, sp);
   const nLost = (pl.rearWing ? 1 : 0) + (pl.bumper ? 1 : 0) + (pl.panelL ? 1 : 0) + (pl.panelR ? 1 : 0);
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09 + nLost * 0.06, 0, 0.85);
   // DAMAGE VISUALS: each new hit crumples its zone (impact.js parts: nose, rear, sideL, sideR, wheel corners)
