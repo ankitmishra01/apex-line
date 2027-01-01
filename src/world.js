@@ -12,9 +12,9 @@ import { detail } from './quality.js';
 import { GRID_SLOTS, gridSlot } from './grid.js';
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
-function palmFronds() {
+function palmFronds(SEG = 6) {   // PERF: SEG segments along each frond (3 on Low)
   const pos = [], idx = [];
-  const F = 9, SEG = 6;
+  const F = 9;
   for (let f = 0; f < F; f++) {
     const a = (f / F) * Math.PI * 2 + (f % 2) * 0.2, ca = Math.cos(a), sa = Math.sin(a);
     const len = 4.2 + (f % 3) * 0.5, lift = 0.9 - (f % 2) * 0.5;
@@ -1284,7 +1284,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6);
   let leafGeo, leafY;
   if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
-  else if (tr.kind === 'palm') { leafGeo = palmFronds(); leafY = trunkH; }
+  else if (tr.kind === 'palm') { leafGeo = palmFronds(lo ? 3 : 6); leafY = trunkH; }   // PERF: half the frond triangles on Low
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
   else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
   else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
