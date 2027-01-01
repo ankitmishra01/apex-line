@@ -985,7 +985,7 @@ export class Commentary {
       return;
     }
     this.candT += dt;
-    if (this.candT < 0.6 || sameOrder(raw, this.order)) return;
+    if (this.candT < 0.4 || sameOrder(raw, this.order)) return;
     // a confirmed change (rare): allocation is fine from here on
     const old = this.order; this.order = raw.slice();
     const moves = [];
@@ -1364,7 +1364,9 @@ export class Commentary {
   _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false } = {}) {
     if (!this.enabled) return;
     const list = B[bank]; if (!list) return;
-    if (pri >= 8 && !isFollow) ttl = Math.max(ttl, 8);
+    // REALTIME: race news is said within a couple of seconds of the event or not at all;
+    // a pit stop or the weather lasts a while, so those keep their own window
+    if (!isFollow && !/^(pit|rain|dry|clear|dust|ash|storm|intro|lights|weather|final|lap|winner|podium|you_result|finish)/.test(bank)) ttl = Math.min(ttl, pri >= 8 ? 2.5 : pri >= 5 ? 2 : 3);
     if (isFollow || bank === 'ack') pri = Math.min(pri, bank === 'ack' ? 5 : 7);   // replies never count as big news; banter gives way to any news   // replies and banter never count as big news   // big news waits for a gap in the chat rather than being lost
     const speaker = bank.startsWith('c_') ? 'colour' : 'lead';
     const c = this.circuit || {};
@@ -1422,7 +1424,7 @@ export class Commentary {
     for (let k = 0; k < this.queue.length; k++) {
       const x = this.queue[k];
       if (x.at > now) continue;
-      const r = x.isFollow ? Math.min(x.pri + 0.5, 7.9) : x.pri;   // a reply never holds up big news
+      const r = x.isFollow ? Math.min(x.pri + 0.5, 5.9) : x.pri;   // REALTIME: a reply never holds up race news
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
@@ -1432,7 +1434,10 @@ export class Commentary {
     const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession: take a breath
     const gapNeeded = q.pri >= 8 || q.isFollow ? 0 : (q.pri >= 5 ? 0.4 : 3) + (busy ? 2.5 : 0);
     if (now < this.nextFree + gapNeeded) {
-      if (!(q.pri >= 8 && q.pri > this.lastPri && now - this.lastSaidT >= 1.3)) return;
+      // REALTIME: news cuts in over chatter or a reply at once, and big news over lesser news
+      const cut = (q.pri >= 6 && (this.lastPri < 6 || this.log[this.log.length - 1]?.reply) && now - this.lastSaidT >= 1.2)
+        || (q.pri >= 8 && q.pri > this.lastPri && now - this.lastSaidT >= 1.2);
+      if (!cut) return;
     }
     this.queue.splice(this.queue.indexOf(q), 1);
     // a reply that did not get in straight away is out of context now
@@ -1462,7 +1467,7 @@ export class Commentary {
     this.nextFree = now + dur + 0.6;
     const line = {
       t: +this.raceT.toFixed(2), talkT: +now.toFixed(2), speaker: q.speaker, name: CREW[q.speaker].name,
-      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2), mood, heat, reply: !!q.isFollow, pre: hum.used[0] && q.text.startsWith(hum.used[0]) ? hum.used[0] : null,
+      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2), late: +(now - q.at).toFixed(2), mood, heat, reply: !!q.isFollow, pre: hum.used[0] && q.text.startsWith(hum.used[0]) ? hum.used[0] : null,
       lap: Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1)),
     };
     this.log.push(line);
@@ -1612,7 +1617,7 @@ export class CommentaryUI {
   _speak(line) {
     const s = this.synth;
     // keep the queue short: big news cuts off chatter; chatter is skipped if the booth is busy
-    if ((s.speaking || s.pending) && line.pri >= 8 && (this.curPri ?? 0) < 8) s.cancel();
+    if ((s.speaking || s.pending) && !line.reply && line.pri >= 6 && (this.curPri ?? 0) < line.pri) s.cancel();   // REALTIME
     else if ((s.speaking || s.pending) && line.pri < 6 && !line.reply) return;   // a reply is part of the conversation: it waits its turn
     if (!this.voices) this._pickVoices();
     // the shouted reaction ("OH MY WORD!") goes out hotter than the sentence after it

@@ -105,6 +105,10 @@ function checks(label, r, want) {
   console.log(`  ${label}: ${log.length} lines; banks: ${[...banks].join(' ')}`);
   check(r.countdownLines <= 1 && (!log[0] || /intro/.test(log[0].bank)), `${label}: only the intro before the lights (${r.countdownLines})`);
   check(has('lights'), `${label}: lights out is called`);
+  // REALTIME: race news is spoken within 2.5 s of the moment it happened
+  const news = log.filter((l) => !l.reply && l.pri >= 5 && !/^(pit|rain|dry|clear|dust|ash|storm|intro|lights|weather|final|lap|winner|podium|you_result|finish)/.test(l.bank));
+  const worst = news.reduce((m, l) => Math.max(m, l.late ?? 0), 0);
+  check(worst <= 2.5, `${label}: race news is live, said at most ${worst.toFixed(2)} s after it happened (${news.length} calls)`);
   check(has('start_hold', 'start_steal', 'start_player_up', 'start_player_down', 'start_player_same'), `${label}: the getaway is called`);
   if (want.pass) check(has('pass', 'pass_again', 'pass_trouble', 'player_pass', 'player_pass_multi', 'player_passed'), `${label}: an overtake is called`);
   if (want.lead) check(has('lead_change', 'player_lead', 'player_lost_lead', 'start_steal'), `${label}: a lead change is called`);
