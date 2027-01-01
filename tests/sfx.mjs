@@ -93,6 +93,11 @@ const world = { userData: { standZones: [{ type: 'stand', s0: 80, s1: 200, d: 25
   check(sfx.sqH.gain.value > 0, 'squeal: 2-3 kHz partial above x ≈ 1.1');
   check(eng.tc === true, 'throttle + rear past its peak at exit speed: traction-control stutter flag');
   player.slipAngle = 0;
+  // understeer: the fronts past their peak scrub at a lower pitch than the rear's squeal
+  const rearPitch = sfx.sq1.frequency.value;
+  player.frontSlip = 1.3; sfx.update(cars, player, 'chase', 1 / 60);
+  check(sfx.sqN.gain.value > 0 && sfx.sq1.frequency.value < rearPitch * 0.8, `understeer scrub: audible, lower pitch (${sfx.sq1.frequency.value.toFixed(0)} Hz vs ${rearPitch.toFixed(0)} Hz)`);
+  player.frontSlip = 0;
   // kerb
   player.kerb = true; sfx.update(cars, player, 'chase', 1 / 60);
   check(sfx.kerbG.gain.value > 0 && near(sfx.kerbO.frequency.value, kerbHz(50), 1e-6), `kerb: rumble at ${sfx.kerbO.frequency.value.toFixed(1)} Hz`);
