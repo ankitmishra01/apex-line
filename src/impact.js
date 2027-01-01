@@ -78,6 +78,15 @@ export const IMPACT_CLASS = {
     tripV: 7,                  // lateral speed into a trip (kerb, barrier foot, another truck's wheel) that rolls it
     ssf: 1.0,                  // static stability factor t / 2h: rolls only when tripped, never in steady cornering
   },
+  // STOCK: a fendered stock car is built to rub. Nose hits crumple the front bumper cover, a rear hit can take the
+  // spoiler off (partsLost.rearWing), side hits fold a door panel (panelL / panelR); corner hits bend a wheel.
+  stock: {
+    kind: 'stock', e: 0.2, mu: 0.35, yawCap: 5,
+    parts: { bumper: 16, spoiler: 18, panel: 13 },
+    bend: 14,
+    kick: 0.4, head: 0.5,
+    tapSpin: { v0: 4, lat: 0.3, t0: 0.25, tk: 0.06 },   // the bump on the rear quarter: still turns it round
+  },
 };
 export const classOf = (c) => IMPACT_CLASS[c && c.kind] || IMPACT_CLASS.car;
 
@@ -172,6 +181,7 @@ export function partOf(kind, f, l, nf, nl) {
   if (kind === 'bike') return f > 0.4 ? 'front' : f < -0.4 ? 'rear' : 'side';
   if (kind === 'truck') return Math.abs(nf) > 0.7 ? (nf < 0 ? 'nose' : 'rear') : (l > 0 ? 'sideR' : 'sideL');
   const right = l > 0;
+  if (kind === 'stock' && f >= -1.2 && f <= 1.2) return right ? 'sideR' : 'sideL';   // STOCK: door panels
   if (f > 1.2) return Math.abs(nf) >= 0.7 || Math.abs(l) < 0.5 ? 'nose' : right ? 'wheelFR' : 'wheelFL';
   if (f < -1.2) return Math.abs(nf) >= 0.7 || Math.abs(l) < 0.5 ? 'rear' : right ? 'wheelRR' : 'wheelRL';
   return right ? 'sidepodR' : 'sidepodL';
@@ -192,6 +202,12 @@ export function breakParts(c, cls, part, vn, crash = false) {
   } else if (cls.kind === 'bike') {
     if (crash || vn >= P.fairing) brk('fairing', crash ? 0 : P.fairing);
     if (part === 'front') brk('fork', P.fork);   // DAMAGE
+  } else if (cls.kind === 'stock') {   // STOCK
+    if (part === 'nose') brk('bumper', P.bumper);
+    else if (part === 'wheelFL' || part === 'wheelFR') brk('bumper', P.bumper + 4);
+    else if (part === 'rear' || part === 'wheelRL' || part === 'wheelRR') brk('rearWing', part === 'rear' ? P.spoiler : P.spoiler + 6);
+    else if (part === 'sideL') brk('panelL', P.panel);
+    else if (part === 'sideR') brk('panelR', P.panel);
   } else if (cls.kind === 'truck') {
     if (part === 'nose') brk('bumper', P.bumper);
     else if (part === 'sideL') brk('panelL', P.panel);
@@ -204,7 +220,7 @@ export function breakParts(c, cls, part, vn, crash = false) {
 const CORNER = { wheelFR: 0, wheelFL: 1, wheelRR: 2, wheelRL: 3 };
 export function bendWheel(c, cls, part, vn) {
   const k = CORNER[part];
-  if (cls.kind !== 'car' || k === undefined || !(vn >= cls.bend)) return false;
+  if (!cls.bend || k === undefined || !(vn >= cls.bend)) return false;   // car and STOCK
   const wd = Array.isArray(c.wheelDamage) ? c.wheelDamage : (c.wheelDamage = [0, 0, 0, 0]);
   const b = clamp(((vn - cls.bend) / 12) * 0.65 + 0.35, 0, 1);
   if (b <= wd[k]) return false;
@@ -231,7 +247,7 @@ export function partEffects(c) {
     if (k < 2) fx.front += 0.06 * b; else fx.rear += 0.06 * b;
   }
   if (L.fork) { fx.pull += 0.006 * (c.pullDir || 1); fx.front += 0.08; fx.drag += 0.08; fx.wobble += 0.003; }
-  if (L.rearWing) { fx.rear += 0.12; fx.drag -= 0.08; }
+  if (L.rearWing) { const st = c.kind === 'stock'; fx.rear += st ? 0.05 : 0.12; fx.drag -= st ? 0.04 : 0.08; }   // STOCK: a spoiler, not a wing
   if (L.sidepodL || L.sidepodR) fx.df += 0.06 * ((L.sidepodL ? 1 : 0) + (L.sidepodR ? 1 : 0));
   for (const [k, s] of [['wheelFL', -1], ['wheelFR', 1], ['wheelRL', -1], ['wheelRR', 1]]) {
     if (!L[k]) continue;

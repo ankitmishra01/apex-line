@@ -282,6 +282,7 @@ export const DIAGRAM_PARTS = {
   car: ['nose', 'fl', 'fr', 'left', 'right', 'floor', 'rl', 'rr', 'rear'],
   bike: ['front', 'fairing', 'body', 'rear'],
   truck: ['cab', 'fl', 'fr', 'left', 'right', 'rl', 'rr', 'rear'],
+  stock: ['nose', 'fl', 'fr', 'left', 'right', 'floor', 'rl', 'rr', 'rear'],   // STOCK: a closed sedan, same keys as the car
 };
 export function diagramSvg(kind) {
   const k = DIAGRAM_PARTS[kind] ? kind : 'car';
@@ -292,6 +293,10 @@ export function diagramSvg(kind) {
   } else if (k === 'truck') {
     body = P('cab', 'M9 4h22v15H9z') + P('fl', 'M3 8h5v9H3z') + P('fr', 'M32 8h5v9h-5z') +
       P('left', 'M9 21h10v35H9z') + P('right', 'M21 21h10v35H21z') + P('rl', 'M3 44h5v14H3z') + P('rr', 'M32 44h5v14h-5z') + P('rear', 'M9 58h22v6H9z');
+  } else if (k === 'stock') {   // STOCK: full-width body, wheels under the fenders (tyre marks sit where the car's do)
+    body = P('nose', 'M10 3h20l2 7H8z') + P('fl', 'M5 11h7v10H5z') + P('fr', 'M28 11h7v10h-7z') +
+      P('left', 'M8 23h7v22H8z') + P('right', 'M25 23h7v22h-7z') + P('floor', 'M16 21h8v30h-8z') +
+      P('rl', 'M4 47h8v12H4z') + P('rr', 'M28 47h8v12h-8z') + P('rear', 'M8 61h24l-2 7H10z');
   } else {
     body = P('nose', 'M6 3h28v5H6z M17 8h6v10h-6z') + P('fl', 'M5 11h7v10H5z') + P('fr', 'M28 11h7v10h-7z') +
       P('left', 'M10 27h7v20h-7z') + P('right', 'M23 27h7v20h-7z') + P('floor', 'M17 19h6v34h-6z') +

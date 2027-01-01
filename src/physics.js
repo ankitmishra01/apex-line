@@ -199,7 +199,52 @@ const TRUCK = {
   AI_BRAKE: 0.7,      // the AI plans its braking zones on 70% of the brakes (car / bike 80%): brake early
   SPIN_YAW: 1.5, SPIN_SLOW: 0.45, SPIN_T: 0.9, HOP_H: 0.5, // Arcade hits on 5.3 t: yaw capped at 1.5 rad/s per hit, still a big loss
 };
-export const SPECS = { car: P, bike: { ...P, ...BIKE }, truck: { ...P, ...TRUCK } };
+// ---- STOCK class (stock car) ----
+// Original American-style stock car: a closed-roof, fendered V8 sedan, ~1,550 kg with the driver, ~600 kW,
+// four-speed box, 0-100 km/h in ~3.6 s and ~300 km/h on a long straight. Little downforce (a splitter and a rear
+// spoiler, ~1/7 of the single-seater's), lots of drag, narrower, harder tyres: it brakes ~1.3 g and corners
+// ~1.35-1.6 g, so it is much slower through the turns than a single-seater but not on the straights. Heavy
+// and softly sprung: the weight moves a lot (XFER), the rear lets go first and it slides (FALL_R, TRACTION),
+// and the big blunt shape punches a big hole in the air: a stronger, longer tow than a single-seater's.
+// Stock cars race only stock cars (like trucks). The mesh (stockMesh.js) shows the body roll from its springs.
+const STOCK = {   // STOCK
+  KIND: 'stock',
+  MU: 1.33, DF: 0.00018,
+  VTOP: 84,           // 302 km/h reference; DRAG/ENGK balance to ~300 km/h flat out
+  ENG0: 8.6,          // traction-limited launch on narrow rear tyres
+  ENGK: 0.47,
+  DRAG: 0.0006, ROLL: 0.35,
+  BRAKE0: 12.2, BRAKEDF: 0.0003,
+  WB: 2.8,
+  STEER0: 0.44, STEER1: 0.31, STEERV: 50,
+  STEER_RATE: 2.0,    // heavier steering than a single-seater's
+  HZ: 119,
+  WHEEL_R: 0.36,
+  M: 1550, A: 1.33, B: 1.47,   // ~52% of the weight on the front axle (front V8)
+  KZ2: 2.7,           // a long, heavy body: a little more yaw inertia per kg than the single-seater
+  MU_F: 1.0, MU_R: 1.18,
+  ALPHA_PEAK: 0.11, ALPHA_PEAK_R: 0.085,
+  FALL_F: 0.05, FALL_R: 0.1,   // the rear falls off more past the peak: it slides, and it can be held
+  TRANSFER: 0.05, TRANSFER_CAP: 0.1,
+  BRAKE_LAT: 0.34,
+  PITCH_TAU: 0.11, XFER: 0.08, XFER_CAP: 0.22, LOAD_SENS: 0.12, BRK_F: 0.8, BRK_R: 0.5,   // FEEL: soft springs, tall body
+  TRACTION: 1.65, TC: 0.6,   // ~600 kW on a narrow rear tyre: it steps out on the power
+  ASSIST: 4,          // a touch more stability help: the heavy rear snaps if it lets go under trail braking
+  TOW_RANGE: 60, TOW_WIDTH: 3.2, TOW_DRAG: 0.42,   // a big hole in the air: a long, strong draft
+  DIRTY_RANGE: 16, DIRTY_GRIP: 0.025,              // little downforce to lose in the wake
+  WET_MU: 0.28,
+  GRASS_MU: 0.45, GRASS_DF: 1, GRASS_DRIVE: 0.5,
+  DMG_V0: 4.5, DMG_V1: 58, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0,   // no front wing to lose
+  DMG_ENGINE: 0.27, DMG_DRAG: 0.18, DMG_GRIP: 0.08, DMG_LIMP: 0.26, DMG_SHAKE: 0.005,   // DAMAGE: built to rub
+  E_CAR: 0.18, FR_CAR: 0.4,   // fenders touch and lean on each other more than they bounce
+  COLL_R: 1.0, COLL_OFF: 1.55,
+  CORNERS: [[2.6, 0.98], [2.6, -0.98], [-2.5, 0.98], [-2.5, -0.98], [0, 1.0], [0, -1.0]],
+  AI_MARGIN: 0.975, AI_FOLLOW_DECEL: 8,   // AI: plans to follow on ~65% of its brakes (weaker brakes, a strong tow)
+  AI_LOOK: 1.12, AI_GAP: 3.2, AI_ALONG: 6.5,   // AI: a longer car, looks a little further ahead
+  AI_BRAKE: 0.75,
+  SPIN_YAW: 4.5, SPIN_SLOW: 0.55, SPIN_T: 1.1, HOP_H: 0.8,   // Arcade hits on 1.55 t
+};
+export const SPECS = { car: P, bike: { ...P, ...BIKE }, truck: { ...P, ...TRUCK }, stock: { ...P, ...STOCK } };   // STOCK
 P.KIND = 'car';
 const specOf = (c) => c.spec || P;
 
@@ -234,7 +279,7 @@ function tyreCurve(x, fall) {
   return Math.sign(x) * (1 - fall * Math.min(1, (ax - 1) / 3));
 }
 
-// kind: 'car' (single-seater), 'bike' (superbike) or 'truck' (race truck).
+// kind: 'car' (single-seater), 'bike' (superbike), 'truck' (race truck) or 'stock' (stock car, STOCK).
 export function makeCar(T, i, lat, kind = 'car') {
   const spec = SPECS[kind] || P;
   const c = {
