@@ -1346,14 +1346,15 @@ export function updateCarMesh(mesh, c) {
 
   // ---- rain light, lit numbers, grime ----
   const rp = rainPulse(t, d.phase);
-  d.rainLight.emissiveIntensity = rp;
+  d.rainLight.emissiveIntensity = rp * 0.8;
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
   // lamps: the tail lamp doubles as the rain light; headlights come up after dark and in the rain, the LED
   // running strips are always on
   const night = RAIN.night, head = clamp(night * 1.5 + (RAIN.on ? 0.45 : 0), 0, 1), braking = brake > 0.1;
   const L = d.rearLight.userData.lamp;
-  if (L) { L.x = Math.max(braking ? 3.6 + 1.5 * night : 0.55 + 0.6 * night, rp * 1.5); L.y = 0.12 + 3.4 * head; L.z = 0.8 + 1.7 * head; }
+  // (kept below ~2.5: brighter saturated reds skew in the tone mapper; the glows carry the extra punch)
+  if (L) { L.x = Math.max(braking ? 2.0 + 0.6 * night : 0.5 + 0.4 * night, rp * 0.9); L.y = 0.12 + 2.2 * head; L.z = 0.8 + 1.0 * head; }
   if (d.glow) {
     const gl = d.glow, tailG = braking ? 0.75 + 0.5 * night : 0.2 * night, rwOn = !d.lost.rearWing;
     const on = quality().level !== 'low' && (head > 0.02 || braking || RAIN.on || night > 0.05);
