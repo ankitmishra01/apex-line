@@ -122,7 +122,11 @@ function glowMat() {
         float a = exp(-d * d * 7.0) + 0.35 * exp(-d * d * 60.0);
         gl_FragColor = vec4(vC * a, 1.0);
       }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    // additive colour, but the scene's alpha is left alone: the post pass reads alpha as its lit-pixel flag,
+    // and alpha above 1 there skews the colour (teal halos)
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   });
   return GLOW_MAT;
 }
