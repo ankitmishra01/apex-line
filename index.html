@@ -273,6 +273,16 @@
   button.ghost { font-size: 16px; font-weight: 600; padding: 9px 16px; border-radius: 3px; background: transparent; color: var(--chalk); border: 1px solid rgba(238,241,244,.35); }
   button.ghost:hover { border-color: var(--chalk); }
   #pause .card h1 { margin-bottom: 6px; }
+  /* QUALI: the banner over the HUD on your flying lap, and the qualifying table */
+  #qbar { top: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 14px; box-shadow: inset 3px 0 var(--amber); z-index: 3; }
+  #qbar b { font-family: var(--display); font-size: 20px; letter-spacing: .06em; text-transform: uppercase; color: var(--amber); padding-top: 2px; }
+  #qbar span { font-size: 14px; color: var(--chalk); white-space: nowrap; }
+  #qbar button { font-size: 13px; padding: 4px 10px; } #qbar small { color: var(--graphite); }
+  #hud.quali #tower, #hud.quali #rel, #hud.quali #item, #hud.quali #ammo, #hud.quali #tl .posw, #hud.quali #keys .ak { display: none; }
+  #quali-res { background: linear-gradient(90deg, rgba(10,15,22,.0) 30%, rgba(10,15,22,.75) 70%); justify-items: end; padding-right: 4vw; }
+  #quali-res .card { display: flex; flex-direction: column; overflow: hidden; animation: slidein .5s cubic-bezier(.2,.8,.2,1) both; }
+  #q-where { font-size: 13px; color: var(--graphite); text-align: right; }
+  #q-sum { margin: 12px 0 0; font-size: 15px; } #q-sum b { font-family: var(--display); font-size: 30px; color: var(--amber); margin-right: 8px; vertical-align: -3px; }
   #resume { font-family: var(--display); font-size: 24px; font-weight: 700; padding: 10px 26px 7px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; margin-top: 12px; }
   #pause { background: rgba(10, 15, 22, .55); }
   #pause .card { width: min(560px, 94vw); }
@@ -587,6 +597,7 @@
     </div>
   </div>
   <div id="rotate">Turn your phone sideways for a wider view</div>
+  <div id="qbar" class="box hidden" role="status"><b>Qualifying</b><span id="qbar-t"></span><button type="button" class="ghost" id="q-skip">Skip<small class="kb-only"> K</small></button></div><!-- QUALI -->
 </div>
 
 <div id="lights" class="hidden"><i></i><i></i><i></i><i></i><i></i></div>
@@ -597,7 +608,7 @@
     <section class="setup" aria-label="Race setup">
       <header class="brand">
         <h1 class="wordmark">Apex Line<svg viewBox="0 0 290 40" aria-hidden="true"><path d="M2 6 C 60 8, 110 30, 150 30 S 236 12, 288 2" fill="none" stroke="#ffb21f" stroke-width="2.5" stroke-linecap="round"/><circle cx="150" cy="30" r="4" fill="#ffb21f"/></svg></h1>
-        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world and six on other worlds. You start from the back of the grid.</p>
+        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world and six on other worlds. Set a qualifying lap to earn your grid slot, or start from the back.</p>
       </header>
       <div>
         <span class="flabel" id="mode-l">Race type</span>
@@ -636,6 +647,7 @@
         <label>Weather <select id="weather"><option value="changeable" selected>Changeable</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label>
         <label>Graphics <select id="quality"><option value="auto" selected>Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
         <label>Laps <select id="laps"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option></select></label>
+        <label title="Qualifying: one timed lap alone decides your grid slot">Start <select id="grid"><option value="quali" selected>Qualifying lap</option><option value="back">Back of grid</option><option value="random">Random grid</option></select></label><!-- QUALI -->
         <label>Rivals <select id="difficulty"><option value="0.9">Easy</option><option value="0.96" selected>Medium</option><option value="1">Hard</option><option value="tt">None (time trial)</option></select></label>
         <label>Commentary <select id="commentary"><option value="voice">Captions + voice</option><option value="captions" selected>Captions only</option><option value="off">Off</option></select></label>
         <label>Camera shake <select id="shake"><option value="full" selected>Full</option><option value="calm">Reduced</option><option value="off">Off</option></select></label>
@@ -655,6 +667,7 @@
           <b>F / Ctrl</b><span>Arcade: fire your twin guns. 20 rounds a lap, refilled at the line</span>
           <b>X / Shift</b><span>Arcade: use your item (drive through a glowing drone to get one)</span>
           <b>C</b><span>Chase or cockpit camera</span>
+          <b>K</b><span>Qualifying: skip your lap (you start from the back)</span><!-- QUALI -->
           <b>R, P, M</b><span>Reset to track, pause, engine sound (off by default; trucks add an air-brake hiss)</span>
           <b>V</b><span>Commentary captions on/off. The voice (Commentary menu) only speaks when sound is on</span>
           <b>Gamepad</b><span>Left stick steers, triggers drive and brake</span>
@@ -695,6 +708,16 @@
     <div class="res-scroll"><table><tbody id="results-body"></tbody></table>
     <div id="champ-results"></div></div>
     <div class="actions"><button id="champ-next" class="hidden">Next race</button><button id="again">Race again</button><button class="ghost" id="watch-replay">Watch replay</button><button class="ghost" id="to-menu">Menu</button></div>
+  </div>
+</div>
+
+<!-- QUALI: qualifying results, then the race starts from the grid they set -->
+<div id="quali-res" class="screen hidden" role="dialog" aria-labelledby="q-h">
+  <div class="card">
+    <div class="res-head"><h1 id="q-h">Qualifying</h1><div id="q-where"></div></div>
+    <div id="q-sum"></div>
+    <div class="res-scroll"><table><tbody id="q-body"></tbody></table></div>
+    <div class="actions"><button id="q-go">Start the race</button><button class="ghost" id="q-menu">Menu</button></div>
   </div>
 </div>
 
