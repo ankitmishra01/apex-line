@@ -91,9 +91,29 @@ export function terrainMaterial(near = 900, far = 7500, max = 0.62, opts = {}) {
           float fineK = 1.0 - smoothstep(1800.0, 5200.0, dist);
           float grain = mix(0.5, t1.g, fineK);
           apexH = mix(t2.r, t2.g, rock) * 0.55 + grain * 0.45 * (0.4 + 0.6 * rock);
+          // snow: the vertex colours blend rock to snow over a whole grid cell (tens of metres), which reads as
+          // grey smudges. Estimate how much snow the blend holds, re-cut that edge per pixel against noise, so
+          // caps get crisp-but-soft, wind-ragged margins, drifts in the gullies, and rock ribs showing through.
+          float snowK = 0.0;
+          {
+            vec3 dc = diffuseColor.rgb;
+            float mn = min(dc.r, min(dc.g, dc.b)), mx = max(dc.r, max(dc.g, dc.b));
+            float neutral = smoothstep(0.26, 0.1, mx - mn) * step(dc.r - 0.04, dc.b);
+            float k = clamp((mn - 0.32) / 0.52, 0.0, 1.0) * neutral;
+            if (k > 0.02) {
+              vec3 snowC = vec3(0.86, 0.89, 0.95);
+              vec3 under = k < 0.97 ? clamp((dc - snowC * k) / (1.0 - k), 0.0, 1.0) : vec3(0.3, 0.29, 0.27);
+              float edge = k + (t2.r - 0.5) * 0.55 + (grain - 0.5) * 0.3 * fineK;
+              float nk = smoothstep(0.38, 0.62, edge);
+              nk *= 1.0 - 0.6 * smoothstep(0.42, 0.18, vTWN.y) * smoothstep(0.55, 0.8, t1.g);   // rock ribs on steep faces
+              snowK = nk;
+              diffuseColor.rgb = mix(under, snowC * (0.93 + 0.07 * t1.b), nk);
+              apexH = mix(apexH, 0.5 + (apexH - 0.5) * 0.25, nk);                             // snow lies smooth
+            }
+          }
           float strata = 0.5 + 0.5 * sin(vTWP.y * 0.12 + t2.r * 7.0);
-          diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * apexH, 0.35 + 0.65 * rock);
-          diffuseColor.rgb *= mix(1.0, 0.86 + 0.24 * strata, rock * ${o.strata.toFixed(2)});
+          diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * apexH, (0.35 + 0.65 * rock) * (1.0 - 0.8 * snowK));
+          diffuseColor.rgb *= mix(1.0, 0.86 + 0.24 * strata, rock * ${o.strata.toFixed(2)} * (1.0 - snowK));
           // forest canopy at a distance: dark, clumpy texture where the baked colour is dark and green
           float Lm = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
           float canopy = smoothstep(0.11, 0.05, Lm) * (1.0 - rock);
@@ -139,7 +159,9 @@ export function terrainMaterial(near = 900, far = 7500, max = 0.62, opts = {}) {
           // the glowing sky behind, so hills stand out as layered silhouettes instead of melting into the glow
           float toward = clamp(dot(normalize(rd.xz + 1e-5), normalize(uSunDir.xz + 1e-5)) * 0.5 + 0.5, 0.0, 1.0);
           float lumA = dot(air, vec3(0.3, 0.59, 0.11));
-          air = mix(air, vec3(lumA) * vec3(0.86, 0.84, 0.86), uDusk * 0.3) * (1.0 - uDusk * (0.25 + 0.35 * toward));
+          // away from the sun the dusk air is the cool lilac of the sky there (the Earth's shadow rising), not
+          // the orange of the sunset side, so far hills opposite the sunset sit back instead of glowing salmon
+          air = mix(air, vec3(lumA) * mix(vec3(0.76, 0.76, 0.9), vec3(0.86, 0.84, 0.86), toward), uDusk * (0.3 + 0.45 * (1.0 - toward))) * (1.0 - uDusk * (0.32 + 0.28 * toward));
           air += uSunCol * (pow(max(mu, 0.0), 6.0) * 0.3 + pow(max(mu, 0.0), 40.0) * 0.25) * (1.0 - uOvercast) * (1.0 - 0.8 * uNight) * (1.0 - 0.75 * uDusk);
           air += vec3(0.55, 0.6, 0.8) * uFlash * 0.35;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, air, clamp(ext, 0.0, uHazeMax + 0.07 * uRain));

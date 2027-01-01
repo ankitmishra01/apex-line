@@ -40,6 +40,7 @@ uniform vec3 uSunCol;
 uniform float uBloom, uExposure, uBlur, uVig, uSat, uTime, uRain;
 uniform vec2 uAspect;
 uniform vec3 uLift, uGamma, uGain;
+uniform vec3 uShTint, uHiTint;
 uniform vec2 uCenter;
 varying vec2 vUv;
 vec3 RRTAndODTFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
@@ -155,6 +156,9 @@ void main() {
   c = pow(max(c, vec3(0.0)), 1.0 / uGamma);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, uSat);
+  // split toning by time of day, on lit surfaces only (the sky keeps its own colours): shade takes the sky's
+  // cool fill and lit faces the sun's warmth; stronger at dusk, moonlit blue in the shadows at night
+  c += (uShTint * (1.0 - smoothstep(0.0, 0.45, l)) + uHiTint * smoothstep(0.35, 0.95, l)) * scenePx;
   // vignette
   vec2 v = vUv - 0.5;
   c *= 1.0 - uVig * smoothstep(0.35, 0.85, length(v * vec2(1.25, 1.0)));
@@ -239,6 +243,7 @@ export class Post {
       uLift: { value: new THREE.Vector3() }, uGamma: { value: new THREE.Vector3(1, 1, 1) }, uGain: { value: new THREE.Vector3(1, 1, 1) },
       uCenter: { value: new THREE.Vector2(0.5, 0.5) }, tAO: { value: null }, uAO: { value: 0 },
       uSunVis: { value: 0 }, uSunUv: { value: new THREE.Vector2() }, uSunCol: { value: new THREE.Color() },
+      uShTint: { value: new THREE.Vector3() }, uHiTint: { value: new THREE.Vector3() },
     });
     this.aoPairs = 0;
     // tone curve: AgX by default; ?tone=aces keeps the old curve (for comparisons)
@@ -351,6 +356,7 @@ export class Post {
     u.uBloom.value = this.grade.bloom * (1 + 0.4 * this.night);
     // exposure: the eye opens up a little after dark (floodlit scenes keep their contrast)
     this._sun(camera, u);
+    this._tone(u);
     u.uExposure.value = r.toneMappingExposure * (1 + 0.08 * this.night);
     this.speedBlur += ((this.level === 'high' ? speed : 0) - this.speedBlur) * 0.1;
     u.uBlur.value = this.speedBlur;
@@ -361,6 +367,14 @@ export class Post {
     this.mFxaa.uniforms.tSrc.value = T.ldr.texture;
     this.mFxaa.uniforms.uTexel.value.set(1 / T.w, 1 / T.h);
     this._pass(this.mFxaa, null);
+  }
+
+  // split-tone offsets (display space, a few levels) from the live sky: day, dusk, night, and flat in overcast
+  _tone(u) {
+    const night = SKY_SHARED.uNight.value, dusk = SKY_SHARED.uDusk.value, oc = SKY_SHARED.uOvercast.value;
+    const day = (1 - night) * (1 - dusk), k = (1 - 0.7 * oc) * (this.grade.tone ?? 1);
+    u.uShTint.value.set(-0.006 * day - 0.004 * dusk - 0.01 * night, 0.001 * day - 0.006 * dusk - 0.002 * night, 0.012 * day + 0.014 * dusk + 0.02 * night).multiplyScalar(k);
+    u.uHiTint.value.set(0.008 * day + 0.022 * dusk, 0.004 * day + 0.006 * dusk - 0.002 * night, -0.006 * day - 0.016 * dusk + 0.004 * night).multiplyScalar(k);
   }
 
   // where the sun is on screen (for the glare), and how strong: none at night, in cloud, or behind the camera
