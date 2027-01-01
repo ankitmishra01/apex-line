@@ -476,7 +476,7 @@ export function buildTruckMesh(livery) {
   d.wheels = wheels;
   d.sprung = sprung; d.body = g;
   d.rearLight = lightMat; d.rainLight = rainMat;
-  d.steeringWheel = sw;
+  d.steeringWheel = sw; d.driver = driver;   // driver: hidden while the podium shows them standing
   d.eyeMark = eyeMark;
   d.number = num; d.numMat = decal; d.grime = grime;
   d.dmgZ = dmgZ.value; d.zone = [0, 0, 0, 0]; d._imp = null;
