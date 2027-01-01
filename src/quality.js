@@ -2,7 +2,8 @@
 // Scene builders read detail() when a circuit loads; the renderer settings apply at once.
 export const LEVELS = ['low', 'medium', 'high'];
 const DETAIL = {
-  low: { pixelRatio: 1, shadow: 1024, terrainSeg: 120, tufts: 0.35, post: 'low' },
+  low: { pixelRatio: 1, shadow: 1024, terrainSeg: 100,   // PERF: terrainSeg 120 -> 100
+    tufts: 0.35, post: 'low' },
   medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 200, tufts: 0.7, post: 'medium' },
   high: { pixelRatio: 2, shadow: 4096, terrainSeg: 300, tufts: 1, post: 'high' },
 };

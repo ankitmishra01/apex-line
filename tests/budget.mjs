@@ -4,7 +4,7 @@
 // driving, and reads renderer.info triangles (main view + shadow pass) a few seconds after the start, when the
 // whole field is in view. Fails if any circuit is over TRI_BUDGET (src/quality.js).
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CIRCUITS } from '../src/circuits.js';
@@ -22,6 +22,7 @@ const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (
 
 async function measure(id) {
   const PORT = 9333 + Math.floor(Math.random() * 500);
+  mkdirSync(tmpdir(), { recursive: true });
   const prof = mkdtempSync(join(tmpdir(), 'apex-budget-'));
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
     '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,760',
