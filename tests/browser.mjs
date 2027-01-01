@@ -56,11 +56,12 @@ check(await waitFor('!!window.__apex', 15), 'game boots and exposes the test hoo
     const tick = (now) => { iv.push(now - prev); prev = now; if (now - t0 < 2000) requestAnimationFrame(tick); else res(iv); };
     requestAnimationFrame(tick);
   })` });
-  const iv = (r.result?.result?.value || []).slice(1).sort((a, b) => a - b);
-  const med = iv.length ? iv[iv.length >> 1] : 100;
+  // Mean, not median: under heavy load frames arrive in bursts (a few ms apart, then seconds of nothing).
+  const iv = r.result?.result?.value || [];
+  const mean = iv.length ? iv.reduce((x, y) => x + y, 0) / iv.length : 400;
   const fm = await ev('__apex.quality && __apex.quality.frameMs');
-  LOAD = Math.min(4, Math.max(1, med / 100));
-  console.log(`load factor ${LOAD.toFixed(2)} (median rAF interval ${med.toFixed(0)} ms over ${iv.length} frames, frameMs ${typeof fm === 'number' ? fm.toFixed(0) : '?'})`);
+  LOAD = Math.min(4, Math.max(1, mean / 100));
+  console.log(`load factor ${LOAD.toFixed(2)} (mean rAF interval ${mean.toFixed(0)} ms over ${iv.length} frames, frameMs ${typeof fm === 'number' ? fm.toFixed(0) : '?'})`);
 }
 await shot('t1-menu.png');
 

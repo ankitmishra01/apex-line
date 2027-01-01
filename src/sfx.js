@@ -353,6 +353,59 @@ export class Sfx {
     this.lastPos = pos; this.lastLeader = leader; this.lastFinished = !!player.finished;
   }
 
+  // TYRES: a tyre letting go (any car; distance-attenuated): a sharp pop and a low thump. Silent while muted;
+  // the one-shots count against the shared budget like every other burst.
+  puncture(c, listener) {
+    const e = this.engine;
+    if (!c || !e.ctx || !this.built || e.masterTarget <= 0) return;
+    const lis = listener || this._listener || c;
+    const d = c.player ? 1 : Math.hypot(c.x - (lis.x ?? c.x), c.z - (lis.z ?? c.z));
+    const att = c.player ? 1 : distanceGain(d, 10);
+    if (att < 0.05) return;
+    const t = e.ctx.currentTime, base = dbToGain(-8) * att;
+    e.burst({ t, dur: 0.05, type: 'bandpass', f: Math.min(1800, absorptionCutoff(d)), q: 0.8, gain: base });
+    e.tone({ t, dur: 0.12, f: 70, f1: 45, gain: base * 0.9 });
+  }
+  // TYRES: the player's punctured tyre flapping round: a soft thump per wheel turn (capped at ~12 a second)
+  tyreFlap(c, dt) {
+    const e = this.engine, ty = c && c.tyres;
+    if (!ty || !e.ctx || !this.built || e.masterTarget <= 0) return;
+    let p = -1; for (let w = 0; w < ty.n; w++) if (ty.punct[w]) { p = w; break; }
+    if (p < 0 || c.fallen > 0) return;
+    const sp = Math.abs(c.v || 0); if (sp < 2) return;
+    this._flapT = (this._flapT || 0) - dt;
+    if (this._flapT > 0) return;
+    const R = c.kind === 'truck' ? 0.52 : c.kind === 'bike' ? 0.31 : 0.36;
+    this._flapT = Math.max(1 / 12, (2 * Math.PI * R) / sp);
+    const shred = ty.puncT[p] > 2.5, t = e.ctx.currentTime, g = dbToGain(shred ? -22 : -18) * clamp(sp / 30, 0.3, 1);
+    if (shred) e.burst({ t, dur: 0.02, type: 'highpass', f: 2500, q: 0.7, gain: g * 0.7 });   // rim on tarmac
+    else e.tone({ t, dur: 0.04, f: 55, gain: g });
+  }
+
+  // PITS: pit-lane one-shots, only through the engine's master gate and the one-shot budget (silent until M).
+  //   'limiter': two short beeps as your pit limiter engages; 'gun': a wheel gun rattling on a wheel nut.
+  pit(type, c, listener) {
+    const e = this.engine;
+    if (!e.ctx || !this.built || e.masterTarget <= 0 || !c) return false;
+    const lis = listener || this._listener || c;
+    const d = c.player ? 2 : Math.hypot((c.x ?? 0) - (lis.x ?? 0), (c.z ?? 0) - (lis.z ?? 0));
+    const att = distanceGain(d, 6);
+    if (att < 0.05) return false;
+    const t = e.ctx.currentTime;
+    if (type === 'limiter') {
+      e.tone({ t, dur: 0.07, f: 1568, type: 'square', gain: dbToGain(-30), decay: 0.02 });
+      e.tone({ t: t + 0.11, dur: 0.07, f: 1568, type: 'square', gain: dbToGain(-30), decay: 0.02 });
+      return true;
+    }
+    if (type === 'gun') {
+      // an impact wrench: a bright noise rattle with a fast hammer AM, ~0.35 s (one node)
+      const g = e.burst({ t, dur: 0.35, type: 'bandpass', f: Math.min(2400, absorptionCutoff(d)), q: 2.5, gain: dbToGain(-16) * att, decay: 0.12 });
+      if (g) for (let k = 0; k < 14; k++) { const tk = t + 0.01 + k * 0.024; g.gain.setValueAtTime(dbToGain(-16) * att * (1 - k / 18), tk); g.gain.setValueAtTime(dbToGain(-16) * att * 0.25, tk + 0.012); }
+      return !!g;
+    }
+    return false;
+  }
+
   // Contact sound from c.impact. Tolerates {strength, x, z, kind} and {vn, vt, nx, nz, part, barrier, sev, band}.
   impact(c, im, listener) {
     const e = this.engine;

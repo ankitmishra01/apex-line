@@ -203,9 +203,12 @@ function race(T, kind, n, LAPS, opts = {}) {
 // Best laps of the six-car / six-bike AI races in tests/bikes.mjs (same grid, skills and laps) at commit
 // a61fb36, before trucks were added: the truck work must not change them. If car or bike physics is changed
 // on purpose, refresh these from the bikes.mjs output.
+// Refreshed for tyres (src/tyres.js): tyre wear, flat spots and the AI's occasional over-braking change car
+// and bike laps on purpose (by -0.4 to +1.0 s; a61fb36 values were 73.27/82.38, 88.82/102.52, 80.99/88.65,
+// 67.49/77.93, 78.01/88.03, 68.37/84.60, 83.08/96.41, 85.20/98.53).
 const REF = {
-  'lakeside-park': [73.27, 82.38], 'dune-lights': [88.82, 102.52], 'marina-quay': [80.99, 88.65], 'palm-reef': [67.49, 77.93],
-  'maple-ridge': [78.01, 88.03], 'red-gum-downs': [68.37, 84.60], 'rani-bagh': [83.08, 96.41], 'cape-point': [85.20, 98.53],
+  'lakeside-park': [73.25, 82.30], 'dune-lights': [88.87, 102.58], 'marina-quay': [80.68, 88.81], 'palm-reef': [67.52, 78.05],
+  'maple-ridge': [78.03, 88.05], 'red-gum-downs': [68.38, 84.60], 'rani-bagh': [84.10, 96.62], 'cape-point': [84.78, 98.41],
 };
 
 console.log(`\n== Twelve AI trucks, two laps, on each of the ${CIRCUITS.length} circuits (vs six AI cars and six AI bikes)`);
@@ -219,7 +222,8 @@ for (const circ of CIRCUITS) {
   const ratio = tb / cb;
   ratios.push(ratio);
   const grass = Math.max(...trucks.map((c) => c.grassT)), dmg = Math.max(...trucks.map((c) => c.damage)), rec = trucks.reduce((a, c) => a + c.rec, 0);
-  for (const c of trucks) { rollMin = Math.min(rollMin, c.maxRoll); rollMax = Math.max(rollMax, c.maxRoll); }
+  // body roll follows lateral g: on the low-gravity space circuits it is small by design, so judge it on Earth
+  if ((circ.gravity ?? 1) >= 1) for (const c of trucks) { rollMin = Math.min(rollMin, c.maxRoll); rollMax = Math.max(rollMax, c.maxRoll); }
   console.log(`  ${circ.name.padEnd(15)} car ${cb.toFixed(2)} s  bike ${bb.toFixed(2)} s  truck ${tb.toFixed(2)} s (x${ratio.toFixed(2)}, ${((ratio - 1) * 100).toFixed(0)}% slower, avg ${(T.L / tb * 3.6).toFixed(0)} km/h)  grass ${grass.toFixed(1)} s  damage ${dmg.toFixed(2)}  recoveries ${rec}`);
   const ref = REF[circ.id];
   if (ref) check(Math.abs(cb - ref[0]) < 0.006 && Math.abs(bb - ref[1]) < 0.006, `${circ.id}: car and bike best laps unchanged (${ref[0]} / ${ref[1]} s)`);

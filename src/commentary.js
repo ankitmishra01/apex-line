@@ -273,6 +273,23 @@ const B = {
     'Aquaplaning! {A} is round {where}.',
     '{A} caught out by the wet {where}. Spun!',
   ],
+  // TYRES: punctures (tyres.js, through commentary.event({ type: 'puncture', target, wheel }))
+  puncture: [
+    '{A} has a puncture!',
+    'Puncture for {A}! That {wheel} tyre is gone.',
+    '{A} has picked up a puncture {where}. A long way home on that.',
+    'Oh, trouble for {A}: the {wheel} tyre has let go.',
+  ],
+  puncture_you: [
+    'You have a puncture! Bring it home gently.',
+    'Puncture on your {wheel}! Nurse it round.',
+    'That is a puncture for you. Keep it out of the way and limp on.',
+  ],
+  c_puncture: [
+    'All those lock-ups caught up with the tyre in the end.',
+    'Flat-spotted it earlier, and now it has paid the price.',
+    'Watch the speed drop. You cannot race on a rim.',
+  ],
   spin_you: [
     'You have spun {where}!',
     'Round you go {where}. Get it pointed the right way!',
@@ -330,6 +347,67 @@ const B = {
   c_wing: [
     'Without the front wing the car just will not turn in. Every hairpin is a struggle now.',
     'Losing that much downforce at the front costs seconds a lap.',
+  ],
+  // DAMAGE: any driver, once per state (debounced across the field)
+  dmg_slow: [
+    '{A} is slowing with damage. That car is not right.',
+    '{A} is losing time now, the damage is starting to tell.',
+    'Trouble for {A}. Down on speed with that damage.',
+  ],
+  dmg_slow_you: [
+    'You are losing speed with that damage. Keep it on the road.',
+    'The damage is costing you on the straights now.',
+  ],
+  dmg_smoke: [
+    '{A} is smoking badly!',
+    'Look at the smoke from {A}. That car is limping.',
+    '{A} is in real trouble, smoke pouring out of the back.',
+  ],
+  dmg_smoke_you: [
+    'You are smoking badly! Nurse it home.',
+    'There is smoke coming off your car. It is limping now.',
+  ],
+  dmg_wheel: [
+    '{A} has a bent wheel, you can see it wobbling.',
+    '{A} is pulling to one side. Something is bent on that car.',
+  ],
+  dmg_wheel_you: [
+    'That wheel is bent. The car will pull to one side.',
+  ],
+  c_dmg: [
+    'Once a car is damaged like that, everyone behind smells blood.',
+    'The damage costs a little everywhere: on the straights, under braking, in every corner.',
+    'That car will be a sitting duck on the next straight.',
+  ],
+  // PITS: pit stops (main.js forwards pits.js events through commentary.event())
+  pit_in: [
+    '{A} dives into the pits.',
+    '{A} peels off into the pit lane.',
+    'And {A} is coming in! {A} heads down the pit lane.',
+    '{A} takes to the pit lane. Repairs coming.',
+  ],
+  pit_in_you: [
+    'You dive into the pits.',
+    'Into the pit lane you go. The crew is ready for you.',
+    'You are coming in. Watch the limiter.',
+  ],
+  pit_stop: [
+    'A {secs}-second stop for {A}.',
+    '{A} is back out after {secs} seconds in the pit lane.',
+    'That stop cost {A} {secs} seconds.',
+  ],
+  pit_stop_you: [
+    'A {secs}-second stop for you.',
+    'You are away after {secs} seconds in the pit lane.',
+  ],
+  c_pit_out: [
+    '{A} comes out of the pits in {pos}.',
+    'And {A} rejoins in {pos}.',
+    '{A} is back in the race, {pos} now.',
+  ],
+  c_pit_out_you: [
+    'You come out of the pits in {pos}.',
+    'You rejoin in {pos}. Go and get them.',
   ],
   c_wing_arcade: [
     'In Arcade the crew patches it at the line. Survive until then.',
@@ -422,6 +500,22 @@ const B = {
     'Timing those items is an art. {A} waited for the perfect moment.',
     'Hold a shield in reserve and that would never have happened.',
   ],
+  intro_dust: [
+    '{circuit} is under a dust storm. {n} {field}, {laps}, and the visibility is poor.',
+    'Dust in the air at {circuit}. {pole} on pole, but nobody can see far ahead.',
+  ],
+  intro_ash: [
+    'Ash is falling on {circuit}. {n} {field}, {laps}, and a gritty track.',
+    'An ash storm at {circuit}. {pole} on pole, and grip will be hard to find.',
+  ],
+  spin_dust: ['{A} lost it in the dust {where}. Spun!', 'No grip on that dusty surface for {A}. A spin {where}.'],
+  spin_ash: ['{A} caught out by the ash {where}. Spun!', 'The ash bites {A} {where}. Round they go.'],
+  clouds_dust: ['A dust front is building on the horizon at {circuit}.', 'The sky is turning brown. A dust storm could be on the way.'],
+  clouds_ash: ['The volcano is throwing up more ash over {circuit}.', 'The sky is going dark with ash. It could start falling soon.'],
+  storm_dust: ['Here comes the dust storm! Grip and visibility are both dropping.', 'Dust is blowing across {circuit}. This changes everything.'],
+  storm_ash: ['Ash is coming down at {circuit}! The track is getting gritty.', 'An ash fall! Grip is dropping all round {circuit}.'],
+  clear_dust: ['The dust storm is passing. The track should clean up now.', 'The dust is settling at {circuit}.'],
+  clear_ash: ['The ash fall is easing. The racing line will clear first.', 'No more ash falling at {circuit}.'],
   clouds: [
     'The clouds are getting darker over {circuit}.',
     'The sky is turning grey. Rain could be on the way.',
@@ -741,15 +835,18 @@ export class Commentary {
     this.lapTimes = []; this.fastest = Infinity; this.fastestBy = null;
     this.leaderLap = 0; this.finalSaid = false; this.finished = []; this.podiumSaid = false;
     this.wx = { rain: false, deep: false, clearing: false, dryLine: false, dry: true, clouds: false, everWet: (weather?.wet || 0) > 0.08 };
-    this.arcBuf = []; this.startChecked = false; this.lap1Checked = false;
+    this.arcBuf = []; this.pitBuf = []; this.startChecked = false; this.lap1Checked = false; this.dmgCool = 0;
     this.night = night;
     this.player = cars.find((c) => c.player) || null;
     this.ready = true;
     if (!this.enabled) return;
-    const wet = (weather?.wet || 0) > 0.4;
-    const bank = wet ? 'intro_wet' : night && this.rng() < 0.6 ? 'intro_night' : 'intro';
+    const wet = (weather?.wet || 0) > 0.4, px = this._px();
+    const bank = wet ? (px ? 'intro_' + px : 'intro_wet') : night && this.rng() < 0.6 ? 'intro_night' : 'intro';
     this._say(bank, { pri: 6, ttl: 4, vars: {} });
   }
+
+  // dust or ash storms on space circuits use their own lines, never the rain ones
+  _px() { const p = this.weather?.precip; return p && p !== 'rain' && p !== 'none' ? p : null; }
 
   _prog(c) { return (c.laps ?? -1) * this.T.L + c.s; }
   // running order into this.raw, in place (insertion sort: the order barely changes between ticks)
@@ -771,6 +868,17 @@ export class Commentary {
   // Arcade events from items.js ({ type, by, target, item }).
   event(e) {
     if (!this.ready || !this.enabled || !e) return;
+    if (e.type === 'puncture') {   // TYRES: any driver's puncture, said straight away
+      const c = e.target; if (!c || !this.info.has(c)) return;
+      const I = this.info.get(c); I.trouble = this.raceT;
+      if (this.raceT - (I.punctSaid ?? -99) < 20) return;
+      I.punctSaid = this.raceT;
+      const vars = { A: c, wheel: e.wheel || 'tyre', where: placeName(this.map, c.s, this.T.L) };
+      this._say(c.player ? 'puncture_you' : 'puncture', { pri: c.player ? 8 : this._pos(c) <= 3 ? 7 : 6, ttl: 3, vars, follow: c.player ? null : 'c_puncture', fp: 0.4, fvars: vars });
+      return;
+    }
+    // PITS: { type: 'pit_in' | 'pit_out', car, secs } from pits.js
+    if (e.type === 'pit_in' || e.type === 'pit_out') { (this.pitBuf || (this.pitBuf = [])).push({ ...e, t: this.raceT }); return; }
     if (e.type !== 'hit' && e.type !== 'blocked') return;
     this.arcBuf.push({ ...e, t: this.raceT });
     const I = this.info.get(e.target);
@@ -805,6 +913,7 @@ export class Commentary {
     this._watchLaps(ctx);
     this._watchIncidents(ddt);
     this._watchArcade();
+    this._watchPits();   // PITS
     this._watchBattles(ddt);
     this._watchWeather();
     this._idle();
@@ -827,8 +936,9 @@ export class Commentary {
     for (const a of raw) {
       const was = old.indexOf(a), now = raw.indexOf(a);
       if (now >= was) continue;
-      const beaten = old.slice(0, was).filter((b) => raw.indexOf(b) > now && !b.finished);
-      if (beaten.length && !a.finished) moves.push({ a, beaten, now: now + 1, oldLead: old[0] });
+      // PITS: a car dropping back in the pit lane is not being overtaken, and one in the pits passes nobody
+      const beaten = old.slice(0, was).filter((b) => raw.indexOf(b) > now && !b.finished && !b.pit?.phase);
+      if (beaten.length && !a.finished && !a.pit?.phase) moves.push({ a, beaten, now: now + 1, oldLead: old[0] });
     }
     if (!moves.length) return;
     // count passes
@@ -1012,7 +1122,7 @@ export class Commentary {
       if (off > 1.4 && Math.abs(c.v) > 3 && I.spinCool <= 0 && c.kind !== 'bike') {
         I.spinCool = 12; I.trouble = this.raceT;
         if (this.raceT > 4 && this.raceT - (I.hitT ?? -99) > 2)
-          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? 'spin_wet' : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: 'c_spin', fp: 0.3 });
+          this._say(c.player ? 'spin_you' : wet && this.rng() < 0.6 ? (this._px() ? 'spin_' + this._px() : 'spin_wet') : 'spin', { pri: c.player ? 7 : this._pos(c) <= 2 ? 7 : 5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) }, follow: 'c_spin', fp: 0.3 });
       }
       // front wing
       if ((c.wingDamage || 0) >= 0.9 && !I.wingSaid) {
@@ -1020,6 +1130,7 @@ export class Commentary {
         this._say(c.player ? 'wing_you' : 'wing', { pri: 7, ttl: 5, vars: { A: c }, follow: this.arcade ? 'c_wing_arcade' : 'c_wing', fp: 0.6 });
       }
       if ((c.wingDamage || 0) < 0.5) I.wingSaid = false;
+      this._watchDamage(c, I);   // DAMAGE
       // contact and barrier hits
       const im = I.imp; I.imp = null;
       if (im && I.contactCool <= 0 && this.raceT > 7 && (im.kind === 'car' || im.kind === 'wall') && (im.strength || 0) > (im.kind === 'car' ? 0.4 : 0.5)) {
@@ -1034,6 +1145,24 @@ export class Commentary {
         } else this._say((im.band ?? ((im.vn ?? (im.strength || 0) * 30) >= 25 ? 4 : 0)) >= 4 ? (c.player ? 'wall_big_you' : 'wall_big') : c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) } });
       }
     }
+  }
+
+  // DAMAGE: slowing, smoking and bent-wheel lines for any driver. Each is said once per car (re-armed after a
+  // repair), a few seconds after the damage arrives (so the hit itself is called first), and the whole field
+  // shares one cooldown so a pile-up does not turn into a list.
+  _watchDamage(c, I) {
+    const d = c.damage || 0, wd = c.wheelDamage, bent = (Array.isArray(wd) && Math.max(wd[0] || 0, wd[1] || 0, wd[2] || 0, wd[3] || 0) >= 0.5) || !!c.partsLost?.fork;
+    if (d < 0.4) { I.dmgSlowSaid = false; I.dmgSmokeSaid = false; }
+    if (!bent) I.dmgWheelSaid = false;
+    if (this.raceT < 5 || this.raceT < (this.dmgCool || 0)) return;
+    const recent = this.raceT - (I.trouble ?? -99) < 3;
+    const say = (bank, pri) => {
+      I.trouble = this.raceT; this.dmgCool = this.raceT + 7;
+      this._say(c.player ? bank + '_you' : bank, { pri: c.player ? pri + 1 : pri, ttl: 8, vars: { A: c }, follow: c.player ? null : 'c_dmg', fp: 0.3 });
+    };
+    if (d >= 0.85 && !I.dmgSmokeSaid) { if (!recent) { I.dmgSmokeSaid = I.dmgSlowSaid = true; say('dmg_smoke', 6); } return; }
+    if (d >= 0.5 && !I.dmgSlowSaid) { if (!recent) { I.dmgSlowSaid = true; say('dmg_slow', 5); } return; }
+    if (bent && !I.dmgWheelSaid && !recent) { I.dmgWheelSaid = true; say('dmg_wheel', 4); }
   }
 
   _watchArcade() {
@@ -1069,6 +1198,25 @@ export class Commentary {
     }
   }
 
+  // PITS: into the pits, and the stop's length + where the car rejoins (a moment after, once the order settles)
+  _watchPits() {
+    const buf = this.pitBuf; if (!buf || !buf.length) return;
+    for (let k = 0; k < buf.length; k++) {
+      const e = buf[k], c = e.car;
+      if (!c || !this.info.has(c) || c.finished) { buf.splice(k--, 1); continue; }
+      if (e.type === 'pit_in') {
+        buf.splice(k--, 1);
+        this.info.get(c).trouble = this.raceT;
+        this._say(c.player ? 'pit_in_you' : 'pit_in', { pri: c.player ? 6 : this._pos(c) <= 3 ? 6 : 4, ttl: 4, vars: { A: c } });
+      } else if (this.raceT - e.t > 1) {
+        buf.splice(k--, 1);
+        const secs = String(Math.round(e.secs || 0)), pos = `P${this._pos(c)}`;
+        this._say(c.player ? 'pit_stop_you' : 'pit_stop', { pri: c.player ? 6 : 4, ttl: 5, vars: { A: c, secs },
+          follow: c.player ? 'c_pit_out_you' : 'c_pit_out', fp: 1, fvars: { A: c, pos } });
+      }
+    }
+  }
+
   _watchBattles(dt) {
     if (this.raceT < 15) return;
     for (let k = 0; k + 1 < this.order.length; k++) {
@@ -1090,7 +1238,13 @@ export class Commentary {
 
   _watchWeather() {
     const w = this.weather; if (!w) return;
-    const s = this.wx;
+    const s = this.wx, px = this._px();
+    if (px) {                                       // dust / ash: storm in, storm out; no rain, spray or dry-line talk
+      if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds_' + px, { pri: 3, ttl: 8 }); }
+      if (!s.rain && w.rain > 0.12) { s.rain = true; s.everWet = true; this._say('storm_' + px, { pri: 8, ttl: 10 }); }
+      if (s.rain && w.rain < 0.05) { s.rain = false; this._say('clear_' + px, { pri: 6, ttl: 12 }); }
+      return;
+    }
     if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 8 }); }
     if (!s.rain && w.rain > 0.12) {
       s.rain = true; s.clearing = false; s.dryLine = false; s.everWet = true;
@@ -1197,7 +1351,7 @@ export class Commentary {
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
-    if (countdown && q.bank !== 'intro' && q.bank !== 'intro_wet' && q.bank !== 'intro_night') return;
+    if (countdown && !/^intro/.test(q.bank)) return;
     // rate limit: a gap after every line (longer after long lines); big news can cut in sooner;
     // chatter waits for a proper silence
     const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession: take a breath

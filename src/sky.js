@@ -815,6 +815,8 @@ export function createSky(scene, theme) {
     return true;
   }
   function dispose() {
+    // the scene the environment map is rendered from: free its meshes and shaders too
+    if (envScene) { envScene.traverse((o) => { o.geometry?.dispose(); [].concat(o.material || []).forEach((m) => m.dispose()); }); envScene = null; }
     if (!envRT) return;
     if (ENV.tex === envRT.texture) { ENV.tex = null; applyEnvAll(); }
     if (ENV.owner === dispose) ENV.owner = null;
@@ -831,6 +833,9 @@ export function createSky(scene, theme) {
 }
 
 export const TIME_PRESET = { day: 0.1, sunset: 0.52, night: 1 };
+
+// Space circuits (spacesky.js) share the vehicle reflection map plumbing with this sky.
+export const SKY_ENV = { ENV, pmremFor, applyEnvAll };
 TIME_PRESET.dusk = 0.8;     // late dusk: the last blue in the sky, stars and the aurora coming out
 
 // ---- Aurora: a few folded curtains of light low in the sky (opts.dir: azimuth in radians the curtains centre

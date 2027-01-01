@@ -86,6 +86,14 @@
   #dmgmap [data-p].hurt { fill: var(--amber); }
   #dmgmap [data-p].bad { fill: var(--bad); }
   #dmgmap [data-p].lost { fill: none; stroke: var(--bad); stroke-width: 1.2; stroke-dasharray: 2 1.6; }
+  /* TYRES: tyre outlines on the damage diagram: green -> amber -> red by wear, flashing red when punctured; white bar = flat spot */
+  #dmgmap [data-t] { fill: none; stroke: #5fd38a; stroke-width: 1.3; }
+  #dmgmap [data-t].tw1 { stroke: var(--amber); }
+  #dmgmap [data-t].tw2 { stroke: var(--bad); }
+  #dmgmap [data-t].punct { stroke: var(--bad); fill: var(--bad); animation: tyrePunct .6s steps(2, jump-none) infinite; }
+  #dmgmap [data-f] { stroke: #fff; stroke-width: 1.8; stroke-linecap: round; display: none; }
+  #dmgmap [data-f].on { display: inline; }
+  @keyframes tyrePunct { from { opacity: 1; } to { opacity: .25; } }
   #bl { left: 14px; bottom: 14px; padding: 6px; }
   #map { display: block; }
   #keys { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); font-size: 12px; color: var(--graphite); white-space: nowrap;
@@ -104,6 +112,23 @@
   #ammo.empty { border-color: var(--bad); color: #ff8a7a; }
   #ammo.hit { animation: hitmark .25s ease-out; }
   @keyframes hitmark { from { border-color: #fff; box-shadow: 0 0 14px var(--amber); } to { box-shadow: none; } }
+  /* PITS: limiter tag, Box suggestion and the service panel (top centre, under the item / feed) */
+  #pit { position: fixed; top: 112px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid rgba(238,241,244,.22);
+    border-radius: 4px; padding: 6px 14px; text-align: center; pointer-events: none; min-width: 180px; }
+  #pit.hidden { display: none; }
+  #pit .lim { font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: .06em; color: #111; background: var(--amber); padding: 2px 10px; border-radius: 2px; }
+  #pit .arm { font-family: var(--display); font-weight: 700; font-size: 18px; letter-spacing: .05em; color: var(--amber); }
+  #pit .ask { font-weight: 700; font-size: 16px; color: var(--chalk); }
+  #pit .sub { font-size: 12px; color: var(--graphite); margin-top: 2px; }
+  #pit.svc { min-width: 230px; text-align: left; padding: 8px 14px 10px; border-color: rgba(255, 178, 31, .55); }
+  #pit .ph { font-family: var(--display); font-weight: 700; font-size: 15px; letter-spacing: .08em; text-transform: uppercase; color: var(--amber); }
+  #pit .ph small { font-family: var(--body); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--graphite); font-size: 12px; margin-left: 6px; }
+  #pit .cd { font-family: var(--num); font-size: 44px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; margin: 2px 0 4px; }
+  #pit ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  #pit li { display: flex; justify-content: space-between; gap: 16px; color: var(--chalk); line-height: 1.5; }
+  #pit li span:last-child { font-variant-numeric: tabular-nums; color: var(--graphite); }
+  #pit li.ok { color: var(--graphite); } #pit li.ok span:last-child { color: #7fe08a; }
+  #pit .hold { margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--bad); }
   #feed { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
   #feed div { background: var(--panel); padding: 3px 12px; border-radius: 3px; font-size: 14px; }
   #feed div.mine { color: var(--you); }
@@ -166,7 +191,11 @@
   #c-map { width: 100%; height: 100%; min-height: 0; display: block; }
   .cpick { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
   .cpick > button { width: 34px; height: 34px; border-radius: 3px; border: 1px solid var(--rule); background: rgba(26,36,49,.9); color: var(--chalk); font-size: 20px; line-height: 1; }
-  #c-thumbs { display: flex; gap: 6px; }
+  #c-thumbs { display: flex; flex-direction: column; gap: 5px; }
+  #c-thumbs .c-grp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #c-thumbs .c-grp-lbl { width: 46px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--graphite); }
+  #c-thumbs .c-grp[data-g="Space"] button path { stroke: #9c8fd8; }
+  #c-thumbs .c-grp[data-g="Space"] button[aria-pressed="true"] path { stroke: var(--amber); }
   #c-thumbs button { width: 58px; height: 44px; padding: 3px; border: 1px solid var(--rule); background: rgba(16, 23, 32, .8); border-radius: 3px; }
   #c-thumbs button svg { width: 100%; height: 100%; display: block; }
   #c-thumbs button path { fill: none; stroke: var(--graphite); stroke-width: 2.2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -238,6 +267,8 @@
     #ammo { bottom: 8px; font-size: 14px; padding: 3px 8px; } #ammo .bars i { width: 3px; height: 11px; } #ammo small { display: none; }
     #item { top: 8px; font-size: 14px; padding: 3px 10px; } #item .ic { font-size: 20px; } #item small { display: none; }
     #feed { top: 48px; } #feed div { font-size: 12px; }
+    #pit { top: 44px; padding: 3px 10px; min-width: 0; } #pit .lim { font-size: 15px; } #pit .ask, #pit .arm { font-size: 14px; }
+    #pit.svc { min-width: 190px; padding: 5px 10px 6px; } #pit .cd { font-size: 30px; } #pit ul { font-size: 11px; }
     #msg { font-size: 44px; top: 30%; }
     #lights { top: 12%; padding: 8px 12px; gap: 8px; } #lights i { width: 28px; height: 28px; }
     .menu-grid { grid-template-columns: minmax(300px, 360px) 1fr; padding: 12px 18px; gap: 16px; }
@@ -266,6 +297,19 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
+
+  /* ---------------- driving aids hint (src/assist.js): one compact line, upper centre, clear of captions and touch pads ---------------- */
+  #aid { position: fixed; left: 50%; top: 23%; transform: translateX(-50%); display: none; align-items: center; gap: 8px; pointer-events: none;
+    padding: 5px 14px 4px 12px; background: var(--panel); border-radius: 3px; box-shadow: inset 3px 0 var(--chalk);
+    font-family: var(--display); font-size: 22px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; color: var(--chalk);
+    font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  #aid.on { display: flex; }
+  #aid.amber { box-shadow: inset 3px 0 var(--amber); color: #ffd27a; }
+  #aid.red { box-shadow: inset 3px 0 var(--bad); color: #ff8a7a; }
+  #aid.green { box-shadow: inset 3px 0 #4be08a; color: #9af0bb; }
+  #aid.blue { box-shadow: inset 3px 0 var(--rain); color: #bfe4ff; }
+  #aid.fire { box-shadow: inset 3px 0 var(--amber); color: #ffe2a3; }
+  @media (max-height: 520px) { #aid { top: 19%; font-size: 17px; padding: 3px 10px 2px 9px; } }
 
   /* ---------------- ghost delta, championship (src/ghost.js, src/championship.js) ---------------- */
   #gdelta { font-family: var(--num); font-variant-numeric: tabular-nums; }
@@ -301,6 +345,11 @@
   #t-fire { right: calc(22px + env(safe-area-inset-right)); bottom: 132px; width: 70px; height: 70px; font-size: 17px; border-color: rgba(255,178,31,.85); }
   #t-item { right: calc(114px + env(safe-area-inset-right)); bottom: 116px; width: 64px; height: 64px; font-size: 17px; border-color: rgba(143,208,255,.85); }
   #hud:not(.arcade) #t-fire, #hud:not(.arcade) #t-item { display: none; }
+  /* PITS: BOX, only when it matters (a problem, armed, or the pit entry is coming up) */
+  #t-box { right: calc(140px + env(safe-area-inset-right)); bottom: 112px; width: 60px; height: 60px; font-size: 15px; border-color: rgba(255,178,31,.6); }
+  #hud.arcade #t-box { right: calc(196px + env(safe-area-inset-right)); }
+  #hud:not(.boxable) #t-box { display: none; }
+  #t-box.armed { background: rgba(255,178,31,.35); border-color: var(--amber); }
   #t-small { position: absolute; right: calc(10px + env(safe-area-inset-right)); top: 92px; display: flex; gap: 8px; }
   #t-small .tb { position: static; width: 44px; height: 44px; border-radius: 4px; font-size: 14px; }
   #stick { position: absolute; left: calc(78px + env(safe-area-inset-left)); bottom: 30px; width: 0; height: 0; pointer-events: none; }
@@ -376,15 +425,18 @@
   <div id="ammo" class="hidden"></div>
   <div id="feed"></div>
   <div id="damage"></div>
+  <div id="pit" class="hidden" aria-live="polite"></div>
   <div class="box" id="dmgmap" aria-hidden="true"></div>
   <div id="wx"></div>
-  <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, R resets, P pauses, M toggles sound, V toggles captions</div>
+  <div id="aid"></div>
+  <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, B boxes for repairs, R resets, P pauses, M toggles sound, V toggles captions</div>
   <div id="touch" aria-hidden="true">
     <div id="stick"><div class="ring"></div><div id="knob"></div><small>Drag to steer</small></div>
     <div class="tb" id="t-gas" data-hold="throttle">GAS</div>
     <div class="tb" id="t-brake" data-hold="brake">BRAKE</div>
     <div class="tb" id="t-fire" data-hold="fire">FIRE</div>
     <div class="tb" id="t-item" data-key="KeyX">ITEM</div>
+    <div class="tb" id="t-box" data-key="KeyB">BOX</div>
     <div id="t-small">
       <div class="tb" data-key="KeyC">CAM</div>
       <div class="tb" data-key="KeyR">RESET</div>
@@ -402,7 +454,7 @@
     <section class="setup" aria-label="Race setup">
       <header class="brand">
         <h1 class="wordmark">Apex Line<svg viewBox="0 0 290 40" aria-hidden="true"><path d="M2 6 C 60 8, 110 30, 150 30 S 236 12, 288 2" fill="none" stroke="#ffb21f" stroke-width="2.5" stroke-linecap="round"/><circle cx="150" cy="30" r="4" fill="#ffb21f"/></svg></h1>
-        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world. You start from the back of the grid.</p>
+        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world and six on other worlds. You start from the back of the grid.</p>
       </header>
       <div>
         <span class="flabel" id="mode-l">Race type</span>
@@ -445,6 +497,7 @@
         <label>Commentary <select id="commentary"><option value="voice">Captions + voice</option><option value="captions" selected>Captions only</option><option value="off">Off</option></select></label>
         <label>Camera shake <select id="shake"><option value="full" selected>Full</option><option value="calm">Reduced</option><option value="off">Off</option></select></label>
         <label>Ghost <select id="ghost"><option value="best" selected>Best lap</option><option value="off">Off</option></select></label>
+        <label title="Auto: Full on Easy, Light on Medium and time trial, Off on Hard">Driving aids <select id="assist"><option value="auto" selected>Auto</option><option value="full">Full</option><option value="light">Light</option><option value="off">Off</option></select></label>
       </div>
       <div class="go">
         <button id="start">Start race</button>

@@ -104,11 +104,15 @@ const C = (h) => new THREE.Color(h);
 const SPARK = C(0xffb347), SPARK2 = C(0xfff1b0), SMOKE = C(0xd9dcdf), DUST = C(0xb59a72), GRASS = C(0x6f8f3a);
 const SPRAY = C(0xe4e8ee), MIST = C(0xc9cfd6), HAZE = C(0xb8bcc2), FLAME = C(0xff7a1c), FLAME2 = C(0x6fa8ff), RUBBER = C(0x2a2826);
 const KERB_DUST = C(0xc9bfae);
+const DMG_SMOKE = C(0x9a9ca0), DMG_SMOKE2 = C(0x4a4c50);   // DAMAGE: grey from 60%, dark oily smoke from 85%
+// DAMAGE: where a damaged vehicle smokes from (forward, up): car engine cover, bike engine, truck engine under the cab
+const DMG_AT = { car: [-1.5, 0.85], bike: [-0.1, 0.55], truck: [1.1, 1.6] };
 // Per quality level: spray pool size and emission scale, heat haze on/off.
 const FX_LEVEL = {
-  low: { spray: 360, rate: 0.35, haze: false, sparks: 200, smoke: 300, shards: 16, big: 2, blocks: 8, shadows: false },
-  medium: { spray: 900, rate: 0.7, haze: true, sparks: 400, smoke: 600, shards: 48, big: 6, blocks: 16, shadows: true },
-  high: { spray: 1500, rate: 1, haze: true, sparks: 600, smoke: 900, shards: 96, big: 12, blocks: 32, shadows: true },
+  // dmg: damage smoke / spark particles per frame for the whole field (DAMAGE)
+  low: { spray: 360, rate: 0.35, haze: false, sparks: 200, smoke: 300, shards: 16, big: 2, blocks: 8, shadows: false, dmg: 4 },
+  medium: { spray: 900, rate: 0.7, haze: true, sparks: 400, smoke: 600, shards: 48, big: 6, blocks: 16, shadows: true, dmg: 10 },
+  high: { spray: 1500, rate: 1, haze: true, sparks: 600, smoke: 900, shards: 96, big: 12, blocks: 32, shadows: true, dmg: 18 },
 };
 const GRAVEL_DUST = C(0xcdb894), RUBBER_DUST = C(0x5a5650);
 
@@ -294,6 +298,7 @@ export class Effects {
     this.haze = this.level.haze ? new Pool(scene, 160, false, HAZE_FRAG) : null;
     this.wet = 0;
     this.time = 0;
+    this.dmgLeft = this.level.dmg; this.dmgEmitted = 0;   // DAMAGE: per-frame budget, running count (tests)
     this.state = new WeakMap();                        // per car: last gear and throttle, for exhaust pops
     Effects.current = this;                            // debug / test hook (the latest instance)
   }
@@ -399,7 +404,7 @@ export class Effects {
     this.scene.traverse((o) => { objects++; if (o.material) [].concat(o.material).forEach((m) => mats.add(m)); });
     return { alive, cap, shards: this.debris.chip.alive + this.debris.plate.alive, shardCap: this.level.shards,
       big: this.debris.wing.alive + this.debris.wheel.alive, bigCap: this.level.big * 2, children: this.scene.children.length, objects,
-      materials: mats.size, sparks: this.sparks.n, smoke: this.smoke.n, impacts: this.impacts, tyresHit: this.tyreWall?.hits || 0, blocks: this.blocks.count };
+      materials: mats.size, sparks: this.sparks.n, smoke: this.smoke.n, impacts: this.impacts, dmgFx: this.dmgEmitted, tyresHit: this.tyreWall?.hits || 0, blocks: this.blocks.count };
   }
   tyre(c) {
     // smoke from sliding or locked tyres, dust off the track edge
@@ -448,6 +453,35 @@ export class Effects {
         fz * c.v * 0.15 + (Math.random() - 0.5), 0.8, 0.5, 2.2, 0, KERB_DUST, 0.18 * dry);
     }
     this.vehicle(c, false);
+  }
+  // DAMAGE: any driver's damaged vehicle, once per physics step: smoke from 60% damage (heavier and darker from
+  // 85%), sparks from a dragging part (a car on a lost wheel, a truck's bumper) or a floor scraping at 85%+.
+  // Shares the smoke / spark pools and stays inside a per-frame budget (FX_LEVEL dmg), so a wrecked field
+  // cannot flood Low.
+  damage(c) {
+    const d = c.damage || 0, L = c.partsLost;
+    const dragging = c.kind === 'truck' ? !!L?.bumper : c.kind === 'bike' ? false : !!(L && (L.wheelFL || L.wheelFR || L.wheelRL || L.wheelRR));
+    if ((d < 0.6 && !dragging) || this.dmgLeft <= 0 || c.fallen > 0) return false;
+    const v = c.v || 0, sp = Math.abs(v), fx = Math.cos(c.h), fz = Math.sin(c.h), rx = -fz, rz = fx;
+    const kind = c.kind === 'bike' || c.kind === 'truck' ? c.kind : 'car', A = DMG_AT[kind];
+    const heavy = d >= 0.85, rate = this.level.rate;
+    let n = 0;
+    if (d >= 0.6 && Math.random() < (heavy ? 0.55 : 0.12 + (d - 0.6)) * (0.5 + 0.5 * rate)) {
+      const big = kind === 'truck' ? 1.6 : kind === 'bike' ? 0.7 : 1;
+      this.smoke.emit(c.x + fx * A[0] + rx * (Math.random() - 0.5) * 0.6, A[1] + (c.airY || 0), c.z + fz * A[0] + rz * (Math.random() - 0.5) * 0.6,
+        fx * v * 0.12 + (Math.random() - 0.5) * 0.8, 1.2 + Math.random() * (heavy ? 1.6 : 0.8), fz * v * 0.12 + (Math.random() - 0.5) * 0.8,
+        (heavy ? 2.2 : 1.5) + Math.random(), (heavy ? 1.1 : 0.8) * big, (heavy ? 6 : 4) * big, -0.2, heavy ? DMG_SMOKE2 : DMG_SMOKE, heavy ? 0.42 : 0.24);
+      n++;
+    }
+    if ((dragging || heavy) && sp > 12 && this.dmgLeft > n && Math.random() < (dragging ? 0.3 : 0.08) * rate) {
+      const s = Math.random() < 0.5 ? -1 : 1;
+      this.sparks.emit(c.x - fx * 1.2 + rx * s * 0.6, 0.06, c.z - fz * 1.2 + rz * s * 0.6, fx * v * 0.55 + (Math.random() - 0.5) * 3,
+        0.8 + Math.random() * 2.2, fz * v * 0.55 + (Math.random() - 0.5) * 3, 0.12 + Math.random() * 0.15, 0.18, 0.1, 9.8,
+        Math.random() < 0.6 ? SPARK : SPARK2, 0.95);
+      n++;
+    }
+    this.dmgLeft -= n; this.dmgEmitted += n;
+    return n > 0;
   }
   // Exhaust (heat haze, pops) and wet-weather spray for one vehicle; call once per physics step.
   vehicle(c, bike) {
@@ -508,6 +542,7 @@ export class Effects {
   }
   update(dt) {
     this.time += dt;
+    this.dmgLeft = this.level.dmg;   // DAMAGE: fresh budget every frame
     // lit particles follow the ambient light: the fog colour tracks the sky (bright by day, dark at night)
     const f = this.scene.fog?.color;
     const light = f ? Math.max(0.42, Math.min(1, (f.r * 0.3 + f.g * 0.59 + f.b * 0.11) / 0.4)) : 1;   // never inky: smoke and spray scatter light

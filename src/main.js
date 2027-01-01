@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount, crashBike } from './physics.js';
-import { fixParts } from './impact.js';   // IMPACT
+import { fixParts, partEffects } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from './truckMesh.js';   // TRUCK
 import { Post } from './post.js';
@@ -18,7 +18,7 @@ import { forceCrash } from './forceCrash.js';   // WP-B hook: test-only crash tr
 import { buildWorld } from './world.js';
 import { gridSlot } from './grid.js';
 import { vehicleLod, lodStats } from './lod.js';
-import { CIRCUITS } from './circuits.js';
+import { CIRCUITS, circuitGroup } from './circuits.js';
 import { THEMES } from './themes.js';
 import { TIME_PRESET } from './sky.js';
 import { Effects } from './effects.js';
@@ -33,6 +33,11 @@ import { createPodium } from './podium.js';
 import { Recorder, ghostKey, loadGhost, saveGhostIfBest, sampleGhost, ghostTimeAt, ghostify, ghostBytes } from './ghost.js';
 import { newSeason, applyResult, standings, saveSeason, loadSeason, seasonDone, nextCircuit, pointsTable } from './championship.js';
 import { Commentary, CommentaryUI } from './commentary.js';
+// TYRES: wear, flat spots and punctures for every driver (physics hooks in physics.js; this file: seed, HUD, captions, fx)
+import { seedTyres, tyreState, wheelLabel, emitTyreFx, withTyres, tyreClass, forcePuncture } from './tyres.js';
+import { createPits, pitAdvice, pitIssue, inPits } from './pits.js';   // PITS: pit stops for repairs (see the PITS block)
+import { touchActive } from './input.js';
+import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
@@ -90,6 +95,7 @@ let freeCam = null;
 let timeMode = 'circuit', timeNow = 0;
 let arcade = null, arcadeOn = true;
 let weather = createWeather({ mode: 'dry' }), rainFx = null, skids = null, towerT = 0, people = null;
+let pits = createPits(null, null);   // PITS: rebuilt with each circuit (inactive where the circuit has no pit lane)
 const engine = new Engine();
 const sfx = new Sfx(engine, () => ({ state, paused, world, T, circuit, wet: weather?.wet || 0 }));   // AUDIO HOOK
 // ---------- commentary (src/commentary.js): booth logic + lower-third captions + optional voice ----------
@@ -154,13 +160,20 @@ function loadCircuit(id) {
   circuit = CIRCUITS.find((c) => c.id === id) || CIRCUITS[0];
   theme = THEMES[circuit.theme];
   arcade?.dispose(); arcade = null;
-  scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); }); });
+  assist?.clear();   // ASSIST: its line, chevrons and apex dot are disposed with the old circuit
+  // free the old world: geometry, materials and every texture a material holds (map, emissiveMap, normalMap ...)
+  scene.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) [].concat(o.material).forEach((m) => { for (const k in m) if (m[k]?.isTexture) m[k].dispose(); m.dispose(); });
+  });
   scene = new THREE.Scene();
   T = buildTrack(circuit.layout, circuit);
   world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   fx = new Effects(scene, theme);
+  assist = createAssist(scene, T, { hud: $('aid') }); assist.setLevel(assistLevel());   // ASSIST
   fx.attachBarriers(world.feel);   // FEEL: tyre-wall squash, barrier types, gravel
   people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main), teamAccents: DRIVERS.map((d) => d.livery.accent), pit: world.pit });
+  pits = createPits(T, world.pit, { boxes: DRIVERS.length, onEvent: pitEvent });   // PITS: null world.pit -> no pits here
   skids = createSkids(scene, { low: 1500, medium: 3000, high: 5000 }[quality().level] || 3000);
   rainFx = createRain(scene, { low: 900, medium: 2200, high: 4000 }[quality().level] || 2200);
   post.setGrade(theme.grade);
@@ -168,6 +181,16 @@ function loadCircuit(id) {
   makeArcade();
   recordBase = circuit.id === CIRCUITS[0].id ? recordKey0 : `${recordKey0}-${circuit.id}`;
   el.blurb.textContent = circuit.blurb;
+  // airless worlds have no weather: only Dry; dust and ash worlds call the wet option a storm
+  if (el.weatherSel) {
+    const none = circuit.precip === 'none', words = { dust: 'Dust storm', ash: 'Ash fall' }[circuit.precip] || 'Wet';
+    for (const o of el.weatherSel.options) {
+      if (o.value !== 'dry') o.disabled = none;
+      if (o.value === 'wet') o.textContent = words;
+    }
+    if (none && el.weatherSel.value !== 'dry') { el.weatherSel.dataset.prev = el.weatherSel.value; el.weatherSel.value = 'dry'; }
+    else if (!none && el.weatherSel.dataset.prev) { el.weatherSel.value = el.weatherSel.dataset.prev; delete el.weatherSel.dataset.prev; }
+  }
   el.place.textContent = `${circuit.name}, ${(T.L / 1000).toFixed(2)} km`;
   drawMenuPreview();
   applyTime(0);
@@ -221,6 +244,15 @@ let state = 'menu';
 let cars = [], meshes = [], player = null;
 let totalLaps = 3, countdownT = 0, lightsOutAt = 0, raceT = 0, finishOrder = [], doneT = 0;
 let camMode = 'chase', paused = false, difficulty = 0.96;
+// ---- ASSIST: driving aids setting (menu "Driving aids", ?assist=, saved like the other settings) ----
+let assist = null;
+const assistSel = document.getElementById('assist');
+{
+  const want = parseAssist(params.get('assist')) || (() => { try { return parseAssist(localStorage.getItem('apex-line-assist')); } catch { return null; } })();
+  if (want && assistSel) assistSel.value = want;
+  assistSel?.addEventListener('change', () => { try { localStorage.setItem('apex-line-assist', assistSel.value); } catch {} assist?.setLevel(assistLevel()); });
+}
+const assistLevel = () => levelFor(assistSel?.value || 'auto', el.diffSel?.value);
 
 // Free the GPU resources of the previous race's vehicle meshes that the new ones don't reuse (each mesh bakes
 // its own geometry and livery textures). Shared materials / textures still in use are kept; any shared one
@@ -246,6 +278,7 @@ function resetRace() {
     const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, {
       drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, team: d.team, player: !!d.player,
+      box: k,   // PITS: this team's garage box (the same team index people.js uses for the crews)
       laps: -1, check: true, prevS: c.s, lapStart: 0, lastLap: NaN, best: Infinity,
       finished: false, finishTime: 0, livery: d.livery,
     });
@@ -256,6 +289,7 @@ function resetRace() {
     c.updMesh(m, c);
   });
   player = cars.find((c) => c.player);
+  pitsReset(timeTrial);   // PITS: time trial (no rivals) has no pit stops
   feelReset();   // FEEL
   disposeUnused(oldMeshes, [...meshes, ghost.mesh]);
   skids?.clear();
@@ -264,10 +298,13 @@ function resetRace() {
   const seedP = params.get('seed');
   weather = createWeather({
     mode: el.weatherSel?.value || 'changeable', seed: seedP ? +seedP : undefined,
-    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35,
+    raceSecs: (+el.lapsSel.value || 3) * T.L / 50, chance: params.get('rain') === 'soon' ? 1 : 0.35, precip: circuit.precip || 'rain',
   });
+  world.setWeather?.(weather);
   if (params.get('rain') === 'soon' && weather.plan) { weather.plan.start = 8; weather.plan.end = Infinity; }
   T.wet = weather.wet; T.lineDry = weather.lineDry;
+  cars.forEach((c, k) => seedTyres(c, (weather.seed ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0));   // TYRES: puncture odds seeded per race
+  tyreCapT = -99;
   arcade?.reset(cars);
   el.feed && (el.feed.innerHTML = '');
   raceT = 0;
@@ -281,6 +318,7 @@ function startCountdown() {
   champPrepare();   // championship: picks the round's circuit, vehicle and laps (no-op in other modes)
   totalLaps = +el.lapsSel.value || 3;
   difficulty = +el.diffSel.value || 0.96;
+  assist.setLevel(assistLevel());   // ASSIST: Auto follows Rivals (championship rounds use the season's)
   timeMode = el.timeSel.value;
   const wantArcade = el.modeSel.value === 'arcade';
   if (wantArcade !== arcadeOn) { arcadeOn = wantArcade; makeArcade(); }
@@ -354,21 +392,25 @@ function update(dt) {
   {
     const ev = weather.update(dt, state === 'race');
     T.wet = weather.wet; T.lineDry = weather.lineDry;
-    if (ev === 'rain') flash('Rain! Grip is dropping', 2.4);
-    else if (ev === 'clearing') flash('Rain easing: a dry line will form', 2.2);
+    if (ev === 'rain') flash(weather.words.start, 2.4);
+    else if (ev === 'clearing') flash(weather.words.clear, 2.2);
   }
   const human = readInput(dt);
   for (const c of cars) {
+    pits.update(c, dt, raceT, { racing: state === 'race', autoPlayer: c.player && touchActive(), aiPlayer: c.player && AUTO });   // PITS
     let inp;
-    if (c.player && !AUTO && !c.finished) inp = human;
+    if (pits.driving(c)) inp = pits.input(c);   // PITS: the pit autopilot (box, stop, pull out; the whole lane on touch)
+    else if (c.player && !AUTO && !c.finished) inp = assist.assistInput(c, human);   // ASSIST: Full only, a little brake when far too fast
     else {
       const drv = c.player ? { skill: 0.93, lane: 0 } : c.drv;
       const lane = drv.lane + (arcade ? aiHazardOffset(c, T, arcade, drv.lane) : 0);
       inp = aiInput(c, T, c.finished ? { skill: drv.skill * 0.75, lane } : { ...drv, lane }, cars);
     }
+    inp = pits.limit(c, inp);   // PITS: pit-lane speed limiter
     c.input = inp;
     stepCar(c, inp, dt, T);
-    if (state === 'race' && (!c.player || AUTO)) autoRecover(c, T, dt);
+    pits.hold(c);   // PITS: held in the box during the stop
+    if (state === 'race' && (!c.player || AUTO) && !inPits(c)) autoRecover(c, T, dt);
     updateLaps(c);
     hudSplit(c);   // HUD: interval timing for the position tower
   }
@@ -388,6 +430,8 @@ function update(dt) {
   for (const c of cars) {
     if (c.impact) { const im = c.impact; c.impact = null; feelImpact(c, im); sfx.impact(c, im, player); }   // FEEL: effects, shake, hit-stop, crash cam; AUDIO HOOK
     feelParts(c);                                                                // FEEL: parts off -> debris
+    fx.damage(c);                                                                // DAMAGE: smoke / sparks, every driver
+    tyreEvents(c, dt);                                                          // TYRES: captions, commentary, sound, particles
     if (c.kind === 'bike') {
       emitBikeFx(fx, c);
       if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
@@ -411,11 +455,12 @@ function showResults() {
   state = 'done';
   const order = [...cars].sort((a, b) => progress(b) - progress(a));
   const winner = finishOrder[0];
-  el.resultsBody.innerHTML = `<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Best lap</td>${arcade ? '<td>Hits</td>' : ''}</tr>` + order.map((c, k) => {
+  const stopsCol = pits.enabled;   // PITS: pit stops per driver
+  el.resultsBody.innerHTML = `<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Best lap</td>${stopsCol ? '<td>Stops</td>' : ''}${arcade ? '<td>Hits</td>' : ''}</tr>` + order.map((c, k) => {
     let gap;
     if (c.finished) gap = c === winner ? fmt(c.finishTime) : `+${(c.finishTime - winner.finishTime).toFixed(3)}s`;
     else gap = `on lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}`;
-    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}</td>${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
+    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}</td>${stopsCol ? `<td>${c.pit?.stops || 0}</td>` : ''}${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
   }).join('');
   champResults(order);
   el.results.classList.remove('hidden');
@@ -470,8 +515,8 @@ function updateCamera(dt) {
 
 function updateHud() {
   if (el.wx) {
-    const lbl = weather.rain > 0.12 ? 'Rain' : weather.label();
-    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
+    const lbl = weather.rain > 0.12 ? weather.words.now : weather.label();
+    el.wx.textContent = lbl === 'Dry' && !weather.plan ? '' : `${weather.precip !== 'rain' && lbl !== 'Dry' ? '≋' : lbl === 'Rain' ? '☂' : lbl === 'Dry' ? '☁' : '💧'} ${lbl}${weather.wet > 0.08 && weather.lineDry > 0.5 ? ': dry line' : ''}`;
     el.wx.className = lbl === 'Dry' ? '' : 'wet';
   }
   const c = player; if (!c) return;
@@ -503,6 +548,8 @@ function updateHud() {
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
   feelHud(c);   // FEEL: damage diagram
+  tyreHud(c);   // TYRES: tyre marks on the same diagram
+  pitHud(c);    // PITS: limiter, service panel, Box suggestion
   engine.update(g.rpm, (c.input?.throttle || (state === 'countdown' ? 0.3 : 0)), state === 'race' || state === 'countdown', c.kind);
   engine.updateFrom(c, undefined);   // AUDIO HOOK: virtual gearbox + per-class voice
 
@@ -516,6 +563,71 @@ function updateHud() {
     if (o.player) { mapCtx.strokeStyle = '#fff'; mapCtx.lineWidth = 2; mapCtx.stroke(); }
   }
 }
+
+// ======================= PITS: pit stops for repairs (src/pits.js) =======================
+// Every driver can box. You: steer into the pit entry road, or press B (touch: BOX) to arm a stop on the next
+// pass; B again picks Full repair, Tyres only, then cancels. The lane has a limiter; the last metres into your
+// box, the stop and pulling out are automatic (on touch the whole lane is). HUD: the limiter tag, the service
+// panel with a countdown, a polite "Box this lap?" once per problem, and the time the stop cost.
+const pitEl = $('pit'), boxBtn = $('t-box');
+const pitUi = { html: null, adviceT: 0, advice: '', seen: new Set(), doneT: 0, done: '', lim: false, guns: new Map(), boxable: null, t: 0 };
+const PLAN_LABEL = { auto: 'Repair what is needed', full: 'Full repair', tyres: 'Tyres only' };
+function pitsReset(timeTrial) {
+  pits.reset(cars, { totalLaps, enabled: !timeTrial });
+  pitUi.seen.clear(); pitUi.adviceT = 0; pitUi.doneT = 0; pitUi.html = null; pitUi.lim = false; pitUi.guns.clear();
+}
+function pitEvent(e) {
+  commentary.event(e);   // commentary hook: "X dives into the pits", "a 21-second stop for Y", "comes out in P7"
+  const c = e.car;
+  if (e.type === 'pit_out' && c?.player) {
+    pitUi.done = `Stop ${(e.stop || 0).toFixed(1)} s · pit lane ${(e.secs || 0).toFixed(1)} s`; pitUi.doneT = 5;
+    pitUi.seen.clear();   // a new problem after the stop gets its own suggestion
+  }
+}
+function pitSounds() {   // AUDIO: wheel guns and your limiter beep (through the master mute and one-shot budget)
+  for (const c of cars) {
+    const w = pits.gunWheel(c), was = pitUi.guns.get(c) ?? -1;
+    if (w !== was) { pitUi.guns.set(c, w); if (w >= 0) sfx.pit?.('gun', c, player); }
+  }
+  const lim = !!player?.pit?.lim;
+  if (lim && !pitUi.lim) sfx.pit?.('limiter', player, player);
+  pitUi.lim = lim;
+}
+function pitHud(c) {
+  if (!pitEl) return;
+  pitSounds();
+  // timers in race time (so ?ts= and pauses behave)
+  const real = Math.max(0, raceT - pitUi.t); pitUi.t = raceT;
+  let html = '';
+  const st = pits.status(c);
+  if (st && state === 'race' && !c.finished) {
+    // a polite suggestion, once per problem
+    const why = pitIssue(c, true);
+    if (why && !pitUi.seen.has(why) && !st.phase && !st.want) { pitUi.seen.add(why); pitUi.advice = pitAdvice(c) || ''; pitUi.adviceT = 7; }
+    if (pitUi.adviceT > 0) pitUi.adviceT -= real;
+    if (pitUi.doneT > 0) pitUi.doneT -= real;
+    const touch = document.body.classList.contains('touch');
+    if (st.phase === 'service' || st.phase === 'release') {
+      const rows = (st.items || []).map((it) => `<li class="${it.done ? 'ok' : ''}"><span>${it.label}</span><span>${it.done ? '✓' : it.t.toFixed(1) + ' s'}</span></li>`).join('');
+      html = `<div class="ph">Pit stop <small>${PLAN_LABEL[st.plan] || ''}</small></div><div class="cd">${st.phase === 'service' ? st.left.toFixed(1) : 'GO'}</div><ul>${rows}</ul>` +
+        (st.held ? '<div class="hold">Wait: car passing in the fast lane</div>' : '');
+    } else if (st.phase === 'box' && st.queued) html = `<div class="lim">PIT LIMITER ${st.limit}</div><div class="sub">Box busy: waiting for your teammate</div>`;
+    else if (st.lim) html = `<div class="lim">PIT LIMITER ${st.limit}</div>`;
+    else if (st.phase) html = '<div class="sub">Pit lane</div>';
+    else if (st.want) html = `<div class="arm">BOX THIS LAP</div><div class="sub">${PLAN_LABEL[st.plan]} · ${touch ? 'tap BOX to change' : 'B to change'}</div>`;
+    else if (pitUi.doneT > 0) html = `<div class="sub">${pitUi.done}</div>`;
+    else if (pitUi.adviceT > 0 && pitUi.advice) html = `<div class="ask">${pitUi.advice}</div><div class="sub">${touch ? 'Tap BOX' : 'Press B'} to come in</div>`;
+  }
+  if (html !== pitUi.html) {
+    pitUi.html = html; pitEl.innerHTML = html;
+    pitEl.className = !html ? 'hidden' : st?.phase === 'service' || st?.phase === 'release' ? 'svc' : '';
+  }
+  // touch: the BOX button only when it matters (a problem, armed, or coming up to the pit entry)
+  const boxable = !!(st && state === 'race' && !c.finished && (!st.phase || st.phase === 'in') && (st.want || pitUi.adviceT > 0 || pitIssue(c, true) || st.toEntry < 900));
+  if (boxable !== pitUi.boxable) { pitUi.boxable = boxable; el.hud.classList.toggle('boxable', boxable); }
+  if (boxBtn) boxBtn.classList.toggle('armed', !!st?.want);
+}
+// ======================= end PITS =======================
 
 // ======================= FEEL: impact feedback (src/feel.js) =======================
 // Camera trauma shake, hit-stop, FOV punch, slow-mo crash cam, gamepad rumble, barrier responses and the HUD
@@ -607,7 +719,7 @@ function feelPartOff(c, seen, P, name) {
   if (seen.has(name)) return;
   seen.add(name);
   // car wings and wheels come from the mesh's own part-lost hook (with the real pose); the rest spawn here
-  if (!(c.kind === 'car' && MESH_PARTS.includes(name)) && !c._partSeen?.has(name)) fx.partLost(c, name, null);
+  if (!(c.kind === 'car' && MESH_PARTS.includes(name)) && !c._partSeen?.has(name) && name !== 'fork') fx.partLost(c, name, null);   // DAMAGE: a bent fork stays on
   if (P && !/endplate/i.test(name)) P['lost:' + partKey(c.kind, name, 0, 0)] = 1;
 }
 const _partM = new THREE.Matrix4();
@@ -650,7 +762,7 @@ function feelReplayCam() {
   }
 }
 // HUD damage diagram: the player's vehicle from above, parts tinted by damage, lost parts outlined
-const dmgDiag = { box: $('dmgmap'), kind: '', key: '', lost: null, t: 0, els: null };
+const dmgDiag = { box: $('dmgmap'), kind: '', key: '', lost: null, t: 0, els: null, tyEls: null, flEls: null, tyT: 0, tyKey: '', tyHurt: false };   // TYRES: ty* fields
 function feelHud(c) {
   if (!dmgDiag.box) return;
   if (performance.now() < dmgDiag.t) return;
@@ -658,8 +770,9 @@ function feelHud(c) {
   const kind = DIAGRAM_PARTS[c.kind] ? c.kind : 'car';
   if (kind !== dmgDiag.kind) {
     dmgDiag.kind = kind; dmgDiag.key = '';
-    dmgDiag.box.innerHTML = diagramSvg(kind);
+    dmgDiag.box.innerHTML = withTyres(diagramSvg(kind), kind);   // TYRES: tyre outlines + flat-spot bars on top
     dmgDiag.els = [...dmgDiag.box.querySelectorAll('[data-p]')];
+    dmgDiag.tyEls = [...dmgDiag.box.querySelectorAll('[data-t]')]; dmgDiag.flEls = [...dmgDiag.box.querySelectorAll('[data-f]')]; dmgDiag.tyKey = '';
   }
   // repairs (Arcade lap fix) scale the diagram down with the overall damage
   const P = c._feelParts || (c._feelParts = {});
@@ -678,7 +791,7 @@ function feelHud(c) {
     worst = Math.max(worst, lost ? 1 : lvl);
     if (el.getAttribute('class') !== st) el.setAttribute('class', st);
   }
-  if (key !== dmgDiag.key) { dmgDiag.key = key; dmgDiag.box.classList.toggle('hurt', worst >= 0.12); }
+  if (key !== dmgDiag.key) { dmgDiag.key = key; dmgDiag.box.classList.toggle('hurt', worst >= 0.12 || dmgDiag.tyHurt); }
 }
 // physics-side part health if WP-A provides it: c.partDamage[name] (0..1) or c.parts[name].health (1 = fine)
 function partLevel(c, p) {
@@ -688,6 +801,45 @@ function partLevel(c, p) {
 }
 function partIsLost(c, p) { const pp = c.parts?.[p]; return !!(pp && (pp.lost || pp.detached)); }
 // ======================= end FEEL =======================
+
+// ======================= TYRES (src/tyres.js) =======================
+// Physics wears, flat-spots and punctures every vehicle's tyres. Here: the player's captions ("Lock-up! Flat spot
+// front-left", debounced; "Puncture! Rear-right"), the booth for anyone's puncture, the puncture sound (sfx: muted
+// unless M, one-shot budget), lock-up puffs, shredded rubber and rim sparks (every car), and the HUD tyre marks.
+let tyreCapT = -99;
+function tyreEvents(c, dt) {
+  const ty = c.tyres;
+  if (!ty) return;
+  if (ty.evFlat >= 0) {
+    if (c === player && raceT - tyreCapT > 4) { tyreCapT = raceT; flash(`Lock-up! Flat spot ${wheelLabel(c.kind, ty.evFlat).toLowerCase()}`, 1.4); }
+    ty.evFlat = -1;
+  }
+  if (ty.evPunct >= 0) {
+    const w = ty.evPunct; ty.evPunct = -1;
+    if (c === player) { flash(`Puncture! ${wheelLabel(c.kind, w)}`, 2.6); tyreCapT = raceT; }
+    commentary.event({ type: 'puncture', target: c, wheel: wheelLabel(c.kind, w).toLowerCase() });
+    sfx.puncture?.(c, player);
+  }
+  if (c === player) sfx.tyreFlap?.(c, dt);
+  if (!(c.fallen > 0)) emitTyreFx(fx, c, quality().level === 'low');
+}
+function tyreHud(c) {
+  if (!dmgDiag.tyEls || performance.now() < dmgDiag.tyT) return;
+  dmgDiag.tyT = performance.now() + 120;
+  const ty = c.tyres; if (!ty) return;
+  let key = '', hurt = false;
+  for (let k = 0; k < dmgDiag.tyEls.length; k++) {
+    const el = dmgDiag.tyEls[k], w = +el.dataset.t, cls = tyreClass(ty, w), fl = ty.flat[w] > 0.12 && !ty.punct[w] ? 'on' : '';
+    key += cls + fl;
+    if (cls !== 'tw0' || fl) hurt = true;
+    if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
+    const f = dmgDiag.flEls[k];
+    if (f && f.getAttribute('class') !== fl) f.setAttribute('class', fl);
+  }
+  dmgDiag.tyHurt = hurt;
+  if (key !== dmgDiag.tyKey) { dmgDiag.tyKey = key; if (hurt) dmgDiag.box.classList.add('hurt'); }
+}
+// ======================= end TYRES =======================
 
 // ======================= HUD: position tower, revs (any grid size) =======================
 // Interval timing: the track is cut into SPLITS pieces a lap; a car's gap is how long after the first car
@@ -852,13 +1004,16 @@ function setupMenuCards() {
   sync();
   // circuit thumbnails from the layout control points
   const thumbs = $('c-thumbs');
-  thumbs.innerHTML = CIRCUITS.map((c) => {
+  const thumb = (c) => {
     const pts = c.layout; let a = Infinity, b = -Infinity, d = Infinity, e = -Infinity;
     for (const [x, z] of pts) { a = Math.min(a, x); b = Math.max(b, x); d = Math.min(d, z); e = Math.max(e, z); }
     const path = pts.map(([x, z], k) => `${k ? 'L' : 'M'}${(x - a).toFixed(0)} ${(z - d).toFixed(0)}`).join('') + 'Z';
     const p = Math.max(b - a, e - d) * 0.08;
     return `<button type="button" data-v="${c.id}" title="${c.name}" aria-label="${c.name}, ${c.region}"><svg viewBox="${(-p).toFixed(0)} ${(-p).toFixed(0)} ${(b - a + 2 * p).toFixed(0)} ${(e - d + 2 * p).toFixed(0)}"><path d="${path}"/></svg></button>`;
-  }).join('');
+  };
+  // grouped: Earth, then Space (circuits.js circuitGroup)
+  const groups = [...new Set(CIRCUITS.map(circuitGroup))];
+  thumbs.innerHTML = groups.map((g) => `<div class="c-grp" data-g="${g}" role="group" aria-label="${g} circuits"><span class="c-grp-lbl">${g}</span>${CIRCUITS.filter((c) => circuitGroup(c) === g).map(thumb).join('')}</div>`).join('');
   const pick = (id) => { if (state !== 'menu' || id === el.circuitSel.value) return; el.circuitSel.value = id; el.circuitSel.dispatchEvent(new Event('change')); };
   thumbs.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(b.dataset.v); });
   const step = (d) => { const i = CIRCUITS.findIndex((c) => c.id === el.circuitSel.value); pick(CIRCUITS[(i + d + CIRCUITS.length) % CIRCUITS.length].id); };
@@ -959,6 +1114,7 @@ function replayFrame(real) {
   const info = replay.camera(camera, proxies, meshes, real);
   replayFocus = info.target;
   feelReplayCam();   // FEEL: cut to the crash spot as the replay passes a Big crash
+  if (replay.playing) for (const p of proxies) emitTyreFx(fx, p, quality().level === 'low');   // TYRES: puffs, rubber, rim sparks
   rpUiT -= real;
   if (rpUiT <= 0) {
     rpUiT = 0.1;
@@ -1066,12 +1222,15 @@ function ghostFrame() {
 }
 
 // ================= CHAMPIONSHIP: a season of Grand Prix races (src/championship.js) =================
-// Mode "Championship": every circuit in CIRCUITS order (or 4 of them for a short season), Grand Prix rules, points
-// for every finishing position (the table scales with the grid size), saved in localStorage.
+// Mode "Championship": every Earth circuit in CIRCUITS order (or 4 of them for a short season), Grand Prix rules,
+// points for every finishing position (the table scales with the grid size), saved in localStorage. The space
+// worlds (low gravity, dust and ash) stay one-off races: CHAMP_IDS is the one calendar the label, the saved-season
+// check and a new season all use.
+const CHAMP_IDS = CIRCUITS.filter((c) => circuitGroup(c) === 'Earth').map((c) => c.id);
 const cEl = { box: $('champ'), status: $('champ-status'), len: $('champ-len'), cont: $('champ-continue'), fresh: $('champ-new'), results: $('champ-results'), next: $('champ-next'), again: $('again') };
-let season = (() => { try { return loadSeason(localStorage, CIRCUITS.map((c) => c.id), DRIVERS.map((d) => d.name)); } catch { return null; } })();
+let season = (() => { try { return loadSeason(localStorage, CHAMP_IDS, DRIVERS.map((d) => d.name)); } catch { return null; } })();
 let champRace = false, champApplied = false;
-if (cEl.len?.options[0]) cEl.len.options[0].textContent = `Full season: ${CIRCUITS.length} races`;
+if (cEl.len?.options[0]) cEl.len.options[0].textContent = `Full season: ${CHAMP_IDS.length} races`;
 const champOn = () => el.modeSel.value === 'championship';
 const champStore = (s) => { try { saveSeason(localStorage, s); } catch {} };
 const cName = (id) => CIRCUITS.find((c) => c.id === id)?.name || id;
@@ -1089,12 +1248,12 @@ function champMenu() {
       `You: P${me + 1}, ${tab[me]?.points || 0} pts · ${({ bike: 'Superbikes', truck: 'Race trucks' })[season.vehicle] || 'Single-seaters'}, ${season.laps} laps`;
   } else if (season) {
     cEl.status.textContent = `Last season's champion: ${standings(season)[0].name}. Start a new season.`;
-  } else cEl.status.textContent = 'Race every circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
+  } else cEl.status.textContent = 'Race every Earth circuit in turn under Grand Prix rules. Points for each finishing position; the season is saved in this browser.';
 }
 function champNew() {
   const diff = +el.diffSel.value;
   season = newSeason({
-    circuits: CIRCUITS.map((c) => c.id), drivers: DRIVERS.map((d) => ({ name: d.name, color: d.livery.main, player: !!d.player })),
+    circuits: CHAMP_IDS, drivers: DRIVERS.map((d) => ({ name: d.name, color: d.livery.main, player: !!d.player })),
     short: cEl.len?.value === 'short', vehicle: vehicleKind(el.vehicleSel.value),
     laps: +el.lapsSel.value || 3, difficulty: diff > 0 ? diff : 0.96,
   });
@@ -1150,9 +1309,12 @@ function handleKeys() {
   if (p.has('KeyP') || p.has('Escape')) {
     if (state === 'race') { paused = !paused; el.pause.classList.toggle('hidden', !paused); cmtUI.pause(paused); }
   }
-  if (p.has('KeyR') && state === 'race' && player && !player.finished) {
+  if (p.has('KeyB') && state === 'race' && !paused && player && !player.finished) pits.cycle(player);   // PITS: Box this lap / plan / cancel
+  // R puts you back on the track; it never repairs anything (that is what the pits are for). Not while in your box.
+  if (p.has('KeyR') && state === 'race' && player && !player.finished && !['box', 'service', 'release', 'out'].includes(player.pit?.phase)) {
+    pits.cancel(player);   // PITS
     const i = player.idx;
-    if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0 });
+    if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0, air: 0, airT: 0, airY: 0 });
   }
 }
 $('start').addEventListener('click', startCountdown);
@@ -1173,7 +1335,11 @@ $('quit')?.addEventListener('click', () => {
 });
 
 // ---------- main loop ----------
-el.circuitSel.innerHTML = CIRCUITS.map((c) => `<option value="${c.id}">${c.name} (${c.region})</option>`).join('');
+{ // circuits grouped: Earth, then Space
+  const opt = (c) => `<option value="${c.id}">${c.name} (${c.region})</option>`;
+  const groups = [...new Set(CIRCUITS.map(circuitGroup))];
+  el.circuitSel.innerHTML = groups.map((g) => `<optgroup label="${g}">${CIRCUITS.filter((c) => circuitGroup(c) === g).map(opt).join('')}</optgroup>`).join('');
+}
 const savedCircuit = params.get('circuit') || (() => { try { return localStorage.getItem('apex-line-circuit'); } catch { return null; } })();
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
 if (params.get('time')) el.timeSel.value = params.get('time');
@@ -1228,6 +1394,9 @@ function frame(now) {
     if (podium) podiumFrame(real);
   }
   if (state === 'menu') menuPreviewTick(real);
+  // ASSIST: only while you race (never in the menu, replay, podium or results, never for the ghost or the AI)
+  assist.update(player, cars, real, { active: state === 'race' && !paused && !feel.crashCam.active && !el.hud.classList.contains('hidden'),
+    arcade: !!arcade, raceT, touch: document.body.classList.contains('touch') });
   ghostFrame();
   if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE * feel.fxScale); }
   {
@@ -1259,17 +1428,19 @@ function frame(now) {
   }
   skids.update();
   people.update(paused ? 0 : real, cars);
+  if (pits.active) people.setCrews?.(pits.crewTargets(state === 'replay' && proxies ? proxies : cars), paused ? 0 : real * (state === 'replay' ? replay?.speed || 1 : TIME_SCALE));   // PITS: crews at work
   {
     // weather visuals: rain, darker sky, wet road, spray, rain lights, umbrellas in the stands
     const night = world.sky.state.night || 0;
-    rainFx.update(paused ? 0 : real, camera, weather.rain, 1 - 0.8 * night);
+    const rainK = weather.precip === 'rain' ? weather.rain : 0;    // dust and ash storms draw their own particles (space.js)
+    rainFx.update(paused ? 0 : real, camera, rainK, 1 - 0.8 * night);
     world.sky.setOvercast?.(weather.overcast);
     world.setWet?.(weather.wet * (1 - 0.35 * weather.lineDry));
-    fx.setWet?.(weather.wet);
+    fx.setWet?.(weather.precip === 'rain' ? weather.wet : 0);
     setRainLights?.(weather.rain > 0.1 || weather.wet > 0.5, night);
-    setCrowdRain(weather.rain);
-    world.updateLights?.(cars, player, weather.rain);   // floodlight pools, headlights, wet reflections (lights.js)
-    post.rain = camMode === 'cockpit' ? weather.rain : 0;
+    setCrowdRain(rainK);
+    world.updateLights?.(cars, player, rainK);   // floodlight pools, headlights, wet reflections (lights.js); dust and ash are not rain
+    post.rain = camMode === 'cockpit' ? rainK : 0;
   }
   post.night = world.sky.state.night || 0;
   const kmh = player && state === 'race' ? Math.max(0, player.v) * 3.6 : 0;
@@ -1289,7 +1460,7 @@ if (params.has('debug')) {
   pre.id = 'dbg'; pre.style.cssText = 'position:fixed;left:250px;bottom:10px;color:#fff;font:11px monospace;margin:0;pointer-events:none';
   document.body.appendChild(pre);
   setInterval(() => {
-    pre.textContent = JSON.stringify({ state, t: +raceT.toFixed(1), cars: cars.map((c) => [c.name, c.laps, +c.v.toFixed(1), +c.lat.toFixed(1), c.finished]) });
+    pre.textContent = JSON.stringify({ state, t: +raceT.toFixed(1), cars: cars.map((c) => [c.name, c.laps, +c.v.toFixed(1), +c.lat.toFixed(1), c.finished, c.pit?.phase || undefined]) });
   }, 250);
 }
 
@@ -1316,6 +1487,8 @@ window.__apex = {
   get lod() { return lodStats(meshes); },
   get weather() { return weather; },
   get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
+  get assist() { return assist?.info(); },   // ASSIST
+  setAssist: (v) => { if (assistSel) assistSel.value = v; assist?.setLevel(assistLevel()); },   // ASSIST
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
   // replay + podium
   get replay() { return replay && { t: replay.t, t0: replay.t0, t1: replay.t1, playing: replay.playing, speed: replay.speed, follow: replay.follow, shot: replay.shot?.type }; },
@@ -1341,8 +1514,24 @@ window.__apex = {
   setFeel: (m) => { feel.setMode(m); if (shakeSel) shakeSel.value = feel.mode; },
   impact: (o = {}) => { const c = o.car != null ? cars[o.car] : player; if (!c) return null; c.impact = { strength: (o.vn ?? 20) / 30, x: c.x + Math.cos(c.h) * 2.2, z: c.z + Math.sin(c.h) * 2.2, kind: o.kind || 'wall', ...o }; return c.impact; },
   partLost: (part) => player && onPartLost(player, part || 'front wing', null),
+  // DAMAGE debug: set car k's damage state { damage, wing, parts: [...], bend: [FR, FL, RR, RL] } (physics applies it)
+  setDamage: (k, o = {}) => { const c = cars[k]; if (!c) return null; if (o.damage != null) c.damage = o.damage;
+    c.partsLost = c.partsLost || {}; if (o.wing) { c.partsLost.frontWing = c.partsLost.frontEndplate = true; c.wingDamage = 1; }
+    for (const p of o.parts || []) c.partsLost[p] = true; if (o.bend) c.wheelDamage = o.bend.slice();
+    c.partsFx = partEffects(c); return { damage: c.damage, wing: c.wingDamage, fx: { ...c.partsFx } }; },
   // FEEL debug: a hard hit from another vehicle throws the player's bike rider off (physics classifies lowside/highside)
   crashBike: (vn = 30) => { if (!player || player.kind !== 'bike') return null; const ok = crashBike(player, vn); player.impact = { strength: vn / 30, vn, kind: 'car', barrier: null, x: player.x, z: player.z }; return ok && player.crashType; },
+  // TYRES: state of a car's tyres, and forcing one for screenshots / tests (who: car index, default the player)
+  tyres: (who) => { const c = who != null ? cars[who] : player; return c && { ...tyreState(c), wear: [...c.tyres.wear], flat: [...c.tyres.flat], punct: [...c.tyres.punct], puncT: [...c.tyres.puncT] }; },
+  puncture: (w = 0, who) => { const c = who != null ? cars[who] : player; if (c) forcePuncture(c, w); },
+  setTyres: (o = {}, who) => { const c = who != null ? cars[who] : player; if (!c) return; for (const k of ['wear', 'flat']) if (o[k]) o[k].forEach((x, w) => { if (w < c.tyres.n) c.tyres[k][w] = x; }); },
   tyreSpots: () => (world.feel?.tyres?.spots || []).map((s) => s.slice()),
+  // PITS: state, a Box request for you or any car, and lane points for debug cameras
+  get pits() { return { active: pits.active, enabled: pits.enabled, pit: world.pit, status: player ? pits.status(player) : null, crewAway: people?.crewAway ?? 0,
+    cars: cars.map((c) => ({ name: c.name, phase: c.pit?.phase || '', stops: c.pit?.stops || 0, laps: c.laps, box: c.box })) }; },
+  box: (plan = 'auto') => player && pits.request(player, plan),
+  pitCar: (k, plan = 'auto') => cars[k] && pits.request(cars[k], plan),
+  setDamage: (k, d, wing) => { const c = k == null ? player : cars[k]; if (c) { c.damage = d; if (wing != null) c.wingDamage = wing; } },
+  pitPoint: (rel, m) => pits.point(rel, m),
   surfaceAt: (k, side) => world.feel?.surfaceAt?.(k, side),
 };

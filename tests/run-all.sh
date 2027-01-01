@@ -8,7 +8,7 @@ bad=0
 printf '%-20s %4s %5s\n' name exit fails
 for f in tests/*.mjs; do
   n=$(basename "$f" .mjs)
-  case "$n" in browser|audio-browser*|budget|webaudio-mock) continue ;; esac
+  case "$n" in browser|audio-browser*|budget|damage-measure|webaudio-mock) continue ;; esac
   node "$f" > "$LOGS/$n.log" 2>&1
   code=$?
   fails=$(grep -c '^FAIL' "$LOGS/$n.log")
