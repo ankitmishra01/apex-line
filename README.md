@@ -47,7 +47,7 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 
 ## How it was built
 
-Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. Release 1 shipped on 31 December with 105 commits.
+Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. Release 1 shipped on 31 December after more than 100 commits.
 
 **Parallel agents.** The work was split across several Claude Code agents, each on its own git worktree and branch, working at the same time on separate parts of the game. The first round covered the track, the vehicles, the people and scenery, and the weather. Later rounds covered the new circuits, race trucks, commentary, touch controls, the ghost car, the championship, replays and the podium, the menu and HUD, the 12-car grid, crash physics, crash feel, the sound engine, graphics and crowd realism. An orchestrating Claude Code session handed out the work, merged each branch into an integration branch, settled conflicts, and ran the checks below before anything reached `main`.
 
