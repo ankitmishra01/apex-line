@@ -721,7 +721,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     const acc = new Acc();
     for (const o of [-1, 1]) for (const y0 of [0.42, 0.76]) acc.add(wall(T, (k) => barLat(o, k) - o * 0.1, 0.3, 4, (k) => !concrete(k), y0));
     const rails = new THREE.Mesh(acc.geo(), railMat);
-    rails.castShadow = true; rails.receiveShadow = true; scene.add(rails);
+    rails.castShadow = !lo; rails.receiveShadow = true; scene.add(rails);   // PERF: Low: no rail shadows (the lap-long mesh is drawn whole in the shadow pass)
     const every = Math.max(1, Math.round((lo ? 4 : 2.5) * m1));
     for (const o of [-1, 1]) for (let k = 0; k < n; k += every) if (!concrete(k)) {
       const l = barLat(o, k) + o * 0.05;
@@ -739,7 +739,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
         c.fillStyle = 'rgba(255,255,255,.07)'; for (let x = 0; x < w; x += 4) c.fillRect(x, y0 + 12, 2, 8);
       }
     }));
-    const geo = new THREE.CylinderGeometry(0.3, 0.3, 0.92, 12, 1);
+    const geo = new THREE.CylinderGeometry(0.3, 0.3, 0.92, lo ? 8 : 12, 1);   // PERF: 8 sides on Low
     geo.translate(0, 0.46, 0);
     // dark caps: vertex colours (white on the sides, near-black on top/bottom)
     const cols = [], nrm = geo.attributes.normal;
@@ -760,7 +760,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       m4.compose(p.set(x, 0, z), q, sc.set(1, R(0.97, 1.03), 1)); inst.setMatrixAt(i, m4);
       inst.setColorAt(i, cc.setScalar(R(0.8, 1.1)));
     });
-    inst.castShadow = true; inst.receiveShadow = true; scene.add(inst);
+    inst.castShadow = !lo; inst.receiveShadow = true; scene.add(inst);   // PERF: Low: no tyre-wall shadows (every tyre on the lap was drawn in the shadow pass)
     tyreInfo = { inst, spots };   // FEEL: effects.js squashes these on a hit
     // the belt across their front face, where the physics wall is
     const beltTex = canvasTex(128, 32, (c, w, h) => {
@@ -1333,7 +1333,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
   if (!theme.street) {
-    const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5); tuftGeo.translate(0, 0.4, 0);
+    const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5, 1, true); tuftGeo.translate(0, 0.4, 0);   // PERF: open base (it sits under the ground): half the triangles
     const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
     const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
     const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), NT);
@@ -1363,7 +1363,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       }
     }
     tufts.count = nt; stones.count = ns;
-    stones.castShadow = true;
+    stones.castShadow = !lo;   // PERF: Low: stones cast no shadow
     scene.add(tufts, stones);
   }
 
