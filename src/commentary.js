@@ -1063,13 +1063,13 @@ export class Commentary {
     const lead = this.order[0];
     const t1 = this.map.corners[0]?.name || 'the first corner';
     if (this.leadChanges) { /* already called as it happened */ }
-    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 8, ttl: 6, vars: { A: lead, t1 } });
-    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 8, ttl: 6, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
+    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 9, ttl: 10, vars: { A: lead, t1 } });
+    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 9, ttl: 10, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
     const P = this.player;
     if (P && P !== lead) {
       const g = this.info.get(P).grid, now = this._pos(P);
       const vars = { pos: `P${now}`, posw: ordw(now), gridw: ordw(g), n: places(Math.abs(g - now)), t1 };
-      this._say(now < g ? 'start_player_up' : now > g ? 'start_player_down' : 'start_player_same', { pri: 6, ttl: 8, vars, follow: 'c_start', fp: 0.5, fvars: { A: lead, t1 } });
+      this._say(now < g ? 'start_player_up' : now > g ? 'start_player_down' : 'start_player_same', { pri: 7, ttl: 12, vars, follow: 'c_start', fp: 0.5, fvars: { A: lead, t1 } });
     }
   }
 
@@ -1102,8 +1102,8 @@ export class Commentary {
       const vars = { A: lead, B: second, gap: gap.toFixed(1), lap: ll, laps: this.totalLaps, left: this._lapsLeft(ll) };
       if (ll === this.totalLaps && this.totalLaps > 1 && !this.finalSaid) {
         this.finalSaid = true;
-        if (lead.player) this._say('final_lap_you_lead', { pri: 8, ttl: 5, vars });
-        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 8, ttl: 5, vars });
+        if (lead.player) this._say('final_lap_you_lead', { pri: 9, ttl: 9, vars });
+        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 9, ttl: 9, vars });
         if (P && P !== lead && !P.finished) this._say('final_lap_you', { pri: 6, ttl: 8, delay: 2, vars: { pos: `P${this._pos(P)}`, posw: ordw(this._pos(P)) } });
       } else if (ll >= 2 && ll < this.totalLaps) { this._say(lead.player ? 'lap_lead_you' : 'lap_lead', { pri: 3, ttl: 6, vars }); this.lastGapT = this.talkT; }
     }
@@ -1304,7 +1304,7 @@ export class Commentary {
     if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 8 }); }
     if (!s.rain && w.rain > 0.12) {
       s.rain = true; s.clearing = false; s.dryLine = false; s.everWet = true;
-      this._say('rain', { pri: 8, ttl: 10, follow: 'c_rain', fp: 0.8 });
+      this._say('rain', { pri: 9, ttl: 16, follow: 'c_rain', fp: 0.8 });
     }
     if (s.rain && !s.deep && w.wet > 0.55 && w.rain > 0.2) { s.deep = true; this._say('wet_deep', { pri: 5, ttl: 12 }); }
     if (s.rain && w.rain < 0.05) { s.rain = false; s.clearing = true; this._say('clearing', { pri: 6, ttl: 12 }); }
@@ -1364,6 +1364,7 @@ export class Commentary {
   _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false } = {}) {
     if (!this.enabled) return;
     const list = B[bank]; if (!list) return;
+    if (pri >= 8 && !isFollow) ttl = Math.max(ttl, 8);   // big news waits for a gap in the chat rather than being lost
     const speaker = bank.startsWith('c_') ? 'colour' : 'lead';
     const c = this.circuit || {};
     const all = {
@@ -1420,7 +1421,7 @@ export class Commentary {
     for (let k = 0; k < this.queue.length; k++) {
       const x = this.queue[k];
       if (x.at > now) continue;
-      const r = x.pri + (x.isFollow ? 0.5 : 0);
+      const r = x.isFollow ? Math.min(x.pri + 0.5, 7.9) : x.pri;   // a reply never holds up big news
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
