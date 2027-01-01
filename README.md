@@ -148,6 +148,16 @@ The game is silent until you press **M** (or Sound on the pause screen); nothing
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
 
+## Tyres
+
+Every driver's tyres wear, the computer drivers' included, on cars, bikes and trucks alike. Each wheel (four on a car or truck, two on a bike) tracks its tread wear, any flat spot, a little heat, and whether it is punctured. Tread wears from sliding past the tyre's grip limit, wheelspin, lock-ups, kerbs and distance. A tidy lap costs about 1-2% and a sawing, sliding lap about 10%. Worn rubber grips up to 12% less.
+
+**Braking too hard can cause a puncture.** Stand on the brakes while the wheel is turned and a front tyre locks: hold it for more than a tenth of a second and it grinds a flat spot (the inside front on a car or truck, the front on a bike when you grab the front brake at lean). The faster and harder the lock-up, the deeper the spot, and trucks flat-spot about twice as fast. A flat spot shakes the car once per wheel turn and brakes a little worse. Deep flat spots that keep being braked on, big lock-ups over kerbs, tread worn past about 70%, and heavy hits on a wheel can puncture the tyre. The odds come from each car's own seeded dice, so a race with the same seed plays out the same way. A punctured car loses most of that wheel's grip, pulls toward the punctured side and tops out at about 120 km/h (a truck at about 85). The tyre squashes flat, the rubber shreds off after a few seconds, and then the rim throws sparks. A bike's front puncture makes the steering weave; a rear puncture lets the rear slide. Abuse a punctured bike and it lowsides, but it is usually rideable at a moderate pace.
+
+The computer drivers use the same physics. Now and then they over-brake into a turn and lock up: about one braking zone in seven for Easy rivals and one in twenty for Hard. On worn or flat-spotted tyres they brake a little earlier, and with a puncture they slow down and keep off the racing line. Over a normal 3-lap race, about 1 car in 100 picks up a puncture. Your tyres show on the HUD damage diagram: each wheel is outlined green, amber or red by wear, a white bar marks a flat spot, and a punctured wheel flashes red. Captions call "Lock-up! Flat spot front-left" (at most every 4 s) and "Puncture! Rear-right", and the commentators call anyone's puncture. With sound on (M) you also hear a pop and the flat tyre flapping. Replays keep each tyre's state, the lock-up puffs and the rim sparks.
+
+Repairs do not renew tyres: the R reset, the Arcade lap fix and part repairs leave them as they are. Only a pit stop fits new ones (`freshTyres` in `src/tyres.js`, called by the pit-stop code, which lives in its own module). If you stay out, a punctured car limps to the flag. For a driver aid, `tyreState(c)` summarises a car's tyres and `lockupRisk(c, input)` says how close the current braking is to flat-spotting a tyre. Circuits with lower gravity (`T.gF`) or slicker surfaces (`T.mu`) put less load into the rubber and wear it more slowly.
+
 ## Crashes and barriers
 
 Every contact is graded by its closing speed into the same bands the game uses everywhere: Touch (1.5-4 m/s),
@@ -228,6 +238,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/track.js` | Builds the circuit from a closed spline, plus a racing line and a speed profile for the computer drivers |
 | `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade, body roll and low-bounce contact |
 | `src/impact.js` | Impact model: severity bands, barrier types per section, contact numbers per class (car, bike, truck), part breakage and its handling cost, animation kicks, bike lowside / highside, the rider's ragdoll-lite slide |
+| `src/tyres.js` | Tyre condition for every vehicle: per-wheel wear, flat spots from lock-ups, heat and seeded punctures; grip, braking, pull and speed-cap effects (physics `// TYRES` hooks); `tyreState` / `lockupRisk` for driver aids, `freshTyres` / `tyreNeedsPit` for pit stops; HUD marks, lock-up puffs, shredded rubber and rim sparks, deflated meshes, replay packing |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
 | `src/bikeMesh.js` | The superbike and rider: lean, wheelie, stoppie, tuck, crashes |
@@ -272,6 +283,7 @@ node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
 node tests/bikes.mjs        # superbikes: performance, lean, crashes, races
 node tests/trucks.mjs       # race trucks: limiter, braking and fade, body roll and cab lag, contact, 12-truck races, lap ratio vs cars, Arcade, mesh
 node tests/impact.mjs       # impacts: severity bands, energy and momentum, restitution, barrier decel, yaw caps and the rear-quarter spin, parts, trucks, bike crash types, rider slide
+node tests/tyres.mjs        # tyres: smooth-lap wear, lock-up flat spots (car, truck, bike), seeded punctures under abuse, speed cap and pull, AI wear and lock-ups by skill, puncture share, replay round trip
 node tests/weather.mjs      # rain: wet grip, AI in the wet, changeable showers, drying line
 node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars, trackside cameras on every circuit
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage

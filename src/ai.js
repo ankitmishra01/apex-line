@@ -6,6 +6,7 @@
 // Works for any vehicle spec (c.spec: single-seater, superbike or race truck). The track's speed profile T.vmax is
 // built for the car; other specs get their own profile from their grip and brakes (speedProfile).
 import { P, maxSteerAt, latLimit, brakeDecel, remount } from './physics.js';
+import { tyreState } from './tyres.js';   // TYRES: worn / flat-spotted tyres brake earlier; a puncture limps off line
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // Computer drivers keep a little grip in hand for traffic and slides: spec.AI_MARGIN (car 0.985).
@@ -24,6 +25,8 @@ function brain(c, drv) {
       zone: false, bv: 0, mistake: null, mistakeT: 0, wideSide: 0,
       defend: 0, defendT: 0, attack: 0, attackT: 0,
       slowT: 0, reverseT: 0, revSteer: 0, lastT: c.t || 0,
+      // TYRES: a separate generator for over-braking, so the rest of the AI's choices stay as they were
+      tseed: (Math.round((drv.skill || 0.9) * 1e4) * 31337 + (c.idx || 0) * 7919 + 0x5bd1e995) >>> 0, lockPlan: 0, lockT: 0,
     };
   }
   return c.ai;
@@ -144,9 +147,17 @@ export function aiInput(c, T, drv, cars) {
       st.mistakeT = st.mistake === 'wide' ? 2.5 : 0.35;
       st.wideSide = -corner.side;
     }
+    // TYRES: now and then the driver over-brakes into the turn-in and locks a front wheel (lower skill = more
+    // often: ~14% of braking zones on Easy rivals, ~5% on Hard). Same LCG as rng(), on its own seed.
+    st.tseed = (st.tseed * 1664525 + 1013904223) >>> 0;
+    const pl = st.tseed / 4294967296;
+    if (st.lockPlan !== 2) { st.lockPlan = pl < clamp((0.99 - skill) * 0.9, 0.004, 0.25) ? 1 : 0; st.lockT = 0; }
   } else if (!brakingSoon && corner.minV > v + 4) { st.zone = false; st.defended = false; }
   if (st.mistake) { st.mistakeT -= dt; if (st.mistakeT <= 0) st.mistake = null; }
   if (st.mistake === 'wide') off += st.wideSide * 2.2;
+  // TYRES: tyre state; a punctured car keeps off the racing line (the tyre is gone, let the others by)
+  const tys = tyreState(c);
+  if (tys && tys.punct) off = base + (T.line[j] > 0 ? -1 : 1) * 3.4;
 
   // ---------- racing: tow, attack, defend, leave room ----------
   let ahead = null, aheadGap = Infinity, behindGap = Infinity, followCap = Infinity, hazard = false;
@@ -244,9 +255,12 @@ export function aiInput(c, T, drv, cars) {
   const saX = Math.abs(c.slipAngle || 0) - 0.08;   // counter-steer only once the rear is really sliding
   if (saX > 0) ang += 0.8 * Math.sign(c.slipAngle) * saX;
   const steer = clamp(ang / maxSteerAt(v, S), -1, 1);
+  let steerOut = steer;   // TYRES: the over-brake below may add to it
 
   // ---------- speed ----------
-  const k = (c.idx + Math.round((v * 0.35 + 4) / T.ds)) % T.n;
+  // TYRES: worn or flat-spotted tyres: look further down the speed profile, so the braking starts earlier
+  const early = tys ? 1 + 0.25 * tys.wear + 0.5 * tys.flat : 1;
+  const k = (c.idx + Math.round((v * 0.35 + 4) * early / T.ds)) % T.n;
   let target = Math.min(VM[k], VM[c.idx] * 1.04) * skill * (1 + st.bv) * S.AI_MARGIN;
   // The speed profile assumes the racing line and clean air. Off the line (passing, defending, giving
   // room), in dirty air, on cold tyres or with a broken wing, the next corner is slower: scale for it.
@@ -261,6 +275,7 @@ export function aiInput(c, T, drv, cars) {
     target *= Math.min(1, ratio);
   }
   target *= 1 - 0.05 * (c.damage || 0) - 0.07 * (c.wingDamage || 0);
+  if (tys && tys.punct) target *= 0.85;   // TYRES: limping on a puncture (physics also caps the speed)
   if (st.mistake === 'wide') target *= 1.015;
   target = Math.min(target, followCap);
   let throttle = 0, brake = 0;
@@ -268,6 +283,19 @@ export function aiInput(c, T, drv, cars) {
   else if (v > target + 1.2) brake = clamp((v - target) / 7, 0.2, 1);
   else throttle = 0.45;
   if (st.mistake === 'lock' && v > 15) { brake = 1; throttle = 0; }
+  // TYRES: the over-brake: still on the pedal as the wheel turns in, full pedal for up to ~0.5 s. Armed at the
+  // start of the braking zone; given up if the corner never asks for real steering (a fast sweeper).
+  if (st.lockPlan === 1) {
+    st.lockT += dt;
+    if (v > 12 && Math.abs(c.steer || 0) > 0.06 && behindGap > 15) { st.lockPlan = 2; st.lockT = 0; }   // not with a car on its gearbox
+    else if (st.lockT > 6) { st.lockPlan = 0; st.lockT = 0; }
+  }
+  if (st.lockPlan === 2) {
+    st.lockT += dt;
+    if (st.lockT > 0.5 || v < 12) { st.lockPlan = 0; st.lockT = 0; } else { brake = 1; throttle = 0; }
+  }
+  // ...and turns in a little too eagerly on it (locked fronts understeer, so it runs a touch wide)
+  if (st.lockPlan === 2) steerOut = clamp(steer + Math.sign(steer) * 0.06 / Math.max(0.05, maxSteerAt(v, S)), -1, 1);
   // Running out of road on the outside of a corner: lift, and brake a little if it is getting worse.
   const outward = -Math.sign(T.curvS[c.idx] || 0);
   if (outward && Math.sign(c.lat) === outward && Math.abs(c.lat) > T.hw - 1.2 && Math.abs(T.curvS[c.idx]) > 0.003) {
@@ -279,7 +307,7 @@ export function aiInput(c, T, drv, cars) {
   if (throttle > 0 && sa > 0.05) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
   st.off = off; st.target = target;
-  return { throttle, brake, steer };
+  return { throttle, brake, steer: steerOut };
 }
 
 // Race-control recovery for computer drivers: a car stuck below 2 m/s for `after` seconds (spun into a

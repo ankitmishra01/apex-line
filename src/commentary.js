@@ -273,6 +273,23 @@ const B = {
     'Aquaplaning! {A} is round {where}.',
     '{A} caught out by the wet {where}. Spun!',
   ],
+  // TYRES: punctures (tyres.js, through commentary.event({ type: 'puncture', target, wheel }))
+  puncture: [
+    '{A} has a puncture!',
+    'Puncture for {A}! That {wheel} tyre is gone.',
+    '{A} has picked up a puncture {where}. A long way home on that.',
+    'Oh, trouble for {A}: the {wheel} tyre has let go.',
+  ],
+  puncture_you: [
+    'You have a puncture! Bring it home gently.',
+    'Puncture on your {wheel}! Nurse it round.',
+    'That is a puncture for you. Keep it out of the way and limp on.',
+  ],
+  c_puncture: [
+    'All those lock-ups caught up with the tyre in the end.',
+    'Flat-spotted it earlier, and now it has paid the price.',
+    'Watch the speed drop. You cannot race on a rim.',
+  ],
   spin_you: [
     'You have spun {where}!',
     'Round you go {where}. Get it pointed the right way!',
@@ -771,6 +788,15 @@ export class Commentary {
   // Arcade events from items.js ({ type, by, target, item }).
   event(e) {
     if (!this.ready || !this.enabled || !e) return;
+    if (e.type === 'puncture') {   // TYRES: any driver's puncture, said straight away
+      const c = e.target; if (!c || !this.info.has(c)) return;
+      const I = this.info.get(c); I.trouble = this.raceT;
+      if (this.raceT - (I.punctSaid ?? -99) < 20) return;
+      I.punctSaid = this.raceT;
+      const vars = { A: c, wheel: e.wheel || 'tyre', where: placeName(this.map, c.s, this.T.L) };
+      this._say(c.player ? 'puncture_you' : 'puncture', { pri: c.player ? 8 : this._pos(c) <= 3 ? 7 : 6, ttl: 3, vars, follow: c.player ? null : 'c_puncture', fp: 0.4, fvars: vars });
+      return;
+    }
     if (e.type !== 'hit' && e.type !== 'blocked') return;
     this.arcBuf.push({ ...e, t: this.raceT });
     const I = this.info.get(e.target);

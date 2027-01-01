@@ -18,8 +18,12 @@ import { locate, wrapAngle } from './track.js';
 // IMPACT: severity bands, barrier types, part breakage, bike crash types, rider ragdoll-lite (src/impact.js)
 import { applyImpact, classOf, barrierAt, wallCoeffs, pairCoeffs, capYaw, kinetic, wingFromParts, fixParts,
   decayKick, breakParts, classifyBikeCrash, hashRand, launchRider, riderStep, RIDER } from './impact.js';
+// TYRES: per-wheel wear, flat spots and punctures for every vehicle (src/tyres.js)
+import { makeTyres, tyreGrip, tyreStep, tyreHit } from './tyres.js';
+const TY_IO = { sp: 0, brakeIn: 0, lock: 0, exF: 0, exR: 0, xF: 0, xR: 0, spin: 0, ay: 0, kerb: false, steer: 0, lean: 0 };
 const TAP_GRIP = 0.5;   // IMPACT: rear grip lost while a rear-quarter tap spins the car
 const NOFX = Object.freeze({ front: 0, rear: 0, df: 0, pull: 0, eng: 0, drag: 0 });
+const NOTY = Object.freeze({ gF: 1, gR: 1, brk: 1, pull: 0, driveK: 1, drag: 0 });   // TYRES: no tyre state (old saves / proxies)
 
 export const P = {
   G: 9.81,
@@ -206,6 +210,7 @@ export function makeCar(T, i, lat, kind = 'car') {
     kind: spec.KIND, spec,
     // IMPACT: contract fields (see impact.js)
     kick: { pitch: 0, roll: 0, head: 0 }, kickSeq: 0, partsLost: {}, partsFx: null, crashType: null,
+    tyres: makeTyres(spec.KIND, (i * 2654435761 + Math.round(lat * 100) * 40503) >>> 0),   // TYRES (main reseeds per race)
   };
   if (spec.KIND === 'bike') {
     Object.assign(c, { lean: 0, wheelie: 0, stoppie: 0, tuck: 0, fallen: 0, fallenT: 0, fallSide: 1,
@@ -363,9 +368,10 @@ function step(c, inp, dt, T) {
   const PF = c.partsFx || NOFX;   // IMPACT: handling cost of broken parts (all zero when intact)
   const v = c.v, sp = Math.abs(v);
   const throttle = spin ? 0 : clamp(inp.throttle || 0, 0, 1), brakeIn = clamp(inp.brake || 0, 0, 1);
+  const TY = tyreGrip(c, S, sp) || NOTY;   // TYRES: grip, braking, pull and speed cap from the tyres' state
 
   // Steering: the wheels follow the input at a finite rate; a broken wing pulls to one side.
-  const pull = (c.wingDamage || 0) * S.WING_PULL * (c.pullDir || 1) + PF.pull;
+  const pull = (c.wingDamage || 0) * S.WING_PULL * (c.pullDir || 1) + PF.pull + TY.pull;   // TYRES: puncture pull, flat-spot shake
   const target = clamp(inp.steer, -1, 1) * maxSteerAt(v, S) + pull;
   if (!airborne) c.steer += clamp(target - c.steer, -dt * S.STEER_RATE, dt * S.STEER_RATE);
   const d = c.steer, cd = Math.cos(d), sd = Math.sin(d);
@@ -392,6 +398,7 @@ function step(c, inp, dt, T) {
     if (slideR > 0) drive *= Math.max(0.3, 1 - S.TC * slideR);
     if (c.onGrass) drive *= tarmacRunoff ? S.RUNOFF_DRIVE : S.GRASS_DRIVE + (1 - S.GRASS_DRIVE) * 0.6 * Math.max(0, 1 - sp / 20); // wheelspin off the track, less when crawling
     if (S.LIMIT) drive *= clamp((S.LIMIT * (nitro ? 1.1 : 1) - sp) / 0.6, 0, 1);   // TRUCK: speed limiter
+    drive *= TY.driveK;   // TYRES: a punctured tyre caps the speed
     a += drive;
   }
   if (brakeIn > 0) {
@@ -400,13 +407,14 @@ function step(c, inp, dt, T) {
       braking = brakeIn * brakeDecel(v, S) * (1 - 0.85 * WM * wetK);
       if (S.FADE) braking *= 1 - S.FADE * clamp(((c.brakeHeat || 0) - 0.5) / 0.5, 0, 1);   // TRUCK: brake fade
       if (c.onGrass) braking *= tarmacRunoff ? S.RUNOFF_BRAKE : S.GRASS_BRAKE;   // wheels lock on grass
+      braking *= TY.brk;   // TYRES: flat spots and punctures brake less well
       a -= braking;
     }
     else if (throttle <= 0) { reversing = true; if (v > -9) a -= (c.onGrass ? 7 : 5) * brakeIn; }
   }
   if (throttle > 0 && v < -0.5) a += brakeDecel(0, S);      // throttle stops a reversing car
   const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag);
-  a -= Math.sign(v) * (drag * v * v + S.ROLL);
+  a -= Math.sign(v) * (drag * v * v + S.ROLL + TY.drag);   // TYRES: a flapping tyre drags
   if (c.onGrass) a -= Math.sign(v) * (tarmacRunoff ? S.RUNOFF_DRAG : S.GRASS_DRAG + S.GRASS_DRAGV * sp);
 
   // ---- grip ----
@@ -427,10 +435,10 @@ function step(c, inp, dt, T) {
   const lockDemand = brakeIn * (0.55 + Math.min(1.2, Math.abs(d) * 4)) * (braking > 0 ? 1 : 0);
   c.lockup = clamp((lockDemand - 0.85) * 2.5, 0, 1);
   const capF = mu * S.MU_F * fzF * (1 - S.BRAKE_LAT * brakeIn) * (1 - 0.3 * c.lockup)
-    * (1 - S.WING_GRIP * (c.wingDamage || 0)) * (1 - PF.front);
+    * (1 - S.WING_GRIP * (c.wingDamage || 0)) * (1 - PF.front) * TY.gF;   // TYRES: front tyres' grip
   // IMPACT: a rear-quarter tap knocks the rear loose for a moment (c.tapSpin s, set by impact.js)
   const tapK = c.tapSpin > 0 ? (c.tapSpin = Math.max(0, c.tapSpin - dt), TAP_GRIP) : 0;
-  const capR0 = mu * S.MU_R * fzR * (1 - PF.rear) * (1 - tapK);
+  const capR0 = mu * S.MU_R * fzR * (1 - PF.rear) * (1 - tapK) * TY.gR;   // TYRES: rear tyres' grip
   const tr = drive / (capR0 * S.TRACTION);
   const capR = capR0 * Math.sqrt(Math.max(0.25, 1 - tr * tr));
 
@@ -489,6 +497,16 @@ function step(c, inp, dt, T) {
     c.rSlideT = exR > 0.5 ? 0.35 : Math.max(0, (c.rSlideT || 0) - dt);
   }
   if (S.KIND === 'truck') truckAttitude(c, S, dt, ay, airborne ? 0 : drive - braking, braking, sp);
+  // TYRES: wear, flat spots and puncture odds from this step's slip (a bike abused on a punctured tyre goes down)
+  if (c.tyres && !airborne) {
+    const io = TY_IO;
+    io.sp = Math.abs(c.v); io.brakeIn = braking > 0 ? brakeIn : 0; io.exF = exF; io.exR = exR;
+    io.xF = Math.abs(aF) / S.ALPHA_PEAK; io.xR = Math.abs(aR) / S.ALPHA_PEAK_R; io.spin = drive > 0 ? tr : 0;
+    io.ay = ay; io.kerb = c.kerb; io.steer = d; io.lean = c.lean || 0;
+    // a bike's front locks under a big handful of front brake while leaned over
+    io.lock = S.KIND === 'bike' ? Math.max(c.lockup, braking > 0 ? clamp((brakeIn - 0.9) / 0.1, 0, 1) * clamp((Math.abs(c.lean || 0) - 0.3) / 0.3, 0, 1) : 0) : c.lockup;
+    if (tyreStep(c, T, dt, io) && S.KIND === 'bike') { c._brk = brakeIn; c._exF = Math.max(exF, 0.6); crashBike(c); }
+  }
 
   const loc = locate(T, c.x, c.z, c.idx);
   c.idx = loc.i; c.lat = loc.lat; c.s = loc.s;
@@ -625,6 +643,7 @@ export function wallContact(c, T, loc) {   // exported for tests/impact.mjs
   capYaw(c, r0, cls);
   energyGuard(c, null, ke0);
   applyImpact(c, { vn, vt: Math.abs(vt), nx: Nx, nz: Nz, x: c.x + brx, z: c.z + brz, f: bf, l: bl, kind: 'wall', barrier }, cls);
+  tyreHit(c, vn, bf, bl);   // TYRES: a heavy hit on a corner can cut that tyre
   addDamage(c, vn, bf > 1);
 }
 
@@ -714,6 +733,8 @@ export function collideCars(cars, dt = 1 / 120) {
         applyImpact(B, { vn: closing, vt: Math.abs(vt), nx: -ux, nz: -uz, x: px, z: pz, f: rbx * chb + rbz * shb,
           l: -rbx * shb + rbz * chb, kind: 'car', other: A }, clsB);
         addDamage(A, closing, aFront, true); addDamage(B, closing, bFront, true);
+        tyreHit(A, closing, rax * cha + raz * sha, -rax * sha + raz * cha);   // TYRES: wheel-to-wheel contact
+        tyreHit(B, closing, rbx * chb + rbz * shb, -rbx * shb + rbz * chb);
       }
     }
   }

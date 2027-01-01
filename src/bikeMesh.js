@@ -19,6 +19,7 @@
 // race numbers. Rider: one-piece leathers in the livery with contrasting panels, aero hump, shoulder, elbow
 // and knee armour, knee sliders, gloves, boots with toe sliders, full-face helmet with visor and spoiler.
 import * as THREE from '../vendor/three.module.js';
+import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
 import { RAIN, rainPulse, addGrime, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
@@ -802,6 +803,7 @@ export function updateBikeMesh(mesh, c) {
   d.stoppieP.rotation.z = fallen ? 0 : -(c.stoppie || 0) * 0.16;
   d.rearSpin.rotation.z = -(c.wheelRot || 0);
   d.frontSpin.rotation.z = -RAKE - (c.wheelRot || 0);
+  poseTyres(mesh, c, THREE);   // TYRES: a punctured tyre goes soft, shreds and runs on the rim
   d.rearLight.emissiveIntensity = (c.input?.brake || 0) > 0.1 || (c.stoppie || 0) > 0.2 ? 3.5 : 0.6;
   d.headLight.emissiveIntensity = fallen ? 0.4 : 1.4;
   // brake discs heat with hard braking at speed and cool over ~1.5 s; spokes blur at speed; rain light; grime
