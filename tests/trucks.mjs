@@ -11,7 +11,7 @@ import { CIRCUITS } from '../src/circuits.js';
 import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from '../src/items.js';
 import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from '../src/truckMesh.js';
 import { gearAndRpm } from '../src/audio.js';
-import { vehicleLod, lodStats } from '../src/lod.js';
+import { vehicleLod, lodStats, LOD } from '../src/lod.js';
 import { ReplayRecorder, ReplayPlayer, makeProxies } from '../src/replay.js';
 
 let fails = 0;
@@ -389,7 +389,7 @@ console.log('\n== Mesh (scene graph only, no renderer) and particles');
 }
 
 {
-  // Low-graphics LOD on 12 trucks: only the 4 nearest cast shadows; far trucks keep cab, body and wheels
+  // Low-graphics LOD on 12 trucks: only the NEAR_SHADOWS nearest cast shadows; far trucks keep cab, body and wheels
   const ms = Array.from({ length: 12 }, (_, k) => { const m = buildTruckMesh({ main: 0x2255cc + k, accent: 0xffffff, helmet: 0xffcc00 }); m.position.set(k * 30, 0, 0); return m; });
   const cam = { position: new THREE.Vector3(-5, 3, 0) };
   vehicleLod(ms, cam, 'low');
@@ -398,7 +398,7 @@ console.log('\n== Mesh (scene graph only, no renderer) and particles');
   for (const m of ms) { if (!m.userData.sprung.visible || m.userData.wheels.some((w) => !w.pivot.visible)) bodyHidden = true;
     m.userData.body.traverse((o) => { if (o.isMesh && !o.visible && o.geometry.boundingSphere.radius > 1) bodyHidden = true; }); }
   console.log(`  LOD on Low, 12 trucks: ${st.shadows} cast shadows, ${st.far} far, ${st.hidden} small parts hidden`);
-  check(st.shadows === 4 && st.far > 0 && !bodyHidden, 'LOD handles truck meshes (4 shadow casters, far trucks keep body and wheels)');
+  check(st.shadows === LOD.NEAR_SHADOWS && st.far > 0 && !bodyHidden, `LOD handles truck meshes (${LOD.NEAR_SHADOWS} shadow casters, far trucks keep body and wheels)`);   // PERF: NEAR_SHADOWS is 3
   vehicleLod(ms, cam, 'full');
   check(lodStats(ms).hidden === 0 && lodStats(ms).shadows === 12, 'full detail restores every truck part and shadow');
 }
