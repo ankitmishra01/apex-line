@@ -104,6 +104,7 @@ export class Arcade {
     this.fx = opts.effects || null;
     this.onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {};
     this.tickFx = !!opts.tickFx;            // count c.fx timers down here (only if physics doesn't)
+    if (typeof opts.vrng === 'function') this.vrng = opts.vrng;   // injectable for deterministic tests; live play uses Math.random
     this.seed = (opts.seed ?? Math.round(T.L * 7.31 + T.n)) >>> 0;
     this.group = new THREE.Group();
     this.group.name = 'arcade';
