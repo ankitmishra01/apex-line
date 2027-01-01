@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every node test in tests/*.mjs except the Chrome ones (browser.mjs, audio-browser*.mjs) and helper
+# Run every node test in tests/*.mjs except the Chrome ones (browser.mjs, audio-browser*.mjs, budget.mjs) and helper
 # modules (webaudio-mock.mjs). Prints "name exit fails" per file; exits non-zero if any file fails.
 #   bash tests/run-all.sh            (logs kept in a temp dir, printed at the end)
 cd "$(dirname "$0")/.." || exit 2
@@ -8,7 +8,7 @@ bad=0
 printf '%-20s %4s %5s\n' name exit fails
 for f in tests/*.mjs; do
   n=$(basename "$f" .mjs)
-  case "$n" in browser|audio-browser*|webaudio-mock) continue ;; esac
+  case "$n" in browser|audio-browser*|budget|webaudio-mock) continue ;; esac
   node "$f" > "$LOGS/$n.log" 2>&1
   code=$?
   fails=$(grep -c '^FAIL' "$LOGS/$n.log")
