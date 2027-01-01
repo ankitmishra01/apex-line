@@ -613,7 +613,7 @@ export function buildStockMesh(livery) {
   add(helmet, G.helmet, helmetM);
   add(helmet, G.visor, M.visor);
   add(helmet, G.hStripe, accent);
-  const swT = new THREE.Group(); swT.position.set(0.02, 0.98, DRV_Z); swT.rotation.z = -0.35; g.add(swT);
+  const swT = new THREE.Group(); swT.position.set(0.08, 0.9, DRV_Z); swT.rotation.z = -0.45;   // low and forward: the cockpit view looks over it g.add(swT);
   const sw = new THREE.Group(); swT.add(sw);
   add(sw, G.wheelRim, M.black);
   if (Lq.interior) {
@@ -624,7 +624,7 @@ export function buildStockMesh(livery) {
       const fore = new THREE.Mesh(ROD, suit); rodBetween(fore, V(-0.02, 0.02, s * 0.175), V(-0.3, -0.12, s * 0.22), 0.038); sw.add(fore);
     }
   }
-  const eyeMark = new THREE.Object3D(); eyeMark.position.copy(EYE); eyeMark.position.x += 0.12; eyeMark.position.y += 0.03; g.add(eyeMark);
+  const eyeMark = new THREE.Object3D(); eyeMark.position.copy(EYE); eyeMark.position.x += 0.0; eyeMark.position.y += 0.06; g.add(eyeMark);
 
   // ---- wheels: pivot (steer, camber) -> tyre + spin (faces, hub) ----
   const wheels = [];
