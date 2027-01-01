@@ -224,6 +224,38 @@ export function tuneShadows(sun) {
   sh.normalBias = lvl() === 'high' ? 0.025 : 0.035;
 }
 
+// ---------- mown stripes ----------
+// Circuit lawns are cut in straight alternating passes: light and dark bands ~7 m wide, strongest near the track
+// and fading out over ~150 m into the rough. mask: a canvas over the ground plane's uv (0..1) whose red channel is
+// 1 near the track; tile: metres per map repeat (so world metres = vMapUv * tile). Medium/High.
+export function mowStripes(material, mask, { tile = 20, width = 7, amount = 0.07 } = {}) {
+  if (lvl() === 'low' || !material.map || !mask) return material;
+  const tex = new THREE.CanvasTexture(mask);
+  tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  const rep = material.map.repeat.clone();
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (sh, r) => {
+    prev?.call(material, sh, r);
+    sh.uniforms.tMow = { value: tex }; sh.uniforms.uMowRep = { value: rep };
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform sampler2D tMow; uniform vec2 uMowRep;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        #ifdef USE_MAP
+        {
+          float mw = texture2D(tMow, vMapUv / uMowRep).r;
+          vec2 wm = vMapUv * ${tile.toFixed(1)};
+          float ph = wm.x / ${(2 * width).toFixed(1)};
+          float band = smoothstep(0.42, 0.5, fract(ph)) - smoothstep(0.92, 1.0, fract(ph));   // soft edges
+          diffuseColor.rgb *= 1.0 + (band - 0.5) * ${(2 * amount).toFixed(3)} * mw;
+        }
+        #endif`);
+  };
+  const prevKey = material.customProgramCacheKey?.bind(material);
+  material.customProgramCacheKey = () => (prevKey ? prevKey() : '') + `|mow${width}-${amount}`;
+  material.needsUpdate = true;
+  return material;
+}
+
 // ---------- grass detail ----------
 // Fine normal detail (blade streaks + clumps) that tiles every ~1.6 m, so lawn near the camera catches the
 // light unevenly instead of reading as a flat painted plane. Medium/High.

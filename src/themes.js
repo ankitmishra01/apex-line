@@ -1,8 +1,9 @@
 // Look of each region: ground, barriers, vegetation, backdrop and water.
+// mown: true = cut lawns with light and dark stripes near the track (materials.js mowStripes).
 export const THEMES = {
   alpine: {
     grade: { lift: [0, 0.005, 0.015], gain: [0.98, 1.0, 1.03], sat: 1.05 },
-    ground: '#467030', groundSpread: 70, water: 0x2f6f8f,
+    mown: true, ground: '#467030', groundSpread: 70, water: 0x2f6f8f,
     barrier: ['#1f4fa3', '#f2f4f7'], kerb: ['#d8202a', '#f4f4f4'],
     trees: { kind: 'pine', colors: [0x2f6b2a, 0x285e25, 0x3a7a30], count: 520 },
     backdrop: { kind: 'mountains', color: 0x6d7a88, snow: true },
@@ -28,7 +29,7 @@ export const THEMES = {
   },
   'tropical-coast': {
     grade: { gain: [1.0, 1.02, 1.0], sat: 1.14 },
-    ground: '#558a38', groundSpread: 60, water: 0x1d8fb0,
+    mown: true, ground: '#558a38', groundSpread: 60, water: 0x1d8fb0,
     barrier: ['#ffcc00', '#1b8a3a'], kerb: ['#1b8a3a', '#f4f4f4'],
     trees: { kind: 'palm', colors: [0x3f8f2f, 0x4fa03a], count: 420 },
     backdrop: { kind: 'hills', color: 0x3c7a3a },
@@ -36,7 +37,7 @@ export const THEMES = {
   },
   'autumn-forest': {
     grade: { lift: [0.012, 0.004, 0], gain: [1.04, 1.0, 0.95], sat: 1.1 },
-    ground: '#5c7535', groundSpread: 70, water: null,
+    mown: true, ground: '#5c7535', groundSpread: 70, water: null,
     barrier: ['#9b2226', '#f2f2f2'], kerb: ['#ca6702', '#f4f4f4'],
     trees: { kind: 'round', colors: [0xd9531e, 0xe8a317, 0xb5261e, 0xc4702a, 0x6b8f2f], count: 560 },
     backdrop: { kind: 'hills', color: 0x7b6a3a },
@@ -51,7 +52,7 @@ export const THEMES = {
     tint: { day: [0x3b86d8, 0xe6d2b8], sunset: [0x3a2f6a, 0xff9152] },
   },
   'south-asia': {
-    grade: { lift: [0.012, 0.005, 0], gain: [1.05, 1.0, 0.93], sat: 1.12 },
+    grade: { lift: [0.006, 0.004, 0.002], gain: [1.03, 1.0, 0.97], sat: 1.04 },   // restrained: its sunset sky is warm enough on its own,
     ground: '#a39a5c', groundSpread: 60, water: 0x3f7f86,
     barrier: ['#ff9933', '#ffffff'], kerb: ['#ff9933', '#f4f4f4'],
     trees: { kind: 'banyan', colors: [0x3f6b2a, 0x4d7a30, 0x2f5a24, 0x5b7f2f], count: 300 },
@@ -61,7 +62,7 @@ export const THEMES = {
   },
   'cape-coast': {
     grade: { lift: [0, 0.004, 0.012], gain: [0.99, 1.0, 1.03], sat: 1.06 },
-    ground: '#6f7d4a', groundSpread: 55, water: 0x1f5f8b,
+    mown: true, ground: '#6f7d4a', groundSpread: 55, water: 0x1f5f8b,
     barrier: ['#007a4d', '#ffb612'], kerb: ['#007a4d', '#f4f4f4'],
     trees: { kind: 'umbrella', colors: [0x2f5a2a, 0x3a6a30], count: 220 },
     backdrop: { kind: 'hills', color: 0x6b7058 },
@@ -73,7 +74,7 @@ export const THEMES = {
   // a cold blue grade and the northern lights at dusk (sky.js buildAurora). Scenery: landmarks.js fjord().
   'nordic-fjord': {
     grade: { lift: [0, 0.008, 0.024], gain: [0.94, 0.99, 1.07], sat: 0.94, bloom: 0.75, vig: 0.32 },
-    ground: '#3f5a36', groundSpread: 60, water: 0x14303c,
+    mown: true, ground: '#3f5a36', groundSpread: 60, water: 0x14303c,
     barrier: ['#b3261e', '#f2f2f2'], kerb: ['#c62828', '#f4f4f4'],
     trees: { kind: 'pine', colors: [0x1f3d26, 0x24452a, 0x2c4c2e, 0x1b3522], count: 380 },
     backdrop: { kind: 'fjord', color: 0x3b4046, snow: true },

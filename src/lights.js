@@ -37,7 +37,7 @@ const POOL_FRAG = `
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
     float r = length(p);
-    float f = pow(clamp(1.0 - r, 0.0, 1.0), 2.2);
+    float f = pow(clamp(1.0 - r * r, 0.0, 1.0), 1.7);   // broad, flat-topped pool: neighbouring towers overlap
     gl_FragColor = vec4(uColor * f * uK * vK, 1.0);
   }`;
 // headlight: a cone opening forward (uv.y 0 at the car, 1 far), brightest a few metres ahead
@@ -128,13 +128,13 @@ export function createTrackLights(scene, T, spots = []) {
   if (spots.length) {
     const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
     const mat = lightBlend(new THREE.ShaderMaterial({ vertexShader: DECAL_VERT, fragmentShader: POOL_FRAG,
-      uniforms: { uColor: { value: new THREE.Color(1.0, 0.93, 0.8).multiplyScalar(1.15) }, uK: uNight } }));
+      uniforms: { uColor: { value: new THREE.Color(1.0, 0.93, 0.8).multiplyScalar(0.85) }, uK: uNight } }));
     pools = instanced(g, mat, spots.length);
     spots.forEach((s, k) => {
       // the pool sits on the track in front of the tower, stretched along the track
       const lat = s.side * 1.5, x = T.px[s.i] + T.nx[s.i] * lat, z = T.pz[s.i] + T.nz[s.i] * lat;
       Q.setFromAxisAngle(UP, -T.ang[s.i]);
-      M.compose(P.set(x, 0.05, z), Q, S.set(62, 1, T.width + 26)); pools.setMatrixAt(k, M);
+      M.compose(P.set(x, 0.05, z), Q, S.set(84, 1, T.width + 26)); pools.setMatrixAt(k, M);
       pools.geometry.attributes.aK.array[k] = 0.8 + 0.4 * ((k * 0.618) % 1);
     });
     pools.renderOrder = 4;

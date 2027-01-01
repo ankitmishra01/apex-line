@@ -609,7 +609,8 @@ export function createSky(scene, theme) {
   const K = { top: new THREE.Color(), hor: new THREE.Color(), a: new THREE.Color(), b: new THREE.Color(), sunCol: new THREE.Color(), dir: new THREE.Vector3() };
   const COL = {
     sunDay: C(0xfff2d6), sunSet: C(0xff9a55), sunNight: C(0xbcd0ff), white: C(0xffffff), grey: C(0xdde3ea),
-    hemiDay: C(0xdaeeff), hemiSet: C(0xffc9a0), hemiNight: C(0x6f7fb0), hemiOver: C(0xb9c0c8),
+    hemiDay: C(0xdaeeff), hemiSet: C(0xc9c4d4),   // sunset fill comes from the darkening sky overhead (cool), warmth from the sun itself
+    hemiNight: C(0x6f7fb0), hemiOver: C(0xb9c0c8),
     gDay: C(0x4a5a3a), gNight: C(0x101018), gOver: C(0x3a3f3a),
     litDay: C(0xffffff), litSet: C(0xffc49a), litNight: C(0x2c3349),
     shDay: C(0x9ba7ba), shSet: C(0x7a5a72), shNight: C(0x121827),
