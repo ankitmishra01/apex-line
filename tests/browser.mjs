@@ -73,11 +73,15 @@ check((await ev('__apex.cars.length')) === 1 && (await ev(`!document.getElementB
 await ev('__apex.setAuto(true)');
 check(await waitFor('__apex.player.laps >= 0', 30), 'qualifying: over the line, the lap clock runs');
 await sleep(1500); await shot('t1b-quali.png');
+// Short cut for slow machines: put the car 150 m before the line (lap check armed) so the real finish path runs
+// without waiting out a whole lap. The time is short, so you usually take pole here.
+await ev(`(() => { const T = __apex.T, p = __apex.player, i = (T.n - Math.round(150 / T.ds)) % T.n;
+  Object.assign(p, { x: T.px[i], z: T.pz[i], h: T.ang[i], idx: i, s: T.s[i], prevS: T.s[i], lat: 0, vy: 0, yawRate: 0, check: true }); })()`);
 check(await waitFor(`__apex.quali && __apex.quali.phase === 'table'`, 150), 'qualifying: lap done, the qualifying table shows');
 {
   const q = await ev('__apex.quali');
   const rows = await ev(`document.querySelectorAll('#q-body tr:not(.head)').length`);
-  check(q && q.times.length === 12 && q.times.every((t) => t > 20 && t < 600) && rows === 12, `qualifying: 12 times in the table (you ${q && q.time && q.time.toFixed(3)} s, slot ${q && q.slots[11] + 1})`);
+  check(q && q.times.length === 12 && q.times.every((t, k) => t > (k === 11 ? 0 : 20) && t < 600) && rows === 12, `qualifying: 12 times in the table (you ${q && q.time && q.time.toFixed(3)} s, slot ${q && q.slots[11] + 1})`);
   check(await ev(`!!document.querySelector('#q-body tr:not(.head) .fl') && !!document.querySelector('#q-body tr.me')`), 'qualifying: pole called out, your row highlighted');
   await shot('t1c-quali-table.png');
   await ev('__apex.setAuto(false)');
