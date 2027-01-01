@@ -169,6 +169,28 @@ they have stopped. Heavy trucks push other vehicles instead of bouncing off them
 
 The feedback scales with the band. Heavy and Big hits shake the camera, widen the view for a moment and briefly slow time (at most 0.15 s). A Big crash cuts to a trackside camera in slow motion for about a second; press any key to skip it. Shards and loose wings and wheels scatter and come to rest. Tyre walls squash and stay pushed back, guardrails throw a trail of sparks, and gravel traps kick up dust. The small diagram next to your speed shows which parts are damaged, and lost parts are outlined. A gamepad rumbles on contact. The **Camera shake** menu option has three settings: Full, Reduced (light shake only, with no slow motion, freeze or zoom) and Off. Reduced is the default when your system asks for reduced motion.
 
+## Pit stops
+
+Every driver can come into the pits for repairs, on circuits that have a pit lane (everywhere a pit building
+stands; with none there is no pit lane and no pit UI). Steer into the pit entry road on the pit side of the start
+straight, or press **B** (touch: **BOX**, shown only when it matters) to arm a stop for your next pass; press B
+again to pick Full repair or Tyres only, or again to cancel. The default repairs what is needed. Past the pit
+line the **PIT LIMITER** holds you to 80 km/h (bikes 70, trucks 60); the pit lane is tarmac, walled off from the
+track, and only opens at the entry and exit roads, so it can never be used as a short cut, and laps and positions
+count normally when the lane crosses the start line. The last metres into your team's garage (the same box its
+crew stands at), the stop and pulling out are automatic; on touch the whole lane is.
+
+The crew fits what is needed, shown in a panel with a countdown: tyres 3 s (trucks 4 s, a bike 2.8 s per wheel),
+a new front wing 4 s (in parallel with the tyres), body repairs 1.5 s per 10% damage, 1.5 s per other lost part,
+bent wheels straightened with the tyres. A stop costs about 18-25 s in a car, lane included (tyres only about 19 s,
+30% damage about 23 s). The car is held in its box while a car passes in the fast lane (no unsafe release), and
+teammates queue short of the box. Computer drivers box at 45% damage, a lost front wing or wheel, a badly bent
+wheel, or (when tyre data exists) a puncture or 80% wear, but not on the last lap unless crippled (75% damage,
+a lost wheel or a puncture). The HUD suggests "Box this lap?" once per problem, shows the time the stop cost,
+and the results table counts stops. Pits are on in normal races, championship, Arcade and 1-lap races; time trial
+has none, and a ghost lap is any lap you drive, a stop included. **R only puts you back on the track: it never
+repairs anything** (and you keep the respawn penalty).
+
 ## Controls
 
 | Key | Action |
@@ -179,12 +201,13 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 | X / Shift | Use your item (Arcade) |
 | ← → / A D | Steer |
 | C | Chase or cockpit camera |
-| R | Reset onto the track |
+| B | Box this lap; again for Full repair / Tyres only / cancel |
+| R | Reset onto the track (never repairs: box for that) |
 | P / Esc | Pause |
 | M | Sound on/off: engine, tyres, other cars, crowd (silent by default; trucks add an air-brake hiss) |
 | V | Commentary captions on/off |
 | Gamepad | Left stick steers, right trigger drives, left trigger brakes |
-| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
+| Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade, and BOX when a stop makes sense. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
 
 The touch controls appear on touch screens and hide again when you use a keyboard or gamepad.
 
@@ -254,12 +277,14 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 | `src/main.js` | Game loop (fixed 120 Hz physics), race flow, cameras, HUD (position tower, rev lights), minimap, menu track map |
 | `src/audio.js` | Engine voices per vehicle class (`AUDIO_PROFILES`: car, bike, truck), virtual gearbox with shift events, master mute gate |
 | `src/sfx.js` | Tyres, kerbs, surfaces, wind, impacts, nearest-three AI cars with Doppler and air absorption, tunnel/grandstand reverb, crowd, view mix and commentary ducking |
+| `src/pits.js` | Pit stops: the lane (entry and exit roads, limiter, walls with gaps), the autopilot into the team's box, service plan and times, unsafe-release hold, teammate queue, AI decisions, `pitAdvice(c)`, `registerPitService(fn)` / `pitService(c, plan)` hook for tyre models, crew targets |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 
 Debug URL options:
 - `?auto`: the computer drives your car.
 - `?ts=4`: runs time four times faster.
 - `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.replay`, `__apex.replayFrames`: replay hooks for tests.
+- `__apex.pits`, `__apex.box(plan)`, `__apex.pitCar(k, plan)`, `__apex.setDamage(k, d, wing)`, `__apex.pitPoint(rel, m)`: pit hooks for tests.
 - `__apex.audioProbe()`: sound state for tests (gear, rpm, expected and measured engine fundamental, squeal level, voices, reverb zone); reads nothing until sound is on.
 - `?autostart`, `?laps=5`, `?cam=cockpit`, `?debug`, `?circuit=marina-quay` (ids: lakeside-park, dune-lights, marina-quay, palm-reef, maple-ridge, red-gum-downs, rani-bagh, cape-point, ravnfjord-ring, cerro-viento, nyika-plains, porto-lefko), `?time=night`, `?mode=gp`, `?vehicle=bike|truck`, `?quality=low|medium|high`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather), `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`. `?ghostauto` lets `?auto` laps save a ghost (for testing).
 
@@ -277,6 +302,7 @@ node tests/replay.mjs       # replay: ring buffer, interpolation, 6 and 12 cars,
 node tests/championship.mjs # championship points/standings for 6 and 12 cars, ghost encode/decode round trip and storage
 node tests/commentary.mjs   # commentary: start, passes, lead changes, rain, final lap, finish; no repeats, rate limit (--print for transcripts)
 node tests/feel.mjs         # impact feedback: trauma decay, hit-stop caps, reduced motion, deterministic shake, 200-impact pool stress
+node tests/pits.mjs         # pit stops: right garage, service times, repairs, total loss, laps through the line, limiter, AI, queue, unsafe release, hooks, every circuit
 node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
 node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
 node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking

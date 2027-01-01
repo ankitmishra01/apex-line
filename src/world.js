@@ -10,6 +10,7 @@ import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
 import { GRID_SLOTS, gridSlot } from './grid.js';
+import { pitGeometry } from './pits.js';   // PITS: entry / exit roads and the gaps in the pit wall
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds() {
@@ -688,15 +689,19 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const barrierMat = new THREE.MeshStandardMaterial({ map: barrierTex, side: THREE.DoubleSide, roughness: 0.8 });
   const concrete = (k) => !armcoTheme || Math.min(T.s[k], T.L - T.s[k]) < 260;
   const postSpots = [];                // [x, z, height, yaw] for one instanced mesh of steel posts
-  {
+  // PITS: the barrier mesh is built once the pit lane is placed (further down), so it can leave the gaps
+  // where the pit entry and exit roads cross it. pitGapK[side][k] = 1 in a gap.
+  const pitGapK = [new Uint8Array(n), new Uint8Array(n)];
+  const buildBarriers = () => {
     const acc = new Acc();
     for (const o of [-1, 1]) {
-      acc.add(wall(T, (k) => barLat(o, k), wallH, 8, concrete));
-      if (armcoTheme) acc.add(wall(T, (k) => barLat(o, k), 0.3, 8, (k) => !concrete(k)));
+      const gap = pitGapK[sideIx(o)];
+      acc.add(wall(T, (k) => barLat(o, k), wallH, 8, (k) => concrete(k) && !gap[k]));
+      if (armcoTheme) acc.add(wall(T, (k) => barLat(o, k), 0.3, 8, (k) => !concrete(k) && !gap[k]));
     }
     const m = new THREE.Mesh(acc.geo(), barrierMat);
     m.castShadow = true; m.receiveShadow = true; scene.add(m);
-  }
+  };
   const wallTop = (k) => (concrete(k) ? wallH : 1.06);
   if (armcoTheme) {
     const armco = cached('armco', () => {
@@ -723,7 +728,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     const rails = new THREE.Mesh(acc.geo(), railMat);
     rails.castShadow = true; rails.receiveShadow = true; scene.add(rails);
     const every = Math.max(1, Math.round((lo ? 4 : 2.5) * m1));
-    for (const o of [-1, 1]) for (let k = 0; k < n; k += every) if (!concrete(k)) {
+    for (const o of [-1, 1]) for (let k = 0; k < n; k += every) if (!concrete(k)) {   // (no pit gap is ever on armco: it is near the start)
       const l = barLat(o, k) + o * 0.05;
       postSpots.push([T.px[k] + T.nx[k] * l, T.pz[k] + T.nz[k] * l, 1.08, T.ang[k]]);
     }
@@ -937,8 +942,9 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const standK = [new Uint8Array(n), new Uint8Array(n)];
   for (const st of placedStands) { const half = Math.round((st.len / 2 + 14) * m1); for (let j = -half; j <= half; j++) standK[sideIx(st.side)][wrapK(st.i + j)] = 1; }
   // Catch fence above the barrier in front of the grandstands (street circuits have one all round).
-  // Posts everywhere; the see-through mesh only on Medium and High.
-  if (!street && placedStands.length) {
+  // Posts everywhere; the see-through mesh only on Medium and High. PITS: built after the pit lane is placed,
+  // with no fence over the pit entry / exit gaps.
+  const buildFence = () => { if (!street && placedStands.length) {
     if (!lo) {
       const fenceTex = cached('fence-mesh', () => {
         const t = canvasTex(64, 64, (c, w, h) => {
@@ -950,15 +956,15 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       });
       const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.45, side: THREE.DoubleSide, metalness: 0.4, roughness: 0.5 });
       const acc = new Acc();
-      for (const o of [-1, 1]) acc.add(wall(T, (k) => barLat(o, k) + o * 0.22, 3.2, 1.6, (k) => standK[sideIx(o)][k] === 1, 1.0));
+      for (const o of [-1, 1]) acc.add(wall(T, (k) => barLat(o, k) + o * 0.22, 3.2, 1.6, (k) => standK[sideIx(o)][k] === 1 && !pitGapK[sideIx(o)][k], 1.0));
       if (acc.count) scene.add(new THREE.Mesh(acc.geo(), fenceMat));
     }
     const every = Math.max(1, Math.round(3 * m1));
-    for (const o of [-1, 1]) for (let k = 0; k < n; k += every) if (standK[sideIx(o)][k]) {
+    for (const o of [-1, 1]) for (let k = 0; k < n; k += every) if (standK[sideIx(o)][k] && !pitGapK[sideIx(o)][k]) {
       const l = barLat(o, k) + o * 0.25;
       postSpots.push([T.px[k] + T.nx[k] * l, T.pz[k] + T.nz[k] * l, 4.25, T.ang[k]]);
     }
-  }
+  } };
 
   // Pit lane and garages beside the start straight, on whichever side is free of grandstands.
   const bodyAcc = new Acc();               // light-grey painted structures (garages, roof, tower column)
@@ -980,6 +986,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   }
   const pitK = new Uint8Array(n);
   const lampMatsExtra = [];
+  // PITS: gaps in the pit wall where the entry and exit roads cross it, then the barriers themselves
+  const pitGeo = pit && pitGeometry(T, { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT });
+  if (pitGeo) for (let k = 0; k < n; k++) if (pitGeo.inGap(pitGeo.rel(T.s[k]))) pitGapK[sideIx(pit.o)][k] = 1;
+  buildBarriers(); buildFence();
   if (pit) {
     const { o, sc, c } = pit, ang = Math.atan2(c.tz, c.tx);
     const k0 = at(sc - PL / 2 - 30).k, k1 = at(sc + PL / 2 + 30).k;
@@ -1037,6 +1047,17 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     const G = (a, y) => [c.x + lx * (PIT_FRONT - 0.03) + rx * a, y, c.z + lz * (PIT_FRONT - 0.03) + rz * a];
     fa.quad(G(-PL / 2, 0), G(PL / 2, 0), G(PL / 2, 7.9), G(-PL / 2, 7.9), 0, 0, PL / 12, 1);
     const fm = new THREE.Mesh(fa.geo(), front); fm.receiveShadow = true; scene.add(fm);
+    // PITS: entry and exit roads across the run-off, from the track edge to the fast lane (pits.js geometry)
+    if (pitGeo) {
+      const g = pitGeo, RW = 2.3;
+      const road = new THREE.Mesh(band(T, (k) => {
+        const r = g.rel(T.s[k]), m = r < 0 ? g.mEntry(r) : g.mExit(r);
+        return [[o * (m - RW), 0.03, 0], [o * (m + RW), 0.03, 0.55]];
+      }, 8, (k) => { const r = g.rel(T.s[k]); return (r >= g.rE0 - 1 && r <= g.rE1 + 3) || (r >= g.rX0 - 3 && r <= g.rX1 + 1); }), lane.material.clone());
+      road.material.polygonOffset = true; road.material.polygonOffsetFactor = -1; road.material.polygonOffsetUnits = -1;
+      road.receiveShadow = true; scene.add(road);
+      wetMats.push([road.material, 0.9, 0.35]);
+    }
   }
 
   // Timing tower near the line: a column with a position list. setTower(lines) redraws it.
@@ -1191,6 +1212,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     if (!lo) for (let s = -200; s < 200; s += 16) for (const o of [-1, 1]) {
       const p = at(s);
       if (!concrete(p.k) || barOff[sideIx(o)][p.k] > 0 || Math.abs(T.curvS[p.k]) > 0.003 || Math.abs(s) < 8) continue;
+      if (pitGapK[sideIx(o)][at(s - 3).k] || pitGapK[sideIx(o)][at(s + 3).k]) continue;   // PITS: no panel over a gap
       panel(p, o, 6, 0.14, 0.86, o * (WALL - 0.03), false);
     }
     if (acc.count) {

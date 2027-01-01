@@ -225,6 +225,7 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   const perTeam = lvl === 'low' ? 1 : lvl === 'medium' ? 2 : 3;
   const pit = ctx.pit;
   const pitSide = pit ? pit.side : ctx.pitSide || -1;
+  const crewOf = [];   // PITS: team index -> [{ k (person index), role }]
   teams.forEach((team, t) => {
     let i, lat0;
     if (pit) {
@@ -243,6 +244,7 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
       const role = ['gun', 'tyre', 'chief'][r];
       if (role === 'gun') kit.gun.push([specs.length, 1]);
       if (role === 'tyre') kit.wheel.push([specs.length, 0]);
+      (crewOf[t] || (crewOf[t] = [])).push({ k: specs.length, role });   // PITS: who is in this team's crew
       specs.push({ kind: 'crew', role, pos: [x, z, 0], yaw, team, accent: accents[t] });
     }
     // a stack of tyres in blankets beside the garage door
@@ -381,6 +383,58 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   const meshes = [bodies, ...headMeshes, flags, structs, tyreMesh, ...kitMeshes].filter((m) => m.count > 0);
   for (const m of meshes) { m.frustumCulled = false; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.instanceMatrix.needsUpdate = true; scene.add(m); }
 
+  // ---- PITS: crews walk out to a car in their box (pits.js crewTargets gives where to stand) ----
+  // Each crew member's instance matrices (body, head, hair / hat, hand-held kit) are moved as one rigid body:
+  // M = T(pos) * Ry(yaw - yaw0) * T(-home) * M0. Only members away from home are touched, so it costs nothing
+  // between stops.
+  const crew = [];
+  if (crewOf.length && N) {
+    const wearIdx = new Map();           // the same ordering as crowd.js headSet: wear types by first use
+    const types = [];
+    heads.forEach((h, k) => { for (const tp of [h.hair, h.hat]) if (tp) { if (!types.includes(tp)) types.push(tp); } });
+    const counts = types.map(() => 0);
+    heads.forEach((h, k) => { for (const tp of [h.hair, h.hat]) if (tp) { const ti = types.indexOf(tp); wearIdx.set(`${k}:${tp}`, [ti, counts[ti]++]); } });
+    const kitKinds = ['camera', 'radio', 'gun', 'wheel'].filter((kd) => kit[kd].length);
+    crewOf.forEach((list, t) => {
+      crew[t] = (list || []).map(({ k, role }) => {
+        const pp = people[k], refs = [[bodies.instanceMatrix, k]];
+        if (headMeshes[0]) refs.push([headMeshes[0].instanceMatrix, k]);
+        for (const tp of [heads[k].hair, heads[k].hat]) if (tp) { const w = wearIdx.get(`${k}:${tp}`); if (w && headMeshes[1 + w[0]]) refs.push([headMeshes[1 + w[0]].instanceMatrix, w[1]]); }
+        kitKinds.forEach((kd, mi) => { const j = kit[kd].findIndex(([pi]) => pi === k); if (j >= 0 && kitMeshes[mi]) refs.push([kitMeshes[mi].instanceMatrix, j]); });
+        return { role, home: [pp.pos[0], pp.pos[1], pp.yaw], cur: [pp.pos[0], pp.pos[1], pp.yaw], away: false,
+          refs: refs.map(([a, i]) => [a, i, a.array.slice(i * 16, i * 16 + 16)]) };
+      });
+    });
+  }
+  const _D = new THREE.Matrix4(), _R = new THREE.Matrix4(), _B = new THREE.Matrix4(), _o = new THREE.Matrix4();
+  const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  function placeCrew(m) {
+    const [hx, hz, hy] = m.home, [x, z, yaw] = m.cur;
+    _D.makeTranslation(-hx, 0, -hz).premultiply(_R.makeRotationY(wrapA(yaw - hy))).premultiply(_B.makeTranslation(x, 0, z));
+    for (const [a, i, m0] of m.refs) { _o.fromArray(m0).premultiply(_D).toArray(a.array, i * 16); a.needsUpdate = true; }
+  }
+  // targets: Map(team -> { gun, tyre, chief }: [x, z, yaw] or null); everyone else walks home. dt: seconds.
+  function setCrews(targets, dt) {
+    if (!crew.length) return;
+    const step = Math.max(0, dt) * 4.5, turn = Math.max(0, dt) * 7;   // walk 4.5 m/s, turn 7 rad/s
+    crew.forEach((list, t) => {
+      if (!list) return;
+      const tg = targets?.get(t);
+      for (const m of list) {
+        const want = (tg && tg[m.role]) || m.home;
+        const c = m.cur, dx = want[0] - c[0], dz = want[1] - c[1], d = Math.hypot(dx, dz), dy = wrapA(want[2] - c[2]);
+        if (d < 1e-3 && Math.abs(dy) < 1e-3) { if (m.away && want === m.home) { m.away = false; c[0] = want[0]; c[1] = want[1]; c[2] = want[2]; placeCrew(m); } continue; }
+        const f = d > step ? step / d : 1;
+        c[0] += dx * f; c[1] += dz * f;
+        // face where they are walking, then the target heading once there
+        const head = d > 0.35 ? Math.atan2(-dx, -dz) : want[2];
+        c[2] = wrapA(c[2] + Math.max(-turn, Math.min(turn, wrapA(head - c[2]))));
+        m.away = true;
+        placeCrew(m);
+      }
+    });
+  }
+
   let t = 0;
   const waving = new Set();
   function setFlag(i, colour) {
@@ -404,7 +458,7 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
     for (const post of posts) {
       if (post.auto > 0) post.auto = Math.max(0, post.auto - dt);
       for (const c of cars) {
-        if (!c) continue;
+        if (!c || c.pit?.phase) continue;   // PITS: a car stopped in the pits is not in trouble
         const dx = c.x - post.x, dz = c.z - post.z;
         if (dx * dx + dz * dz < R2 && inTrouble(c, T)) post.auto = 3.5;
       }
@@ -429,5 +483,6 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
     }
   }
 
-  return { update, setFlag, posts, starter, count: N, meshes, get waving() { return waving.size; } };
+  return { update, setFlag, setCrews, posts, starter, count: N, meshes, get waving() { return waving.size; },
+    get crewAway() { let n = 0; for (const l of crew) if (l) for (const m of l) if (m.away) n++; return n; } };
 }

@@ -495,6 +495,7 @@ function step(c, inp, dt, T) {
   const alat = Math.abs(loc.lat);
   c.kerb = alat > T.hw && alat <= T.hw + S.KERB_W && Math.abs(T.curvS[loc.i]) > S.KERB_CURV;
   c.onGrass = !c.kerb && alat > T.hw + 0.7;
+  if (c.pitPaved) { c.onGrass = false; c.kerb = false; }   // PITS: the pit road and lane are tarmac (pits.js)
 
   c.hitCool = Math.max(0, c.hitCool - dt);
   wallContact(c, T, loc);
@@ -590,13 +591,16 @@ export function wallContact(c, T, loc) {   // exported for tests/impact.mjs
   const S = specOf(c);
   const i = loc.i, nx = T.nx[i], nz = T.nz[i];
   const face = T.wall - 0.15;
+  // PITS: a car in the pits runs between its own walls (pit wall and garage fronts, open at the entry and
+  // exit gaps): pits.js sets c.pitBounds = [lo, hi] in lateral metres; otherwise the two barriers
+  const pb = c.pitBounds, lo = pb ? pb[0] : -face, hi = pb ? pb[1] : face;
   const ch = Math.cos(c.h), sh = Math.sin(c.h);
   let best = 0, brx = 0, brz = 0, side = 0, bf = 0, bl = 0;
   for (const [f, l] of S.CORNERS) {
     const rx = ch * f - sh * l, rz = sh * f + ch * l;
     const lat = loc.lat + rx * nx + rz * nz;
-    const pen = Math.abs(lat) - face;
-    if (pen > best) { best = pen; brx = rx; brz = rz; side = Math.sign(lat); bf = f; bl = l; }
+    const pen = Math.max(lat - hi, lo - lat);
+    if (pen > best) { best = pen; brx = rx; brz = rz; side = lat - hi > lo - lat ? 1 : -1; bf = f; bl = l; }
   }
   if (best <= 0) return;
   // Wall normal, pointing out of the track into the barrier.
