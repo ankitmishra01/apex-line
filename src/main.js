@@ -1542,7 +1542,7 @@ function qualiShow() {
     return `<tr class="${d.player ? 'me' : ''}"><td>${p + 1}</td><td><span class="dot" style="background:${hex(d.livery.main)}"></span>${esc(d.name)}${p === 0 && isFinite(t) ? '<span class="fl" title="Pole position">POLE</span>' : ''}</td>` +
       `<td>${isFinite(t) ? fmt(t) : 'No time'}</td><td>${p && isFinite(t) ? '+' + (t - pole).toFixed(3) : ''}</td></tr>`;
   }).join('');
-  el.hud.classList.add('hidden'); qEl.box.classList.remove('hidden');
+  el.hud.classList.add('hidden'); qEl.box.classList.remove('hidden'); el.msg.textContent = ''; flashT = 0;
   setTimeout(() => { if (quali?.phase === 'table') $('q-go')?.focus({ preventScroll: true }); }, 60);
 }
 function qualiHide() { qEl.bar?.classList.add('hidden'); qEl.box?.classList.add('hidden'); el.hud.classList.remove('quali'); }
