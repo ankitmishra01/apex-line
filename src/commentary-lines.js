@@ -623,4 +623,40 @@ export const MORE = {
     'Nothing the driver could do there. Sometimes the tyre just goes.',
     'That is a long, slow lap back. Cruel luck.',
   ],
+  // PITCREW: pit stops. {work} what the crew did ("new tyres and a new front wing"), {stop} seconds stationary,
+  // {secs} seconds in the pit lane
+  pit_in: [
+    '{A} is in. The crew is out in the lane with fresh tyres.',
+    '{A} comes down the pit lane. The jacks are waiting.',
+    'Box, box for {A}. Let us see how quick this crew is.',
+  ],
+  pit_in_you: [
+    'Box, box. Your crew is out with fresh tyres.',
+    'You are in. Hit your marks and let the crew work.',
+  ],
+  pit_work: [
+    '{Work} for {A}. {stop} seconds stationary.',
+    'The crew swarms over {A}: {work}, {stop} seconds.',
+    '{A} comes down off the jacks after {stop} seconds. {Work}.',
+    'Lollipop up for {A}! {stop} seconds for {work}.',
+  ],
+  pit_work_you: [
+    'Your crew are done: {work} in {stop} seconds.',
+    '{stop} seconds on the jacks. {Work}. Lollipop up, go!',
+    'Good work from your crew: {work}, {stop} seconds.',
+  ],
+  pit_stop: [
+    '{A} is away. {stop} seconds stationary, {secs} in the lane.',
+  ],
+  pit_stop_you: [
+    'You are away. {stop} seconds stationary, {secs} in the lane.',
+  ],
+  c_pit_out: [
+    'Fresh tyres and a straight car. {A} rejoins in {pos}.',
+  ],
+  c_pit_work: [
+    'That is a slick stop. Every wheel gun went on and off together.',
+    'Watch the crew: jacks, guns, lollipop, all in a few seconds.',
+    'A stop like that is won in the garage, with hours of practice.',
+  ],
 };

@@ -20,6 +20,7 @@
 // The booth (original characters)
 import { moodOf, humanize, prosody } from './booth-voice.js';
 import { MORE } from './commentary-lines.js';
+import { spokenWork } from './pitcrew.js';   // PITCREW: "new tyres and a new front wing"
 
 export const CREW = {
   lead: { id: 'lead', name: 'Callum Reade', role: 'Play-by-play' },   // calls every moment as it happens
@@ -413,12 +414,12 @@ const B = {
     'You are coming in. Watch the limiter.',
   ],
   pit_stop: [
-    'A {secs}-second stop for {A}.',
+    'A {stop}-second stop for {A}.',   // PITCREW: {stop} is the time stationary; {secs} the whole pit lane
     '{A} is back out after {secs} seconds in the pit lane.',
     'That stop cost {A} {secs} seconds.',
   ],
   pit_stop_you: [
-    'A {secs}-second stop for you.',
+    'A {stop}-second stop for you.',
     'You are away after {secs} seconds in the pit lane.',
   ],
   c_pit_out: [
@@ -948,7 +949,7 @@ export class Commentary {
       return;
     }
     // PITS: { type: 'pit_in' | 'pit_out', car, secs } from pits.js
-    if (e.type === 'pit_in' || e.type === 'pit_out') { (this.pitBuf || (this.pitBuf = [])).push({ ...e, t: this.raceT }); return; }
+    if (e.type === 'pit_in' || e.type === 'pit_out' || e.type === 'pit_service') { (this.pitBuf || (this.pitBuf = [])).push({ ...e, t: this.raceT }); return; }   // PITCREW: + the crew's work
     if (e.type !== 'hit' && e.type !== 'blocked') return;
     this.arcBuf.push({ ...e, t: this.raceT });
     const I = this.info.get(e.target);
@@ -1298,10 +1299,19 @@ export class Commentary {
         buf.splice(k--, 1);
         this.info.get(c).trouble = this.raceT;
         this._say(c.player ? 'pit_in_you' : 'pit_in', { pri: c.player ? 6 : this._pos(c) <= 3 ? 6 : 5, ttl: 8, vars: { A: c } });
+      } else if (e.type === 'pit_service') {
+        // PITCREW: the crew's work, as the lollipop goes up: you, a top-five car, or a big repair job
+        buf.splice(k--, 1);
+        const sv = e.sv, work = spokenWork(sv), stop = (e.secs || 0).toFixed(1);
+        const big = !!(sv?.plan && (sv.plan.wing || sv.plan.body || sv.plan.parts));
+        if (!work || !(c.player || this._pos(c) <= 5 || big)) continue;
+        const W = work.charAt(0).toUpperCase() + work.slice(1);
+        this._say(c.player ? 'pit_work_you' : 'pit_work', { pri: c.player ? 6 : this._pos(c) <= 3 || big ? 5 : 4, ttl: 8, vars: { A: c, work, Work: W, stop },
+          follow: !c.player && (e.secs || 0) < 4 ? 'c_pit_work' : null, fp: 0.3 });
       } else if (this.raceT - e.t > 1) {
         buf.splice(k--, 1);
-        const secs = String(Math.round(e.secs || 0)), pos = `P${this._pos(c)}`;
-        this._say(c.player ? 'pit_stop_you' : 'pit_stop', { pri: c.player ? 6 : 4, ttl: 5, vars: { A: c, secs },
+        const secs = String(Math.round(e.secs || 0)), pos = `P${this._pos(c)}`, stop = (e.stop || 0).toFixed(1);
+        this._say(c.player ? 'pit_stop_you' : 'pit_stop', { pri: c.player ? 6 : this._pos(c) <= 3 ? 5 : 4, ttl: 5, vars: { A: c, secs, stop },
           follow: c.player ? 'c_pit_out_you' : 'c_pit_out', fp: 1, fvars: { A: c, pos } });
       }
     }

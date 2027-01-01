@@ -1,4 +1,4 @@
-// Pit stops for repairs. Every driver (you and the computer, cars, bikes and trucks) can come into the pit lane,
+// Pit stops for repairs. Every driver (you and the computer, cars, stock cars, bikes and trucks) can come into the pit lane,
 // stop in front of their own team's garage, get repaired and go again. Pure logic, no DOM and no three.js: the
 // Node tests drive it headless.
 //
@@ -24,21 +24,22 @@ import { P, maxSteerAt, brakeDecel } from './physics.js';
 import { speedProfile } from './ai.js';
 import { fixParts } from './impact.js';
 import { tyreState as tyreSum, freshTyres } from './tyres.js';   // TYRES: the real tyre model (wear, punctures)
+import { crewStations, vehiclePose as crewVehiclePose, CREW_ROLES } from './pitcrew.js';   // PITCREW: the stop acted out
 
 export const PITS = {
-  LIMIT: { car: 80 / 3.6, bike: 70 / 3.6, truck: 60 / 3.6 },   // pit-lane speed limit (m/s)
+  LIMIT: { car: 80 / 3.6, bike: 70 / 3.6, truck: 60 / 3.6, stock: 72 / 3.6 },   // pit-lane speed limit (m/s); PITCREW: stock cars (heavier) their own
   ENTRY_RUN: 90,       // m of entry road from the track edge to the fast lane
   EXIT_RUN: 90,        // m of exit road from the fast lane back to the track edge
   LIM_OUT: 20,         // the limiter lines sit this far before / after the garages
   LEAD: 150,           // a car that has asked to box starts moving over to the pit side this far before the entry road
-  APP: { car: 12, bike: 10, truck: 14 },   // m to swing from the fast lane into the box (trucks: a longer box)
-  QUEUE: { car: 9.5, bike: 8, truck: 10.5 }, // a teammate waits this far short of an occupied box
+  APP: { car: 12, bike: 10, truck: 14, stock: 13 },   // m to swing from the fast lane into the box (trucks: a longer box)
+  QUEUE: { car: 9.5, bike: 8, truck: 10.5, stock: 10 }, // a teammate waits this far short of an occupied box
   // service times (s): tune here
   OVERHEAD: 1.0,       // jack up / down, lollipop
   BODY_PER_10: 1.5,    // body damage: 1.5 s per 10% of damage
   WING: 4.0,           // a new nose / front wing (wing gone); a chipped wing costs less
   PART: 1.5,           // any other broken part refitted (rear wing 3 s)
-  TYRES: { car: 3.0, truck: 4.0 },  // all four tyres
+  TYRES: { car: 3.0, truck: 4.0, stock: 3.5 },  // all four tyres (PITCREW: a stock car's heavier wheels, five nuts each, take longer)
   BIKE_WHEEL: 2.8,     // bikes: per wheel (two), slower than a car's four at once
   // when to box
   AI_DAMAGE: 0.45, AI_WHEEL: 0.6, AI_WEAR: 0.8, CRIPPLED: 0.75,
@@ -48,7 +49,7 @@ export const PITS = {
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const sstep = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const mix = (a, b, f) => a + (b - a) * f;
-const kindOf = (c) => (c.kind === 'bike' || c.kind === 'truck' ? c.kind : 'car');
+const kindOf = (c) => (c.kind === 'bike' || c.kind === 'truck' || c.kind === 'stock' ? c.kind : 'car');   // PITCREW: stock has its own timing
 export const pitLimit = (c) => PITS.LIMIT[kindOf(c)];
 export const inPits = (c) => !!(c && c.pit && c.pit.phase);
 const MOVING = new Set(['in', 'box', 'out', 'exit']);
@@ -147,21 +148,23 @@ export function servicePlan(c, mode = 'auto') {
       if (!L[n] || /^wheel/.test(n) || n === 'frontWing' || n === 'frontEndplate') continue;
       const t = n === 'rearWing' ? PITS.PART * 2 : PITS.PART;
       partsT += t; plan.parts = true;
-      items.push({ id: 'part:' + n, label: PART_LABEL[n] || n.replace(/([A-Z])/g, ' $1').toLowerCase(), t });
+      const label = k === 'stock' && n === 'rearWing' ? 'Spoiler' : PART_LABEL[n] || n.replace(/([A-Z])/g, ' $1').toLowerCase();   // PITCREW
+      items.push({ id: 'part:' + n, label, t });
     }
   }
   // tyres and the wing are changed together; body and parts after; a fixed overhead for the jacks
   const total = PITS.OVERHEAD + Math.max(tyresT, wingT) + bodyT + partsT;
   return { plan, items, total, tyresT, wingT, bodyT, partsT };
 }
-const PART_LABEL = { rearWing: 'Rear wing', sidepodL: 'Left sidepod', sidepodR: 'Right sidepod', fairing: 'Fairing', bumper: 'Bumper', frontEndplate: 'Endplate' };
+const PART_LABEL = { rearWing: 'Rear wing', sidepodL: 'Left sidepod', sidepodR: 'Right sidepod', fairing: 'Fairing', bumper: 'Bumper', frontEndplate: 'Endplate',
+  panelL: 'Left door panel', panelR: 'Right door panel', fork: 'Front fork' };   // PITCREW: stock / truck / bike parts
 
 // Apply a finished service to the car.
 function applyService(c, sv) {
   const p = sv.plan;
-  if (p.body || p.wing || p.parts) {
-    if (p.body) c.damage = 0;
-    if (p.wing) { c.wingDamage = 0; c.wingGone = false; }
+  if (p.mode !== 'tyres') {
+    // PITCREW: a repair stop leaves nothing behind (a scratch under the 1% body threshold or a chip on the wing)
+    c.damage = 0; c.wingDamage = 0; c.wingGone = false; c.impact = null;
     fixParts(c);                          // refits every lost part and straightens bent wheels
   } else {
     // tyres only: new wheels too (lost or bent ones are replaced), nothing else
@@ -172,6 +175,7 @@ function applyService(c, sv) {
   }
   c.tyreT = 0;                            // fresh tyres start cold
   pitService(c, p);
+  if (c.pit) c.pit.lastSv = sv;           // PITCREW: what was done, for the HUD line and the booth
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -228,7 +232,9 @@ function at(T, s, lat) {
 //   limit(c, inp)                          the pit-lane speed limiter on any input
 //   hold(c, dt)                            after stepCar: keeps a car in its box during service
 //   request(c, plan) / cycle(c)            a Box request ('auto' | 'full' | 'tyres' | null) / the B key
-//   status(c)                              HUD state; crewTargets(cars) crew poses for people.js
+//   status(c)                              HUD state (each job's window and progress)
+//   crewJob(c) / crewTargets(cars, roles)  PITCREW: the crew's job and stations (pitcrew.js) for people.js
+//   vehiclePose(c)                         PITCREW: jacks, wheels and wing for the vehicle mesh (main.js)
 export function createPits(T, pit, opts = {}) { return new PitLane(T, pit, opts); }
 
 export class PitLane {
@@ -308,6 +314,10 @@ export class PitLane {
     // you drove back onto the track before the pit wall: no stop after all
     if (p.phase === 'in' && !p.auto && ((rel >= g.rE0 && rel < g.gapE[1] - 2 && m < g.hw - 0.5) || (rel >= g.gapE[1] - 1 && m < g.W + 0.3))) { this.cancel(c); return; }
     if (p.phase === 'in' && p.auto && rel >= g.gapE[1] - 1 && m < g.W + 0.3) { this.cancel(c); return; }   // never through the wall
+    // PITCREW: stranded on the way in (a puncture or a lost wheel can drag a car into the barrier before the pit
+    // wall): give up this pass but keep the request, so the usual recovery puts it back and it boxes next lap
+    if (p.phase === 'in' && rel < g.gapE[0] && Math.abs(c.v) < 1 && !p.queued) p.stuckT = (p.stuckT || 0) + dt; else p.stuckT = 0;
+    if (p.stuckT > 4) { const by = p.by, plan = p.plan; this.cancel(c); p.want = true; p.by = by || (c.player ? 'player' : 'ai'); p.plan = plan; p.stuckT = 0; return; }
     // limiter lines
     if (!p.lim && crossed(g.limIn)) {
       p.lim = true; p.t0 = t;
@@ -330,7 +340,7 @@ export class PitLane {
       if (p.left <= 0) {
         applyService(c, p.sv);
         p.phase = 'release'; p.held = 0;
-        this.onEvent?.({ type: 'pit_service', car: c, secs: p.sv.total });
+        this.onEvent?.({ type: 'pit_service', car: c, secs: p.sv.total, sv: p.sv });   // PITCREW: + the plan (booth, HUD)
       }
     } else if (p.phase === 'release') {
       if (this._unsafe(c)) p.held += dt;
@@ -440,7 +450,7 @@ export class PitLane {
     const steer = clamp(Math.atan(S.WB * kappa) / maxSteerAt(v, S), -1, 1);
     // speed
     const LIM = pitLimit(c) - 0.4;
-    const B = k === 'truck' ? 5 : k === 'bike' ? 7 : 10;        // comfortable braking (m/s^2)
+    const B = k === 'truck' ? 5 : k === 'bike' ? 7 : k === 'stock' ? 8 : 10;        // comfortable braking (m/s^2)
     let vt;
     const wetG = T.wet > 0 ? 1 - (S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27)) * 1.12 * T.wet : 1;
     if (rel < g.limIn || rel > g.limOut) {
@@ -450,6 +460,7 @@ export class PitLane {
       if (rel < g.limIn) vt = Math.min(vt, Math.sqrt(LIM * LIM + 2 * B * Math.max(0, g.limIn - rel - 6)));
       if (rel > g.rE0 && rel < g.limIn) vt = Math.min(vt, 30 + Math.max(0, g.limIn - rel) * 0.5);   // the entry road is narrow
     } else vt = LIM;
+    if (tyreState(c)?.punct || lostWheel(c)) vt = Math.min(vt, 16);   // PITCREW: limping in on a puncture or three wheels (it spun off at racing speed)
     // SPACE: low gravity and ice give less braking, so stop for the box sooner
     const gS = clamp((T.gravity ?? 1) * (T.mu ? T.mu[c.idx] ?? 1 : 1), 0.15, 1);
     if (!p.served) vt = Math.min(vt, Math.sqrt(2 * (k === 'truck' ? 3 : 3.5) * gS * Math.max(0, p.stopRel - rel - 0.25)) + (p.stopRel - rel > 0.6 ? 0.6 : 0));
@@ -505,11 +516,13 @@ export class PitLane {
       left: p?.left || 0, total: p?.sv?.total || 0, items: null, el: p?.el || 0 };
     if (p?.sv) {
       // tyres and wing together from the start, then body, then parts, after the overhead
-      let tb = PITS.OVERHEAD + Math.max(p.sv.tyresT, p.sv.wingT);
+      // PITCREW: each item's window and progress 0..1 (the HUD draws a bar)
+      let tb = PITS.OVERHEAD * 0.5 + Math.max(p.sv.tyresT, p.sv.wingT);
       st.items = p.sv.items.map((it) => {
-        let end;
-        if (it.par) end = PITS.OVERHEAD * 0.5 + it.t; else { tb += it.t; end = tb; }
-        return { label: it.label, t: it.t, done: p.phase !== 'service' || p.el >= end };
+        let start, end;
+        if (it.par) { start = PITS.OVERHEAD * 0.5; end = start + it.t; } else { start = tb; tb += it.t; end = tb; }
+        const done = p.phase !== 'service' || p.el >= end;
+        return { id: it.id, label: it.label, t: it.t, start, end, done, p: done ? 1 : clamp((p.el - start) / Math.max(0.01, end - start), 0, 1) };
       });
     }
     // how far to the pit entry (for the touch Box button): metres along the lap to the entry road
@@ -517,58 +530,51 @@ export class PitLane {
     return st;
   }
 
-  // ---- crew: where each team's crew should stand this frame (world x, z, yaw), for people.js ----
-  // Returns Map(team index -> { gun, tyre, chief }), each [x, z, yaw] (null = at home by the garage).
-  // Works on live cars and on replay proxies (they carry c.pitCode from the replay).
-  crewTargets(cars) {
+  // ---- PITCREW: the stop acted out (src/pitcrew.js) ----
+  // The crew's job for a car in (or pulling into) its box, or null: { kind, o, x, z, h, phase, el, sv } (see
+  // pitcrew.js). Works on live cars and on replay proxies (they carry c.pitCode from the replay: no plan, so a
+  // nominal tyres-only stop is acted out over the recorded service).
+  crewJob(c) {
+    if (!this.active || !c) return null;
+    const g = this.g, k = kindOf(c);
+    let phase = c.pit?.phase || '', box = c.pit?.box, el = 0, sv = c.pit?.sv || null;
+    if (c.replay) {
+      const code = c.pitCode || 0;
+      phase = code >= 3 && code < 4 ? 'service' : code >= 4 && code < 5 ? 'release' : code >= 2 && code < 3 ? 'box' : '';
+      box = c.box ?? 0;
+      const tT = k === 'bike' ? PITS.BIKE_WHEEL * 2 : PITS.TYRES[k] ?? PITS.TYRES.car;
+      sv = { total: PITS.OVERHEAD + tT, tyresT: tT, wingT: 0, bodyT: 0, partsT: 0 };
+      el = (code % 1) * sv.total;
+    } else if (!this.enabled) return null;
+    else el = c.pit?.el || 0;
+    if (phase !== 'box' && phase !== 'service' && phase !== 'release') return null;
+    box = clamp(box | 0, 0, this.boxes - 1);
+    let x = c.x, z = c.z, h = c.h;
+    if (phase === 'box') {
+      const br = g.boxRel(box, this.boxes), d = br - g.rel(c.s);
+      if (d > 45 || d < -3) return null;   // the crew comes out as the car turns in
+      const q = at(this.T, g.sc + br, g.o * g.Lb); x = q.x; z = q.z; h = q.ang;
+    }
+    const s = sv ? { total: sv.total, tyresT: sv.tyresT, wingT: sv.wingT || 0, bodyT: sv.bodyT || 0, partsT: sv.partsT || 0, ov: PITS.OVERHEAD, wing: !!sv.plan?.wing || (sv.wingT || 0) > 0 } : null;
+    // the garage side relative to the car: the lane runs along +tangent, the garages at lateral g.o; the car's
+    // right is (-sin h, cos h), the track normal's sign decides which side that is
+    const T = this.T, i = Math.round((((g.sc + g.rel(c.s)) % T.L + T.L) % T.L) / T.ds) % T.n, nx = T.nx[i] ?? 0, nz = T.nz[i] ?? 1;
+    const o = g.o * Math.sign(-Math.sin(h) * nx + Math.cos(h) * nz || 1);
+    return { kind: k, o, x, z, h, phase, el, sv: s, box };
+  }
+  // Where each team's crew stands this frame (for people.js). roles: the crew people.js built (CREW_ROLES[level]).
+  // Returns Map(team index -> { role: [x, z, yaw, act, crouch] | null }); teams not in it walk home.
+  crewTargets(cars, roles = CREW_ROLES.high) {
     const out = new Map();
     if (!this.active) return out;
-    const g = this.g;
     for (const c of cars) {
-      let phase = c.pit?.phase || '', frac = 0, box = c.pit?.box;
-      if (c.replay) { const code = c.pitCode || 0; phase = code >= 3 && code < 4 ? 'service' : code >= 4 && code < 5 ? 'release' : code >= 2 && code < 3 ? 'box' : ''; frac = code % 1; box = c.box ?? 0; }
-      if (!phase || phase === 'in' || phase === 'out' || phase === 'exit') continue;
-      box = clamp(box | 0, 0, this.boxes - 1);
-      const br = g.boxRel(box, this.boxes);
-      let x, z, h;
-      if (phase === 'box') {
-        const d = br - g.rel(c.s);
-        if (d > 45 || d < -3) continue;
-        const q = at(this.T, g.sc + br, g.o * g.Lb); x = q.x; z = q.z; h = q.ang;
-      } else { x = c.x; z = c.z; h = c.h; }
-      if (!c.replay && phase === 'service' && c.pit.sv) frac = clamp(c.pit.el / c.pit.sv.total, 0, 0.999);
-      out.set(box, crewPoses(kindOf(c), g.o, x, z, h, phase, frac, !c.replay && c.pit?.sv ? c.pit.sv : null));
+      const job = this.crewJob(c);
+      if (job) out.set(job.box, crewStations(job, roles));
     }
     return out;
   }
-}
-
-// Crew stations around a car at (x, z) heading h in its box; o = garage side (+1 = driver's right).
-// phase 'box' (waiting for it), 'service' (frac 0..1 through the stop), 'release' (stepping back).
-const FACE = (fx, fz) => Math.atan2(-fx, -fz);   // people.js yaw that faces direction (fx, fz)
-export function crewPoses(kind, o, x, z, h, phase, frac = 0, sv = null) {
-  const ch = Math.cos(h), sh = Math.sin(h), rx = -sh, rz = ch;   // forward and right of the car
-  const W = kind === 'truck' ? { fF: 1.55, fR: -2.15, l: 2.3, nose: 4.3 } : kind === 'bike' ? { fF: 0.7, fR: -0.7, l: 0.8, nose: 2.2 } : { fF: 1.75, fR: -1.7, l: 1.75, nose: 3.4 };
-  const pt = (f, l, look) => {
-    const px = x + ch * f + rx * l, pz = z + sh * f + rz * l;
-    const lx = look ? look[0] - px : x - px, lz = look ? look[1] - pz : z - pz;
-    return [px, pz, FACE(lx, lz)];
-  };
-  // wheel stations: near front, near rear, far rear, far front (a bike: rear then front, from the garage side)
-  const wheels = kind === 'bike' ? [[W.fR, o * W.l], [W.fF, o * W.l]] : [[W.fF, o * W.l], [W.fR, o * W.l], [W.fR, -o * W.l], [W.fF, -o * W.l]];
-  const nose = pt(W.nose, 0);
-  if (phase === 'box') return { gun: pt(W.fF, o * (W.l + 0.9)), tyre: pt(W.fR, o * (W.l + 0.9)), chief: nose };
-  if (phase === 'release') return { gun: pt(W.fF + 0.6, o * (W.l + 1.2)), tyre: pt(W.fR - 0.4, o * (W.l + 1.2)), chief: pt(W.nose - 0.8, o * (W.l + 0.9)) };
-  // service timeline: tyres (and the wing) first, then body / parts
-  const total = sv ? sv.total : 1, tT = sv ? sv.tyresT : 0.7 * total, t = frac * total - PITS.OVERHEAD * 0.5;
-  if (t < 0 || !sv || t < tT) {
-    const u = clamp(t / Math.max(0.1, tT), 0, 0.999), w = wheels[Math.floor(u * wheels.length)];
-    const sgn = Math.sign(w[1]) || o;
-    return { gun: pt(w[0], w[1] + sgn * 0.15, [x + ch * w[0] + rx * w[1], z + sh * w[0] + rz * w[1]]),
-      tyre: pt(w[0] - 0.75, w[1] + sgn * 0.7, [x + ch * w[0] + rx * w[1], z + sh * w[0] + rz * w[1]]), chief: nose };
-  }
-  // repairs: two at the bodywork on the garage side / at the nose, the chief in front
-  return { gun: pt(0.2, o * (W.l - 0.6)), tyre: pt(W.fF + 0.7, -o * (W.l - 0.6)), chief: nose };
+  // The vehicle mesh's pose for its stop (jacked up, wheels and wing changing), or null (racing).
+  vehiclePose(c) { return crewVehiclePose(this.crewJob(c)); }
 }
 
 // Replay code for a car's pit state: 0 racing, 1 in / out / exit (lane), 2 box, 3 + frac service, 4 release.
