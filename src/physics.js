@@ -19,7 +19,7 @@ import { locate, wrapAngle } from './track.js';
 import { applyImpact, classOf, barrierAt, wallCoeffs, pairCoeffs, capYaw, kinetic, wingFromParts, fixParts,
   decayKick, breakParts, classifyBikeCrash, hashRand, launchRider, riderStep, RIDER } from './impact.js';
 const TAP_GRIP = 0.5;   // IMPACT: rear grip lost while a rear-quarter tap spins the car
-const NOFX = Object.freeze({ front: 0, rear: 0, df: 0, pull: 0, eng: 0, drag: 0 });
+const NOFX = Object.freeze({ front: 0, rear: 0, df: 0, pull: 0, eng: 0, drag: 0, wobble: 0 });
 
 export const P = {
   G: 9.81,
@@ -74,9 +74,15 @@ export const P = {
   DMG_V0: 4,                   // m/s normal speed before anything breaks
   DMG_V1: 56,                  // normal speed that wrecks the car outright
   WING_V1: 25,                 // normal speed that takes the front wing off
-  WING_GRIP: 0.30,             // front grip lost with no front wing
+  WING_GRIP: 0.10,             // DAMAGE: front grip lost with no front wing (was 0.30: +23% lap time)
   WING_PULL: 0.025,            // rad of steering pull with no front wing
-  DMG_ENGINE: 0.21,            // engine loss at full damage (~8% top speed)
+  // DAMAGE: what c.damage (0..1) costs every driver, player and AI alike (tests/damage.mjs holds the bands:
+  // 30% ~+2-3% lap time, 60% ~+5-7%, 90% limping ~+12-20%; trucks less, they are built tougher)
+  DMG_ENGINE: 0.30,            // engine loss at full damage (was 0.21)
+  DMG_DRAG: 0.20,              // extra drag at full damage (loose bodywork, a damaged floor)
+  DMG_GRIP: 0.10,              // grip lost at full damage (bent suspension, cracked floor)
+  DMG_LIMP: 0.24, DMG_LIMP0: 0.7, DMG_LIMP1: 0.95, // heavy damage: extra power lost from LIMP0 to LIMP1 (limping)
+  DMG_SHAKE: 0.006,            // rad of steering shimmy at full damage (starts at 40%): a damaged car is twitchy
   // collision shape: two circles of radius COLL_R at +-COLL_OFF along the body; barrier corners (fwd, lat)
   COLL_R: 1.15, COLL_OFF: 1.45,
   CORNERS: [[2.5, 0.95], [2.5, -0.95], [-2.2, 0.95], [-2.2, -0.95], [0, 1.0], [0, -1.0]],
@@ -108,7 +114,8 @@ const BIKE = {
   TRACTION: 2.2, TC: 0.85,
   ASSIST: 8,
   GRASS_MU: 0.4, GRASS_DF: 1,
-  DMG_V0: 4, DMG_V1: 50, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0, DMG_ENGINE: 0.15,
+  DMG_V0: 4, DMG_V1: 50, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0,
+  DMG_ENGINE: 0.38, DMG_DRAG: 0.25, DMG_GRIP: 0.1, DMG_LIMP: 0.27, DMG_SHAKE: 0.004,   // DAMAGE
   COLL_R: 0.45, COLL_OFF: 0.5,
   CORNERS: [[1.0, 0.4], [1.0, -0.4], [-0.95, 0.4], [-0.95, -0.4], [0, 0.45], [0, -0.45]],
   AI_MARGIN: 0.975, AI_FOLLOW_DECEL: 10,
@@ -163,7 +170,8 @@ const TRUCK = {
   DIRTY_GRIP: 0.02,
   WET_MU: 0.28,
   GRASS_MU: 0.45, GRASS_DF: 1, GRASS_DRIVE: 0.6,
-  DMG_V0: 5, DMG_V1: 60, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0, DMG_ENGINE: 0.15,
+  DMG_V0: 5, DMG_V1: 60, WING_V1: Infinity, WING_GRIP: 0, WING_PULL: 0,
+  DMG_ENGINE: 0.25, DMG_DRAG: 0.15, DMG_GRIP: 0.05, DMG_LIMP: 0.28, DMG_SHAKE: 0.003,   // DAMAGE: tougher, smaller effects
   E_CAR: 0.1, E_WALL: 0.12, FR_CAR: 0.6,   // trucks lean on each other and push, they don't bounce
   COLL_R: 1.3, COLL_OFF: 1.6,
   CORNERS: [[2.95, 1.25], [2.95, -1.25], [-2.95, 1.25], [-2.95, -1.25], [0, 1.28], [0, -1.28]],
@@ -183,6 +191,18 @@ export const engineAccel = (v, S = P) => S.ENG0 * Math.max(0, 1 - (S.ENGK * v) /
 export const maxSteerAt = (v, S = P) => S.STEER0 - S.STEER1 * Math.min(1, Math.abs(v) / S.STEERV);
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+// DAMAGE: power left at damage d (the engine loss grows, then the car limps from DMG_LIMP0 to DMG_LIMP1)
+const limpK = (d, S) => { const x = clamp((d - S.DMG_LIMP0) / (S.DMG_LIMP1 - S.DMG_LIMP0), 0, 1); return x * x * (3 - 2 * x); };
+export const damagePower = (c, S = specOf(c)) => (1 - S.DMG_ENGINE * (c.damage || 0) - (S.DMG_LIMP || 0) * limpK(c.damage || 0, S)) * (1 - (c.partsFx || NOFX).eng);
+// DAMAGE: grip a damaged car really has, as fractions of an intact car's: front and rear axle, downforce.
+// The AI plans its corner speeds with these, so it drives within the damaged car's limits (shared scratch).
+const DG = { front: 1, rear: 1, df: 1 };
+export function damageGrip(c, S = specOf(c)) {
+  const PF = c.partsFx || NOFX, g = 1 - (S.DMG_GRIP || 0) * (c.damage || 0);
+  DG.front = g * (1 - S.WING_GRIP * (c.wingDamage || 0)) * (1 - PF.front);
+  DG.rear = g * (1 - PF.rear); DG.df = 1 - PF.df;
+  return DG;
+}
 const IZ = (c) => { const S = specOf(c); return S.M * S.KZ2; };
 
 // Lateral tyre force (per unit grip) for a normalised slip x = alpha / ALPHA_PEAK.
@@ -365,7 +385,11 @@ function step(c, inp, dt, T) {
   const throttle = spin ? 0 : clamp(inp.throttle || 0, 0, 1), brakeIn = clamp(inp.brake || 0, 0, 1);
 
   // Steering: the wheels follow the input at a finite rate; a broken wing pulls to one side.
-  const pull = (c.wingDamage || 0) * S.WING_PULL * (c.pullDir || 1) + PF.pull;
+  let pull = (c.wingDamage || 0) * S.WING_PULL * (c.pullDir || 1) + PF.pull;
+  // DAMAGE: a heavily damaged car shimmies, a bent wheel / fork wobbles (deterministic: the car's own clock)
+  const dmg = c.damage || 0, tt = c.t || 0;
+  if (dmg > 0.4) pull += (S.DMG_SHAKE || 0) * ((dmg - 0.4) / 0.6) * Math.sin(tt * 9 + (c.pullDir || 1));
+  if (PF.wobble) pull += PF.wobble * Math.sin(tt * (5 + 0.06 * sp));
   const target = clamp(inp.steer, -1, 1) * maxSteerAt(v, S) + pull;
   if (!airborne) c.steer += clamp(target - c.steer, -dt * S.STEER_RATE, dt * S.STEER_RATE);
   const d = c.steer, cd = Math.cos(d), sd = Math.sin(d);
@@ -380,7 +404,7 @@ function step(c, inp, dt, T) {
   const WM = S.WET_MU ?? (S.KIND === 'bike' ? 0.3 : 0.27);
 
   // ---- longitudinal command ----
-  const dmgEng = (1 - S.DMG_ENGINE * (c.damage || 0)) * (1 - PF.eng);
+  const dmgEng = damagePower(c, S);   // DAMAGE: engine loss, limping, broken parts
   let a = 0, reversing = false, drive = 0, braking = 0;
   if (throttle > 0 && v > -0.5 && !emp && !airborne) {
     drive = throttle * dmgEng * (nitro
@@ -405,7 +429,7 @@ function step(c, inp, dt, T) {
     else if (throttle <= 0) { reversing = true; if (v > -9) a -= (c.onGrass ? 7 : 5) * brakeIn; }
   }
   if (throttle > 0 && v < -0.5) a += brakeDecel(0, S);      // throttle stops a reversing car
-  const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag);
+  const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag + (S.DMG_DRAG || 0) * dmg);   // DAMAGE: bodywork drag
   a -= Math.sign(v) * (drag * v * v + S.ROLL);
   if (c.onGrass) a -= Math.sign(v) * (tarmacRunoff ? S.RUNOFF_DRAG : S.GRASS_DRAG + S.GRASS_DRAGV * sp);
 
@@ -417,6 +441,7 @@ function step(c, inp, dt, T) {
   else if (c.kerb) mu *= S.KERB_GRIP;
   mu *= 1 - S.DIRTY_GRIP * (c.dirty || 0);
   mu *= 1 - WM * wetK;
+  mu *= 1 - (S.DMG_GRIP || 0) * dmg;   // DAMAGE: bent suspension, damaged floor
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
   if (S.LLT_MU) mu *= 1 - S.LLT_MU * Math.min(1, Math.abs(c.roll || 0) / S.ROLL_MAX);   // TRUCK: rolled onto the outside tyres

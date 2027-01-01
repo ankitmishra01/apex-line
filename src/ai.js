@@ -2,10 +2,13 @@
 // scaled by each driver's skill. On top of that they race: they use the tow and pull out before a
 // braking zone to pass, cover the inside when a car is close behind, leave room for a car alongside,
 // vary their braking points a little, make the odd small mistake (lower skill = more often), manage
-// wheelspin, drive slower when damaged and recover from spins and barrier hits.
+// wheelspin, drive within a damaged car's real limits and recover from spins and barrier hits.
+// DAMAGE: the physics makes a damaged car slower (the same for the player and the AI); the AI only plans
+// with the grip that is really left (damageGrip), runs wide more often, stops defending and moves off the
+// line on a straight to let faster cars through when it is badly hurt.
 // Works for any vehicle spec (c.spec: single-seater, superbike or race truck). The track's speed profile T.vmax is
 // built for the car; other specs get their own profile from their grip and brakes (speedProfile).
-import { P, maxSteerAt, latLimit, brakeDecel, remount } from './physics.js';
+import { P, maxSteerAt, latLimit, brakeDecel, remount, damageGrip, damagePower } from './physics.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // Computer drivers keep a little grip in hand for traffic and slides: spec.AI_MARGIN (car 0.985).
@@ -81,8 +84,8 @@ function invTyre(u) {
 }
 
 // Cornering speed for path curvature `cv` with grip `mu` (same formula as the track's speed profile).
-function vCorner(cv, mu, S = P) {
-  const den = cv - mu * S.DF;
+function vCorner(cv, mu, S = P, df = 1) {
+  const den = cv - mu * S.DF * df;
   return den <= 0 ? S.VTOP : Math.min(S.VTOP, Math.sqrt((mu * S.G) / den));
 }
 
@@ -138,9 +141,11 @@ export function aiInput(c, T, drv, cars) {
   if (brakingSoon && !st.zone) {
     st.zone = true;
     st.bv = (rng(st) * 2 - 1) * Math.max(0.004, 1.03 - skill) * 0.12;
-    const pm = Math.max(0, 0.95 - skill) * 0.8;
+    // DAMAGE: a damaged car is harder to place: more mistakes, mostly running wide
+    const hurt = Math.max(0, (c.damage || 0) - 0.3) * 0.25 + (c.wingDamage || 0) * 0.08 + (c.partsFx?.wobble || 0) * 12;
+    const pm = Math.max(0, 0.95 - skill) * 0.8 + hurt;
     if (!st.mistake && rng(st) < pm) {
-      st.mistake = rng(st) < 0.5 || corner.minV > 45 ? 'wide' : 'lock';
+      st.mistake = rng(st) < 0.5 + hurt * 2 || corner.minV > 45 ? 'wide' : 'lock';
       st.mistakeT = st.mistake === 'wide' ? 2.5 : 0.35;
       st.wideSide = -corner.side;
     }
@@ -149,7 +154,7 @@ export function aiInput(c, T, drv, cars) {
   if (st.mistake === 'wide') off += st.wideSide * 2.2;
 
   // ---------- racing: tow, attack, defend, leave room ----------
-  let ahead = null, aheadGap = Infinity, behindGap = Infinity, followCap = Infinity, hazard = false;
+  let ahead = null, aheadGap = Infinity, behindGap = Infinity, followCap = Infinity, hazard = false, chaser = null, chaserGap = Infinity;
   const ch = Math.cos(c.h), sh = Math.sin(c.h);
   if (cars) {
     for (const o of cars) {
@@ -161,6 +166,7 @@ export function aiInput(c, T, drv, cars) {
       const range = Math.max(50, Math.min(125, 12 + (v * v - o.v * o.v) / 30));
       if (fwd > 2 && fwd < range && Math.abs(dl) < 6 && fwd < aheadGap) { ahead = o; aheadGap = fwd; }
       if (fwd < -2 && fwd > -14 && Math.abs(dl) < 6) behindGap = Math.min(behindGap, -fwd);
+      if (fwd < -2 && fwd > -40 && -fwd < chaserGap && o.v > v + 1 && !o.finished) { chaser = o; chaserGap = -fwd; }   // DAMAGE
     }
   }
   if (ahead) {
@@ -192,8 +198,16 @@ export function aiInput(c, T, drv, cars) {
   }
   if (st.attack) { st.attackT -= dt; if (st.attackT <= 0 || !ahead) st.attack = 0; }
 
+  // DAMAGE: badly hurt (60%+ damage, no front wing or a limping car): no defending, and on a straight it
+  // moves off the line to let a faster car through.
+  const crippled = (c.damage || 0) >= 0.6 || (c.wingDamage || 0) >= 0.9;
+  if (crippled && chaser && !brakingSoon && !st.attack && v > 15) { st.yieldT = 2; st.yieldSide = chaser.lat >= c.lat ? -1 : 1; }
+  if (st.yieldT > 0) {
+    st.yieldT -= dt;
+    if (!brakingSoon) off = st.yieldSide * (T.hw - 2.6);
+  }
   // Defend: a car close behind and a braking zone coming: cover the inside, once per corner.
-  if (behindGap < 12 && brakingSoon && corner.at < 160 && !st.defend && !st.defended && !st.attack && corner.side) {
+  if (!crippled && behindGap < 12 && brakingSoon && corner.at < 160 && !st.defend && !st.defended && !st.attack && corner.side) {
     st.defended = true;
     st.defend = corner.side; st.defendT = 2.2;
   }
@@ -256,17 +270,20 @@ export function aiInput(c, T, drv, cars) {
     const warm = 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
     // Big steering angles tilt the front tyre force backwards, so slow corners give a bit less grip.
     const steerCost = Math.cos(S.WB * cv + S.ALPHA_PEAK) * 0.985;
-    const mu = S.MU * 0.96 * steerCost * (1 - S.DIRTY_GRIP * (c.dirty || 0)) * warm * (1 - 0.3 * S.WING_GRIP * (c.wingDamage || 0));
-    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu, S) / vCorner(cv, S.MU * 0.96, S);
+    // DAMAGE: the grip the damaged car really has (physics damageGrip); the weaker axle sets the corner
+    // speed (the rear has MU_R / MU_F more in hand, so a front loss bites first)
+    const DG = damageGrip(c, S);
+    const axle = Math.min(1, DG.front, DG.rear * S.MU_R / S.MU_F);
+    const mu = S.MU * 0.96 * steerCost * (1 - S.DIRTY_GRIP * (c.dirty || 0)) * warm * axle;
+    const ratio = vCorner(cv * (1 + 0.05 * offLine), mu, S, DG.df) / vCorner(cv, S.MU * 0.96, S);
     target *= Math.min(1, ratio);
   }
-  target *= 1 - 0.05 * (c.damage || 0) - 0.07 * (c.wingDamage || 0);
   if (st.mistake === 'wide') target *= 1.015;
   target = Math.min(target, followCap);
   let throttle = 0, brake = 0;
   if (v < target - 0.6) throttle = 1;
   else if (v > target + 1.2) brake = clamp((v - target) / 7, 0.2, 1);
-  else throttle = 0.45;
+  else throttle = Math.min(1, 0.45 / Math.max(0.3, damagePower(c, S)));   // DAMAGE: a weaker engine needs more pedal to hold speed
   if (st.mistake === 'lock' && v > 15) { brake = 1; throttle = 0; }
   // Running out of road on the outside of a corner: lift, and brake a little if it is getting worse.
   const outward = -Math.sign(T.curvS[c.idx] || 0);
