@@ -118,6 +118,7 @@ export const THEMES = {
   // ---- Space circuits (circuits.js group 'space'): space: key into spacesky.js SPACE_SKY and space.js scenery;
   // aliens: the spectator species (aliens.js); tufts: false skips Earth grass tufts on the verges.
   'red-planet': {
+    edgeGlow: { color: 0xf2f6ff, power: 1.0, width: 0.24 },   // white edges read against red ground
     space: 'red', aliens: 'dune-strider', tufts: false,
     grade: { lift: [0.02, 0.006, 0], gain: [1.07, 0.98, 0.88], sat: 1.06, bloom: 0.55 },
     ground: '#b5603a', groundSpread: 46, water: null,
@@ -137,6 +138,7 @@ export const THEMES = {
   },
   'lava-world': {
     space: 'lava', aliens: 'magma-kin', tufts: false, floodlights: true,
+    edgeGlow: { color: 0xdff4ff, power: 1.8 },   // cool white edges: nothing else on this planet is that colour
     grade: { lift: [0.015, 0.004, 0], gain: [1.08, 0.97, 0.9], sat: 1.12, bloom: 1.1 },
     ground: '#2a2624', groundSpread: 18, water: null,
     barrier: ['#ff6a1a', '#1a1a1c'], kerb: ['#ff7a1a', '#202022'],
@@ -145,6 +147,7 @@ export const THEMES = {
     tint: { day: [0x1a0604, 0x6e1e08], sunset: [0x14040a, 0x7a2208] },
   },
   'crystal-forest': {
+    edgeGlow: { color: 0xe8fbff, power: 1.2, width: 0.24 },
     space: 'crystal', aliens: 'drift-bell', tufts: false,
     grade: { lift: [0.01, 0, 0.02], gain: [1.0, 0.98, 1.05], sat: 1.15, bloom: 0.95 },
     ground: '#3a5a5c', groundSpread: 30, water: null,
@@ -154,6 +157,7 @@ export const THEMES = {
     tint: { day: [0x2c1660, 0x5fc4bc], sunset: [0x1c0e44, 0xd0709a] },
   },
   'orbital-station': {
+    edgeGlow: { color: 0x9fe8ff, power: 1.6 },
     space: 'station', aliens: 'mixed', tufts: false, street: true, floodlights: true,
     grade: { lift: [0, 0.004, 0.015], gain: [0.98, 1.0, 1.05], sat: 1.05, bloom: 1.0, vig: 0.34 },
     ground: '#5a6068', groundSpread: 14, water: null,
@@ -163,6 +167,7 @@ export const THEMES = {
     tint: { day: [0x000000, 0x020308], sunset: [0x000000, 0x050510] },
   },
   asteroid: {
+    edgeGlow: { color: 0xe4ecff, power: 1.7 },   // dark rock: the edges must glow
     space: 'asteroid', aliens: 'rock-skitter', tufts: false,
     grade: { lift: [0, 0, 0.01], gain: [1.0, 1.0, 1.02], sat: 0.95, bloom: 0.85, vig: 0.36 },
     ground: '#6e665c', groundSpread: 34, water: null,

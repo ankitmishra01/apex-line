@@ -77,7 +77,7 @@ const POST = {
 // The analyst's human bits.
 const COLOUR_PRE = {
   2: ['Callum, I nearly spilled my coffee!', 'Ha! I have got goosebumps.', 'Honestly, my heart is going!', 'Oh, I LOVED that.'],
-  1: ['Honestly,', 'I tell you what,', 'You know what,', 'See, Callum,', 'Mind you,', 'Ha!', 'Look,'],
+  1: ['Honestly,', 'I tell you what,', 'You know what,', 'See, Callum,', 'Mind you,', 'Ha!', 'Look,', 'Callum,', 'Yeah, and', 'Exactly, and', 'Right, and'],
   0: ['For me,', 'I think', 'To be fair,'],
 };
 
@@ -96,8 +96,28 @@ const pick = (list, rng, recent) => {
 // Does the line already open with its own reaction?
 const OPENS_HOT = /^(oh|ooh|wow|whoa|what|yes|no|ha|unbelievable|incredible|go,|five reds|here we go|look at|lights out|and it is|brilliant|lovely|great|spot on)/i;
 
+// Spoken English: "it is" -> "it's". Only before another word, so "where it is." stays whole.
+const CONTRACT = [
+  [/\b(it|that|there|here|what|who|he|she) is\b(?=\s+[a-z0-9])/gi, "$1's"],
+  [/\b(you|they|we) are\b(?=\s+[a-z0-9])/gi, "$1're"],
+  [/\bI am\b(?=\s)/g, "I'm"],
+  [/\b(I|you|we|they) have\b(?=\s+(been|got|gained|lost|made|picked|caught|done|had|seen|to|just|dropped|taken|slipped|launched|beaten))/gi, "$1've"],
+  [/\b(is|are|was|were|do|does|did|has|have|had|would|could|should) not\b/gi, "$1n't"],
+  [/\bcannot\b/gi, "can't"], [/\bwill not\b/gi, "won't"], [/\blet us\b/gi, "let's"],
+  [/\b(I|you|we|they|he|she|it|that) will\b(?=\s+[a-z])/gi, "$1'll"],
+];
+export function speak(t) {
+  let x = t;
+  for (const [re, rep] of CONTRACT) x = x.replace(re, (m, a) => {
+    const out = rep.replace('$1', a);
+    return /^[A-Z]/.test(m) && out.charAt(0) !== out.charAt(0).toUpperCase() ? out.charAt(0).toUpperCase() + out.slice(1) : out;
+  });
+  return x.replace(/\bIsn't\b/g, "Isn't");
+}
+
 export function humanize(text, { mood = 'calm', heat = 1, speaker = 'lead', rng = Math.random, recent = [], bank = '' } = {}) {
   let t = String(text).trim();
+  t = speak(t);
   if (/^(ack|q_chat|c_chat)/.test(bank)) return { text: t, used: [] };   // the banter is already written to sound human
   if (!t) return { text: t, used: [] };
   const used = [];
@@ -107,16 +127,16 @@ export function humanize(text, { mood = 'calm', heat = 1, speaker = 'lead', rng 
   // a reaction before the line
   let pre = null;
   if (speaker === 'colour') {
-    const p = heat >= 2 ? 0.55 : heat === 1 ? 0.45 : 0.25;
+    const p = heat >= 2 ? 0.7 : heat === 1 ? 0.6 : 0.35;
     if (rng() < p) pre = pick(COLOUR_PRE[Math.min(2, heat)], rng, recent);
   } else if (!OPENS_HOT.test(t)) {
     const p = heat >= 3 ? 0.9 : heat === 2 ? 0.6 : heat === 1 ? 0.2 : 0;
     if (rng() < p) pre = pick(PRE[mood]?.[heat] || PRE[mood]?.[Math.min(heat, 2)], rng, recent);
   }
-  if (pre && /,$|^I think$/.test(pre) && !SOFT.has(t.split(/[\s,!.?]/)[0].toLowerCase())) pre = null;   // never "I tell you what, Nice."
+  if (pre && /,$|^I think$| and$/.test(pre) && !SOFT.has(t.split(/[\s,!.?]/)[0].toLowerCase())) pre = null;   // never "I tell you what, Nice."
   if (pre) {
     used.push(pre);
-    if (/,$/.test(pre)) {
+    if (/,$| and$/.test(pre)) {
       const first = t.split(/[\s,!.?]/)[0];
       if (SOFT.has(first.toLowerCase())) t = t.charAt(0).toLowerCase() + t.slice(1);
       t = `${pre} ${t}`;

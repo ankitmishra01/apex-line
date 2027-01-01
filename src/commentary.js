@@ -675,9 +675,14 @@ const B = {
     'Fair point, and it is showing on the timing screens.',
     'I think you are right.',
     'Absolutely. And they are not done yet.',
-    'Ha! You are enjoying this, aren\'t you?',
     'Great shout.',
     'That is why we have you in the booth, Marisol.',
+    'Yeah, I was thinking exactly the same.',
+    'Ha! You are not wrong.',
+    'And that is the beauty of this place.',
+    'Exactly right.',
+    'Mm. Good point.',
+    'Well, we will find out soon enough!',
   ],
   q_chat: [
     'Marisol, how do you see this one playing out?',
@@ -1058,13 +1063,13 @@ export class Commentary {
     const lead = this.order[0];
     const t1 = this.map.corners[0]?.name || 'the first corner';
     if (this.leadChanges) { /* already called as it happened */ }
-    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 8, ttl: 6, vars: { A: lead, t1 } });
-    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 8, ttl: 6, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
+    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 9, ttl: 10, vars: { A: lead, t1 } });
+    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 9, ttl: 10, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
     const P = this.player;
     if (P && P !== lead) {
       const g = this.info.get(P).grid, now = this._pos(P);
       const vars = { pos: `P${now}`, posw: ordw(now), gridw: ordw(g), n: places(Math.abs(g - now)), t1 };
-      this._say(now < g ? 'start_player_up' : now > g ? 'start_player_down' : 'start_player_same', { pri: 6, ttl: 8, vars, follow: 'c_start', fp: 0.5, fvars: { A: lead, t1 } });
+      this._say(now < g ? 'start_player_up' : now > g ? 'start_player_down' : 'start_player_same', { pri: 7, ttl: 12, vars, follow: 'c_start', fp: 0.5, fvars: { A: lead, t1 } });
     }
   }
 
@@ -1097,8 +1102,8 @@ export class Commentary {
       const vars = { A: lead, B: second, gap: gap.toFixed(1), lap: ll, laps: this.totalLaps, left: this._lapsLeft(ll) };
       if (ll === this.totalLaps && this.totalLaps > 1 && !this.finalSaid) {
         this.finalSaid = true;
-        if (lead.player) this._say('final_lap_you_lead', { pri: 8, ttl: 5, vars });
-        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 8, ttl: 5, vars });
+        if (lead.player) this._say('final_lap_you_lead', { pri: 9, ttl: 9, vars });
+        else this._say(gap < 1 ? 'final_lap_close' : 'final_lap', { pri: 9, ttl: 9, vars });
         if (P && P !== lead && !P.finished) this._say('final_lap_you', { pri: 6, ttl: 8, delay: 2, vars: { pos: `P${this._pos(P)}`, posw: ordw(this._pos(P)) } });
       } else if (ll >= 2 && ll < this.totalLaps) { this._say(lead.player ? 'lap_lead_you' : 'lap_lead', { pri: 3, ttl: 6, vars }); this.lastGapT = this.talkT; }
     }
@@ -1299,7 +1304,7 @@ export class Commentary {
     if (!s.clouds && !s.rain && w.overcast > 0.55 && w.rain < 0.05 && this.raceT > 8) { s.clouds = true; this._say('clouds', { pri: 3, ttl: 8 }); }
     if (!s.rain && w.rain > 0.12) {
       s.rain = true; s.clearing = false; s.dryLine = false; s.everWet = true;
-      this._say('rain', { pri: 8, ttl: 10, follow: 'c_rain', fp: 0.8 });
+      this._say('rain', { pri: 9, ttl: 16, follow: 'c_rain', fp: 0.8 });
     }
     if (s.rain && !s.deep && w.wet > 0.55 && w.rain > 0.2) { s.deep = true; this._say('wet_deep', { pri: 5, ttl: 12 }); }
     if (s.rain && w.rain < 0.05) { s.rain = false; s.clearing = true; this._say('clearing', { pri: 6, ttl: 12 }); }
@@ -1359,6 +1364,7 @@ export class Commentary {
   _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false } = {}) {
     if (!this.enabled) return;
     const list = B[bank]; if (!list) return;
+    if (pri >= 8 && !isFollow) ttl = Math.max(ttl, 8);   // big news waits for a gap in the chat rather than being lost
     const speaker = bank.startsWith('c_') ? 'colour' : 'lead';
     const c = this.circuit || {};
     const all = {
@@ -1415,7 +1421,7 @@ export class Commentary {
     for (let k = 0; k < this.queue.length; k++) {
       const x = this.queue[k];
       if (x.at > now) continue;
-      const r = x.pri + (x.isFollow ? 0.5 : 0);
+      const r = x.isFollow ? Math.min(x.pri + 0.5, 7.9) : x.pri;   // a reply never holds up big news
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
@@ -1437,9 +1443,9 @@ export class Commentary {
     this.recentReact = this.recentReact || [];
     const hum = this.humanize === false ? { text: q.text, used: [] } : humanize(q.text, { mood, heat, speaker: q.speaker, rng: this.rng, recent: this.recentReact, bank: q.bank });
     // a TV booth: the analyst answers most of the big calls (more often than the template asked for)
-    q.willFollow = !!q.follow && this.rng() < Math.min(0.95, q.fp + (q.follow === 'ack' ? 0 : 0.3));
+    q.willFollow = !!q.follow && this.rng() < Math.min(0.95, q.fp + (q.follow === 'ack' ? 0 : 0.45));
     if (q.willFollow && q.speaker === 'lead' && q.follow.startsWith('c_') && q.bank !== 'q_chat' && q.pri < 9 && this.rng() < 0.3 && !/\?$/.test(q.text)) {
-      const thr = ['Marisol?', 'What did you make of that, Marisol?', 'Marisol, your thoughts?', 'Talk us through it, Marisol.'];
+      const thr = ['Marisol?', 'What did you make of that, Marisol?', 'Marisol, your thoughts?', 'Talk us through it, Marisol.', 'How about that, Marisol?', 'Did you see that, Marisol?', 'Marisol, help me out here.'];
       const pickT = thr.filter((x) => !(this.recentReact || []).includes(x));
       const th = pickT[Math.floor(this.rng() * pickT.length)] || thr[0];
       (this.recentReact = this.recentReact || []).push(th);
@@ -1455,7 +1461,7 @@ export class Commentary {
     this.nextFree = now + dur + 0.6;
     const line = {
       t: +this.raceT.toFixed(2), talkT: +now.toFixed(2), speaker: q.speaker, name: CREW[q.speaker].name,
-      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2), mood, heat,
+      text: q.text, bank: q.bank, pri: q.pri, dur: +dur.toFixed(2), mood, heat, reply: !!q.isFollow, pre: hum.used[0] && q.text.startsWith(hum.used[0]) ? hum.used[0] : null,
       lap: Math.max(1, Math.min(this.totalLaps, this.leaderLap || 1)),
     };
     this.log.push(line);
@@ -1464,8 +1470,8 @@ export class Commentary {
     if (q.willFollow) {
       // the other voice picks it up once this one has finished the sentence
       const next = q.follow;
-      const back = next.startsWith('c_') && next !== 'c_chat_you' && this.rng() < 0.35 ? 'ack' : null;   // Callum answers her back
-      this._say(next, { pri: Math.max(5, q.pri), ttl: 2.5, vars: q.fvars, delay: dur + 0.3, isFollow: true, follow: back, fp: 1 });
+      const back = next.startsWith('c_') && next !== 'c_chat_you' && this.rng() < 0.5 ? 'ack' : null;   // Callum answers her back
+      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 4 : 2.5, vars: q.fvars, delay: dur + 0.3, isFollow: true, follow: back, fp: 1 });
     }
   }
 }
@@ -1500,6 +1506,11 @@ export class CommentaryUI {
 #cmt .txt { background: rgba(10,12,16,.82); color: #f6f7f9; font-size: 18px; line-height: 1.3; padding: 8px 14px; border-radius: 0 8px 8px 0;
   flex: 1; backdrop-filter: blur(4px); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
 #cmt.big .txt { font-weight: 700; }
+#cmt .prev { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); font-size: 14px; line-height: 1.3; color: #d9dde3;
+  background: rgba(10,12,16,.6); padding: 5px 12px; border-radius: 8px; opacity: 0; transition: opacity .3s; }
+#cmt .prev.show { opacity: .85; }
+#cmt .prev b { color: #ff6a13; font-weight: 800; }
+#cmt .prev.colour b { color: #2fd3c0; }
 #cmt.h2 .txt { font-weight: 700; }
 #cmt.h3 .txt { font-weight: 800; font-size: 21px; letter-spacing: .01em; }
 #cmt.h3.on { animation: cmtJolt .45s ease-out; }
@@ -1521,7 +1532,7 @@ export class CommentaryUI {
       this.el = document.createElement('div');
       this.el.id = 'cmt';
       this.el.setAttribute('aria-live', 'polite');
-      this.el.innerHTML = '<div class="who"><span></span><small></small></div><div class="txt"></div>';
+      this.el.innerHTML = '<div class="prev"><b></b> <span></span></div><div class="who"><span></span><small></small></div><div class="txt"></div>';
       document.body.appendChild(this.el);
     }
     if (this.select) {
@@ -1560,8 +1571,14 @@ export class CommentaryUI {
   _pickVoices() {
     const all = (this.synth?.getVoices() || []).filter((v) => /^en/i.test(v.lang));
     if (!all.length) { this.voices = null; return; }
-    const lead = all.find((v) => /en-GB/i.test(v.lang)) || all.find((v) => v.default) || all[0];
-    const other = all.find((v) => v !== lead && v.lang !== lead.lang) || all.find((v) => v !== lead) || null;
+    // prefer the natural-sounding voices (Chrome's online Google voices, macOS Premium/Enhanced/Siri voices),
+    // a man for the play-by-play and a woman for the analyst, so the two never sound like one robot
+    const natural = (v) => /google|premium|enhanced|natural|neural|siri/i.test(v.name) ? 2 : /daniel|serena|kate|karen|moira|tessa|arthur|martha|samantha|alex/i.test(v.name) ? 1 : 0;
+    const male = /male(?!\w)|daniel|arthur|alex|fred|oliver|tom|aaron|rishi|lee|james|george|guy/i, female = /female|serena|kate|karen|moira|tessa|martha|samantha|victoria|fiona|susan|allison|ava|zoe|libby|sonia|hazel/i;
+    const rank = (v, want) => natural(v) * 4 + (want.test(v.name) ? 3 : 0) + (/en-GB/i.test(v.lang) ? 1 : 0) + (v.localService === false ? 1 : 0);
+    const best = (want, not) => all.filter((v) => v !== not).sort((a, b) => rank(b, want) - rank(a, want))[0] || null;
+    const lead = best(male) || all[0];
+    const other = best(female, lead);
     this.voices = { lead, colour: other || lead, same: !other };
   }
 
@@ -1574,6 +1591,13 @@ export class CommentaryUI {
     if (this.mode === 'off') return;
     if (this.el && this.captions) {
       const who = this.el.querySelector('.who span'), role = this.el.querySelector('.who small'), txt = this.el.querySelector('.txt');
+      // the line before stays on screen, smaller, above the new one, so you can follow the conversation
+      const prev = this.el.querySelector('.prev'), pn = this.el.querySelector('.prev b'), pt = this.el.querySelector('.prev span');
+      const now = Date.now();
+      if (prev && this.last && now - this.last.at < 9000 && this.last.speaker !== line.speaker) {
+        pn.textContent = this.last.name.split(' ')[0] + ':'; pt.textContent = this.last.text; prev.className = `prev show ${this.last.speaker}`;
+      } else if (prev) prev.className = 'prev';
+      this.last = { at: now, speaker: line.speaker, name: line.name, text: line.text };
       who.textContent = line.name; role.textContent = CREW[line.speaker].role; txt.textContent = line.text;
       this.el.className = `on ${line.speaker}${line.pri >= 8 ? ' big' : ''} m-${line.mood || 'calm'} h${line.heat ?? 1}`;
       if ((line.heat ?? 0) >= 3) { void this.el.offsetWidth; }
@@ -1587,9 +1611,17 @@ export class CommentaryUI {
     const s = this.synth;
     // keep the queue short: big news cuts off chatter; chatter is skipped if the booth is busy
     if ((s.speaking || s.pending) && line.pri >= 8 && (this.curPri ?? 0) < 8) s.cancel();
-    else if ((s.speaking || s.pending) && line.pri < 6) return;
+    else if ((s.speaking || s.pending) && line.pri < 6 && !line.reply) return;   // a reply is part of the conversation: it waits its turn
     if (!this.voices) this._pickVoices();
-    const u = new SpeechSynthesisUtterance(line.text);
+    // the shouted reaction ("OH MY WORD!") goes out hotter than the sentence after it
+    if (line.pre && line.text.length > line.pre.length + 2) {
+      const u0 = new SpeechSynthesisUtterance(line.pre);
+      const v0 = this.voices?.[line.speaker]; if (v0) u0.voice = v0; u0.lang = v0?.lang || 'en-GB';
+      const p0 = prosody({ mood: line.mood, heat: Math.min(3, (line.heat ?? 1) + 1), speaker: line.speaker });
+      u0.rate = Math.min(1.5, p0.rate + 0.05); u0.pitch = Math.min(1.6, p0.pitch + (this.voices?.same ? (line.speaker === 'lead' ? 0.1 : -0.2) : 0)); u0.volume = 1;
+      try { s.speak(u0); } catch {}
+    }
+    const u = new SpeechSynthesisUtterance(line.pre && line.text.length > line.pre.length + 2 ? line.text.slice(line.pre.length).trim() : line.text);
     const v = this.voices?.[line.speaker];
     if (v) u.voice = v;
     u.lang = v?.lang || 'en-GB';

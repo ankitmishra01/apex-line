@@ -463,6 +463,21 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const road = new THREE.Mesh(ribbon(T, -hw, hw, 0.03, 14), roadMat);
   road.receiveShadow = true;
   scene.add(road);
+  // Glowing edge lines (theme.edgeGlow): on dark or busy ground the track edges must read at a glance,
+  // like reflective road lines at night. Unlit, HDR so they bloom a little; a soft halo strip beside each.
+  if (theme.edgeGlow) {
+    const gc = new THREE.Color(theme.edgeGlow.color ?? 0xe8f6ff).multiplyScalar(theme.edgeGlow.power ?? 1.6);
+    const lineM = new THREE.MeshBasicMaterial({ color: gc, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const haloM = new THREE.MeshBasicMaterial({ color: gc.clone().multiplyScalar(0.35), transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const w = theme.edgeGlow.width ?? 0.28, inset = 0.35;
+    for (const sgn of [-1, 1]) {
+      const a = sgn * (hw - inset), b = sgn * (hw - inset - w);
+      scene.add(new THREE.Mesh(ribbon(T, Math.min(a, b), Math.max(a, b), 0.036, 14), lineM));
+      const h0 = sgn * (hw - inset + 0.05), h1 = sgn * (hw + 0.9);
+      scene.add(new THREE.Mesh(ribbon(T, Math.min(h0, h1), Math.max(h0, h1), 0.034, 14), haloM));
+    }
+  }
   // run-off: asphalt on street circuits, gravel-tinted verge elsewhere
   if (street) {
     const verge = new THREE.Mesh(ribbon(T, -WALL, WALL, 0.01, 14),
