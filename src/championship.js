@@ -74,7 +74,7 @@ export function loadSeason(st, validIds = null, validNames = null) {
     if (!s || s.v !== 1 || !Array.isArray(s.order) || !s.order.length || !Array.isArray(s.drivers)) return null;
     if (!Number.isInteger(s.round) || s.round < 0 || s.round > s.order.length) return null;
     if (validIds && !s.order.every((id) => validIds.includes(id))) return null;
-    if (!['car', 'bike', 'truck'].includes(s.vehicle)) return null;
+    if (!['car', 'bike', 'truck', 'stock'].includes(s.vehicle)) return null;   // STOCK
     if (validNames && (s.drivers.length !== validNames.length || !validNames.every((n) => s.drivers.some((d) => d && d.name === n)))) return null;
     return s;
   } catch { return null; }

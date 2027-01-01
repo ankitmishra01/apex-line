@@ -212,7 +212,7 @@ const SPRAY = C(0xe4e8ee), MIST = C(0xc9cfd6), HAZE = C(0xb8bcc2), FLAME = C(0xf
 const KERB_DUST = C(0xc9bfae);
 const DMG_SMOKE = C(0x9a9ca0), DMG_SMOKE2 = C(0x4a4c50);   // DAMAGE: grey from 60%, dark oily smoke from 85%
 // DAMAGE: where a damaged vehicle smokes from (forward, up): car engine cover, bike engine, truck engine under the cab
-const DMG_AT = { car: [-1.5, 0.85], bike: [-0.1, 0.55], truck: [1.1, 1.6] };
+const DMG_AT = { car: [-1.5, 0.85], bike: [-0.1, 0.55], truck: [1.1, 1.6], stock: [1.7, 0.8] };   // STOCK: from under the bonnet
 // Per quality level: spray pool size and emission scale, heat haze on/off.
 const FX_LEVEL = {
   // dmg: damage smoke / spark particles per frame for the whole field (DAMAGE)
@@ -383,9 +383,9 @@ class TyreWall {
 }
 
 // Exhaust exits in the vehicle frame (forward, up, right): car tailpipe under the rear wing, bike silencer.
-const EXHAUST = { car: [-2.47, 0.6, 0], bike: [-0.6, 0.55, 0.19], truck: [0.52, 3.28, 1.02] };
+const EXHAUST = { car: [-2.47, 0.6, 0], bike: [-0.6, 0.55, 0.19], truck: [0.52, 3.28, 1.02], stock: [-0.62, 0.2, 1.02] };   // STOCK: side pipes, right
 // Rear contact patches (forward offset, half track) for spray.
-const REAR = { car: [-1.95, 0.8], bike: [-0.8, 0], truck: [-2.1, 1.08] };
+const REAR = { car: [-1.95, 0.8], bike: [-0.8, 0], truck: [-2.1, 1.08], stock: [-1.45, 0.82] };   // STOCK
 
 export class Effects {
   constructor(scene, theme) {
@@ -621,7 +621,7 @@ export class Effects {
     const dragging = c.kind === 'truck' ? !!L?.bumper : c.kind === 'bike' ? false : !!(L && (L.wheelFL || L.wheelFR || L.wheelRL || L.wheelRR));
     if ((d < 0.6 && !dragging) || this.dmgLeft <= 0 || c.fallen > 0) return false;
     const v = c.v || 0, sp = Math.abs(v), fx = Math.cos(c.h), fz = Math.sin(c.h), rx = -fz, rz = fx;
-    const kind = c.kind === 'bike' || c.kind === 'truck' ? c.kind : 'car', A = DMG_AT[kind];
+    const kind = c.kind === 'bike' || c.kind === 'truck' || c.kind === 'stock' ? c.kind : 'car', A = DMG_AT[kind];   // STOCK
     const heavy = d >= 0.85, rate = this.level.rate;
     let n = 0;
     if (d >= 0.6 && Math.random() < (heavy ? 0.55 : 0.12 + (d - 0.6)) * (0.5 + 0.5 * rate)) {
@@ -648,7 +648,7 @@ export class Effects {
     const v = c.v || 0, sp = Math.abs(v), L = this.level;
     const thr = c.input?.throttle || 0;
     // ---- exhaust ----
-    const kind = bike ? 'bike' : c.kind === 'truck' ? 'truck' : 'car';   // TRUCK: diesel smoke is in truckMesh.emitTruckFx
+    const kind = bike ? 'bike' : c.kind === 'truck' || c.kind === 'stock' ? c.kind : 'car';   // TRUCK: diesel smoke is in truckMesh.emitTruckFx; STOCK: side pipes
     const E = EXHAUST[kind];
     const lean = bike ? c.lean || 0 : 0;
     // a bike's silencer swings with the lean (roll about the contact line)

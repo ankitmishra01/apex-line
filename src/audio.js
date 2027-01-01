@@ -10,6 +10,7 @@
 // ---- legacy gear models (effects.js and the HUD read them; the truck uses a 10-speed diesel display model) ----
 export const GEARS = [0, 21, 32, 43, 54, 65, 76, 86, 95]; // top speed of each gear, m/s
 export const TRUCK_GEARS = [0, 6, 10, 14, 18.5, 23, 27.5, 32, 36.5, 41, 45];
+export const STOCK_GEARS = [0, 34, 50, 67, 86];   // STOCK: four-speed box, top of each gear (m/s) at 9,200 rpm
 
 export function gearAndRpm(v, kind) {
   v = Math.abs(v);
@@ -18,6 +19,11 @@ export function gearAndRpm(v, kind) {
     while (g < TRUCK_GEARS.length - 1 && v > TRUCK_GEARS[g]) g++;
     const lo = g === 1 ? 0 : TRUCK_GEARS[g - 1] * 0.85, hi = TRUCK_GEARS[g];
     return { gear: g, rpm: 1200 + 1400 * Math.max(0, Math.min(1, (v - lo) / (hi - lo))) };
+  }
+  if (kind === 'stock') {   // STOCK: long gears, a big V8 that pulls from low revs
+    let g = 1;
+    while (g < STOCK_GEARS.length - 1 && v > STOCK_GEARS[g]) g++;
+    return { gear: g, rpm: Math.max(1800, 9200 * Math.min(1, v / STOCK_GEARS[g])) };
   }
   let g = 1;
   while (g < GEARS.length - 1 && v > GEARS[g]) g++;
@@ -70,6 +76,19 @@ export const AUDIO_PROFILES = {
     lp: { base: 260, load: 1400, rpm: 0.4 }, drive: [0.8, 1.4],
     whine: { teeth: 30, db: -46 }, turbo: { lo: 1200, hi: 4500, db: -26, hiss: -30 },
     noiseDb: -12, harmonics: 160, level: 0.34, limiterHz: 3,
+  },
+  // STOCK: big naturally aspirated pushrod V8 with a cross-plane crank: uneven firing per bank, so the half
+  // orders give the deep, lumpy burble; low idle, long four-speed gears with a slow manual shift, open side pipes
+  stock: {
+    kind: 'stock', engine: '5.9 L cross-plane V8, naturally aspirated', cyl: 8, even: false,
+    idle: 1400, band: [6500, 9200], redline: 9200, limiter: 9400, limiterSpeed: 0,
+    gears: [0, 34, 50, 67, 86], upAt: 0.99, downAt: 0.9, upMin: 0.35, downMin: 0.25,
+    shift: { upTau: 0.03, dipDb: -16, dipMs: 110, kick: 'pop', blipTau: 0.03, blipOver: 0.06, settleTau: 0.08, blipDb: 5, blipMs: 90 },
+    overrun: { rate: [4, 9], dur: [0.5, 1.4], db: -13, hz: 800 },
+    jake: null, airBrakes: false,
+    lp: { base: 420, load: 2600, rpm: 0.16 }, drive: [0.9, 1.9],
+    whine: { teeth: 20, db: -44 }, turbo: null,
+    noiseDb: -13, harmonics: 112, level: 0.32, limiterHz: 17,
   },
 };
 export const profileFor = (kind) => AUDIO_PROFILES[kind] || AUDIO_PROFILES.car;

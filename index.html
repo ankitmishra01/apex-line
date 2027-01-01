@@ -197,7 +197,7 @@
   .seg button b, .vcards button b { display: block; font-family: var(--display); font-size: 21px; font-weight: 700; line-height: 1; padding-top: 2px; }
   .seg button small, .vcards button small { display: block; color: var(--graphite); font-size: 12px; margin-top: 3px; }
   .seg button[aria-pressed="true"], .vcards button[aria-pressed="true"] { border-color: var(--amber); background: rgba(255, 178, 31, .1); box-shadow: inset 0 -3px var(--amber); }
-  .vcards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .vcards { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 6px; }
   .vcards svg { display: block; width: 100%; height: 46px; margin-bottom: 4px; }
   .vcards svg .body { fill: var(--graphite); } .vcards svg .acc { fill: var(--chalk); } .vcards svg .tyre { fill: #0a0f15; stroke: var(--graphite); stroke-width: 1.4; }
   .vcards button[aria-pressed="true"] svg .body { fill: var(--you); }
@@ -597,7 +597,7 @@
     <section class="setup" aria-label="Race setup">
       <header class="brand">
         <h1 class="wordmark">Apex Line<svg viewBox="0 0 290 40" aria-hidden="true"><path d="M2 6 C 60 8, 110 30, 150 30 S 236 12, 288 2" fill="none" stroke="#ffb21f" stroke-width="2.5" stroke-linecap="round"/><circle cx="150" cy="30" r="4" fill="#ffb21f"/></svg></h1>
-        <p class="sub">Single-seaters, superbikes or race trucks against eleven computer drivers on twelve circuits around the world and six on other worlds. You start from the back of the grid.</p>
+        <p class="sub">Single-seaters, superbikes, race trucks or stock cars against eleven computer drivers on twelve circuits around the world and six on other worlds. You start from the back of the grid.</p>
       </header>
       <div>
         <span class="flabel" id="mode-l">Race type</span>
@@ -628,8 +628,12 @@
             <svg viewBox="0 0 160 46" aria-hidden="true"><path class="body" d="M66 34 L66 8 L72 4 L104 4 L108 8 L110 22 L112 34 Z"/><path class="acc" d="M96 8 L106 8 L108 20 L96 20 Z"/><rect class="body" x="22" y="22" width="44" height="10"/><rect class="acc" x="58" y="6" width="3" height="20"/><rect class="acc" x="14" y="26" width="10" height="7"/><circle class="tyre" cx="40" cy="34" r="9"/><circle class="tyre" cx="94" cy="34" r="9"/></svg>
             <b>Race truck</b><small>5.3 t, 160 km/h limiter</small>
           </button>
+          <button type="button" data-v="stock">
+            <svg viewBox="0 0 160 46" aria-hidden="true"><path class="body" d="M10 33 L10 21 L32 19 L70 8 L97 7 L120 17 L146 19 L152 23 L152 33 Z"/><path class="acc" d="M74 11 L94 10 L108 18 L62 18 Z"/><path class="acc" d="M8 14 L12 14 L14 21 L10 21 Z"/><rect class="acc" x="138" y="32" width="16" height="3"/><circle class="tyre" cx="40" cy="33" r="9"/><circle class="tyre" cx="124" cy="33" r="9"/></svg>
+            <b>Stock car</b><small>1.55 t, 650 kW, V8</small>
+          </button>
         </div>
-        <select id="vehicle" class="sr" tabindex="-1" aria-hidden="true"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option><option value="truck">Race truck</option></select>
+        <select id="vehicle" class="sr" tabindex="-1" aria-hidden="true"><option value="car" selected>Single-seater</option><option value="bike">Superbike</option><option value="truck">Race truck</option><option value="stock">Stock car</option></select>
       </div>
       <div class="conds">
         <label>Time <select id="time"><option value="circuit" selected>Circuit default</option><option value="day">Day</option><option value="sunset">Sunset</option><option value="night">Night</option><option value="live">Day into night</option></select></label>

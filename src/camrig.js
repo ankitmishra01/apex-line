@@ -41,6 +41,9 @@ export const CAM = {
     cockpit: { fov0: 61, fovSpan: 10, fovV: 50, into: 0.12 } },
   truck: { back: 11.5, up: 4.6, lookUp: 2.0, lead: 9, leadV: 0.05, fov0: 60, fovSpan: 11, fovV: 30, yawHz: 1.6, yawZ: 0.8, beta: 0.5, lonK: 0.06, lonCap: 1.0, into: 0.18,
     cockpit: { fov0: 65, fovSpan: 5, fovV: 30, into: 0.12 } },
+  // STOCK: a longer, taller car than the single-seater: a little further back and higher; onboard from the mesh eye
+  stock: { back: 7.8, up: 2.55, lookUp: 1.1, lead: 6.5, leadV: 0.05, fov0: 60, fovSpan: 17, fovV: 48, yawHz: 2.0, yawZ: 0.8, beta: 0.55, lonK: 0.04, lonCap: 1.2, into: 0.22,
+    cockpit: { fov0: 62, fovSpan: 9, fovV: 45, into: 0.14 } },
 };
 
 export class CamRig {

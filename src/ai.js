@@ -301,7 +301,7 @@ export function aiInput(c, T, drv, cars) {
     const ratio = vCorner(cv * (1 + 0.05 * offLine), mu, S, DG.df, gF) / vCorner(cv, S.MU * 0.96, S, 1, gF);
     target *= Math.min(1, ratio);
   }
-  if (gF < 1) target *= 1 - (S.KIND === 'truck' ? 0.2 : 0.03) * (1 - gF) * (T.mu ? 2 - T.mu[k] : 1);   // low gravity / polished ice: more in hand (TRUCK: 5.3 t slides a long way)
+  if (gF < 1) target *= 1 - (S.KIND === 'truck' ? 0.2 : S.KIND === 'stock' ? 0.12 : 0.03) * (1 - gF) * (T.mu ? 2 - T.mu[k] : 1);   // low gravity / polished ice: more in hand (TRUCK: 5.3 t slides a long way; STOCK: 1.55 t on hard tyres, less)
   if (tys && tys.punct) target *= 0.85;   // TYRES: limping on a puncture (physics also caps the speed)
   if (st.mistake === 'wide') target *= 1.015;
   // FEEL: attacking into a braking zone: brakes a touch later than usual (the pass is made on the brakes)

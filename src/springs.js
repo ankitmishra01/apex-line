@@ -67,6 +67,10 @@ export const BODY_MOTION = {
     rollHz: 1.6, roll: (4.5 * Math.PI / 180) / (1.1 * g), maxRoll: 0.09,
     head: { f: 2.5, z: 0.5, perG: 0.04, cap: 0.08 }, kick: 0.25,
     cab: { f: 1.2, z: 0.45, pitch: (1.5 * Math.PI / 180) / (1.0 * g), roll: (2.5 * Math.PI / 180) / (1.1 * g), max: 0.06 } },
+  // STOCK: ~1.55 t stock car on soft springs: ~2.3-2.6 Hz, roll ~2.5 deg at 1.4 g, pitch ~1.5 deg under 1.3 g braking
+  stock: { pitchF: 2.3, pitchR: 2.6, z: 0.55, heave: 0.05 / (1.3 * g), maxHeave: 0.07,
+    rollHz: 2.2, roll: (2.5 * Math.PI / 180) / (1.4 * g), maxRoll: 0.06,
+    head: { f: 3, z: 0.5, perG: 0.025, cap: 0.07 }, kick: 0.4, cab: null },
 };
 export function bodyMotion(cls) { return BODY_MOTION[cls] || BODY_MOTION.car; }
 

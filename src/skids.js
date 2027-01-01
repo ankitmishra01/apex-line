@@ -110,7 +110,8 @@ export function createSkids(scene, max = 4000) {
       const s = S[a];
       if (!s) { prev[a] = null; continue; }
       // contact patches: car axles 1.8 m either side of the middle, tyres ~0.8 m out; bike one line
-      const back = a === 0 ? -(truck ? 1.85 : 1.8) : bike ? (c.fallen > 0 ? 0 : 0.7) : truck ? 1.85 : 1.8;
+      const ax = truck ? 1.85 : c.kind === 'stock' ? 1.4 : 1.8;   // STOCK: 2.8 m wheelbase
+      const back = a === 0 ? -ax : bike ? (c.fallen > 0 ? 0 : 0.7) : ax;
       const wheels = bike ? [0] : truck ? [-1.08, 1.08] : a === 0 ? [-0.85, 0.85] : [-0.8, 0.8];
       const w = bike ? (c.fallen > 0 ? 0.35 : 0.16) : truck ? 0.38 : a === 0 ? 0.28 : 0.36;
       const pts = wheels.map((l) => ({ x: c.x - ch * back - sh * l, z: c.z - sh * back + ch * l }));

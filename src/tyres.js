@@ -53,6 +53,7 @@ const KIND = {
   car:   { n: 4, cap: 37.5, flatK: 1.0, wearK: 1.0 },    // cap 135 km/h on a punctured tyre
   truck: { n: 4, cap: 25,   flatK: 1.8, wearK: 1.15 },   // 90 km/h; 5.3 t flat-spots fast
   bike:  { n: 2, cap: 31,   flatK: 1.2, wearK: 0.9, capR: 33, pg: 0.75 },   // ~112 km/h front, ~119 rear
+  stock: { n: 4, cap: 36,   flatK: 1.25, wearK: 1.1 },  // STOCK: 130 km/h; 1.55 t on hard tyres
 };
 export const tyreKind = (kind) => KIND[kind] || KIND.car;
 
@@ -238,7 +239,7 @@ export function tyreHit(c, vn, f, l) {
   let w = -1;
   if (ty.n === 2) w = f > 0.35 ? 0 : f < -0.35 ? 1 : -1;
   else {
-    const fx = ty.kind === 'truck' ? 1.85 : 1.8, lx = ty.kind === 'truck' ? 1.1 : 0.85, reach = ty.kind === 'truck' ? 1.3 : 1.0;
+    const fx = ty.kind === 'truck' ? 1.85 : ty.kind === 'stock' ? 1.4 : 1.8, lx = ty.kind === 'truck' ? 1.1 : 0.85, reach = ty.kind === 'truck' ? 1.3 : 1.0;   // STOCK: 2.8 m wheelbase
     let best = reach;
     for (let k = 0; k < 4; k++) {
       const d = Math.hypot(f - (k < 2 ? fx : -fx), l - (k % 2 ? lx : -lx));
@@ -347,6 +348,7 @@ const SMOKE = { r: 0.85, g: 0.86, b: 0.87 }, RUBBER = { r: 0.09, g: 0.085, b: 0.
 const SPARK = { r: 1, g: 0.7, b: 0.28 }, SPARK2 = { r: 1, g: 0.95, b: 0.69 };
 // wheel positions in the vehicle frame (forward, right)
 const WPOS = { car: [[1.8, -0.85], [1.8, 0.85], [-1.8, -0.8], [-1.8, 0.8]], truck: [[1.85, -1.1], [1.85, 1.1], [-1.85, -1.08], [-1.85, 1.08]],
+  stock: [[1.4, -0.82], [1.4, 0.82], [-1.4, -0.82], [-1.4, 0.82]],   // STOCK
   bike: [[0.7, 0], [-0.7, 0]] };
 export function emitTyreFx(fx, c, low = false) {
   const ty = c.tyres;
