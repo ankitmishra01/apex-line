@@ -150,8 +150,11 @@ export function aiInput(c, T, drv, cars) {
     const hurt = (Math.max(0, (c.damage || 0) - 0.3) * 0.25 + (c.wingDamage || 0) * 0.08 + (c.partsFx?.wobble || 0) * 12) * Math.min(1, gF);   // SPACE: on ice / in low gravity a wide moment already costs far more
     const pm = Math.max(0, 0.95 - skill) * 0.8 + hurt;
     if (!st.mistake && rng(st) < pm) {
-      st.mistake = rng(st) < 0.5 + hurt * 2 || corner.minV > 45 ? 'wide' : 'lock';
-      st.mistakeT = st.mistake === 'wide' ? 2.5 : 0.35;
+      // FEEL: or too much throttle on the way out ('power': the rear steps out and the driver catches it)
+      const mr = rng(st);
+      st.mistake = mr < 0.45 + hurt * 2 || corner.minV > 45 ? 'wide' : mr < 0.7 || gF < 1 ? 'lock' : 'power';
+      st.mistakeT = st.mistake === 'wide' ? 2.5 : st.mistake === 'power' ? 4 : 0.35;
+      st.powerT = 0;
       st.wideSide = -corner.side;
     }
     // TYRES: now and then the driver over-brakes into the turn-in and locks a front wheel (lower skill = more
@@ -298,6 +301,8 @@ export function aiInput(c, T, drv, cars) {
   if (gF < 1) target *= 1 - (S.KIND === 'truck' ? 0.2 : 0.03) * (1 - gF) * (T.mu ? 2 - T.mu[k] : 1);   // low gravity / polished ice: more in hand (TRUCK: 5.3 t slides a long way)
   if (tys && tys.punct) target *= 0.85;   // TYRES: limping on a puncture (physics also caps the speed)
   if (st.mistake === 'wide') target *= 1.015;
+  // FEEL: attacking into a braking zone: brakes a touch later than usual (the pass is made on the brakes)
+  if (st.attack && brakingSoon && ahead && aheadGap < 30) target *= 1 + 0.012 * clamp((skill - 0.88) / 0.08, 0, 1);
   target = Math.min(target, followCap);
   let throttle = 0, brake = 0;
   if (v < target - 0.6) throttle = 1;
@@ -327,7 +332,18 @@ export function aiInput(c, T, drv, cars) {
   }
   // Traction control by feel: ease the throttle when the rear starts to step out.
   const sa = Math.abs(c.slipAngle || 0);
-  if (throttle > 0 && sa > 0.05) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
+  // FEEL: the 'power' mistake: on the exit (past the slowest point, still turning) the driver goes to full throttle
+  // too early for ~0.45 s and skips the feel for traction; the counter-steer above catches the slide
+  let gun = false;
+  if (st.mistake === 'power' && !brakingSoon && v > 8 && v < 45 && Math.abs(c.steer || 0) > 0.05 && throttle > 0) {
+    st.powerT = (st.powerT || 0) + dt;
+    if (st.powerT < 0.45) { throttle = 1; gun = true; } else st.mistake = null;
+  }
+  if (throttle > 0 && sa > 0.05 && !gun) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
+  // FEEL: brakes by feel too: braking moves the weight forward and shares the rear tyres' grip, so when the rear
+  // starts to step out under braking the driver gives some pedal back (unless a planned lock-up is playing out)
+  const saK = sa / (S.ALPHA_PEAK_R || 0.07);
+  if (brake > 0 && saK > 0.6 && st.lockPlan !== 2 && st.mistake !== 'lock') brake *= clamp(1 - (saK - 0.6) * 1.5, 0.25, 1);
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
   if (c.onGrass && gF < 1 && v < 8 && !brake) throttle = Math.max(throttle, 0.4);   // low gravity: keep driving back to the track
   st.off = off; st.target = target;
