@@ -7,7 +7,9 @@
 // Geometry that is the same for every car is built once and shared; only livery materials are per car. After
 // building, static parts are baked (bake()) into one mesh per material per moving group, about 32 meshes a car.
 //
-// userData used elsewhere: wheels [{pivot, spin, front}], frontWing (Group, hidden when the wing is lost),
+// userData used elsewhere: wheels [{pivot, spin, front}] (FR, FL, RR, RL, each its own pivot), frontWing and
+// rearWing (Groups, hidden when lost), parts (name -> Group: frontWing, rearWing, wheelFL/FR/RL/RR), head (driver
+// head offset for a cockpit camera), motion (springs.js BodyMotion),
 // rearLight (material), sprung (the body group that pitches and rolls on its suspension), rainLight (material).
 // setRainLights(on, night) switches the rear rain lights of every car and bike (shared state, read each frame).
 // The cockpit camera in main.js sits at (-0.15, 0.92, 0): that point is inside the
@@ -15,12 +17,14 @@
 import * as THREE from '../vendor/three.module.js';
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
+import { BodyMotion } from './springs.js';
 
 const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
-// Clear-coated paint (and carbon): a glossy lacquer over a semi-metallic base that picks up the sky environment.
+// Clear-coated paint (and carbon): a glossy lacquer over a mostly dielectric base (metalness 0.06: more made
+// the sky wash the livery out to pastel), picking up the sky environment.
 // Registered with useSkyEnv so it reflects the sky's environment map (main never sets scene.environment).
-const paint = (color, extra = {}, rough = 0.35, metal = 0.2, env = 1) =>
+const paint = (color, extra = {}, rough = 0.35, metal = 0.06, env = 0.75) =>
   useSkyEnv(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.08, ...extra }), env);
 const shiny = (m, scale = 1) => useSkyEnv(m, scale);
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
@@ -450,9 +454,10 @@ function wheelPbrTexture() {
   return WHEEL_PBR;
 }
 
-// The race number: derived from the livery, not tied to anyone.
+// The race number: livery.number if given (unique per driver), else derived from the livery colours.
 const NUMBERS = [7, 12, 19, 21, 28, 36, 42, 58, 64, 71, 86, 93];
 function raceNumber(livery) {
+  if (livery.number) return livery.number;
   const h = ((livery.main * 2654435761) ^ (livery.accent * 40503) ^ (livery.helmet || 0)) >>> 0;
   return NUMBERS[h % NUMBERS.length];
 }
@@ -766,10 +771,12 @@ export function buildCarMesh(livery) {
   g.add(fw);
 
   // ---- rear wing, beam wing, exhaust, lights ----
-  add(g, G.rwMain, M.carbon, -2.54, 0.84, 0, true);
-  add(g, G.rwFlap, accent, -2.63, 0.97, 0, true);
+  // the upper rear wing and its endplates are their own group (it can be knocked off); beam wing stays
+  const rw = new THREE.Group(); g.add(rw);
+  add(rw, G.rwMain, M.carbon, -2.54, 0.84, 0, true);
+  add(rw, G.rwFlap, accent, -2.63, 0.97, 0, true);
   add(g, G.rwBeam, M.carbon, -2.44, 0.5, 0);
-  for (const s of [-1, 1]) { add(g, G.rwPlate, main, 0, 0, s * 0.5, true); add(g, G.rwPlateStripe, accent, 0, 0, s * 0.5); }
+  for (const s of [-1, 1]) { add(rw, G.rwPlate, main, 0, 0, s * 0.5, true); add(rw, G.rwPlateStripe, accent, 0, 0, s * 0.5); }
   add(g, G.rwPylon, M.carbon, 0, 0, 0);
   const pipe = add(g, G.exhaust, M.titanium, -2.33, 0.6, 0); pipe.scale.x = 1.6;
   add(g, G.exhaustBore, M.hole, -2.455, 0.6, 0);
@@ -777,7 +784,7 @@ export function buildCarMesh(livery) {
   add(g, new THREE.BoxGeometry(0.03, 0.07, 0.14), lightMat, -2.38, 0.42, 0);
   // rain lights: LED strips on the endplate trailing edges, off until setRainLights(true)
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0xff0d06, emissiveIntensity: 0, roughness: 0.3 });
-  for (const s of [-1, 1]) add(g, G.rainLight, rainMat, -2.65, 0.84, s * 0.5);
+  for (const s of [-1, 1]) add(rw, G.rainLight, rainMat, -2.65, 0.84, s * 0.5);
 
   // ---- wheels ----
   // Each front wheel: pivot (steer) -> squash (loaded tyre) -> spinner. The two rear wheels share one axle group
@@ -821,6 +828,7 @@ export function buildCarMesh(livery) {
   const finish = (a) => {
     const m = bake(a.spin, vmap);
     bake(a.pivot, vmap, true);
+    m.get(M.face)[0].castShadow = true;   // wheel faces fill the tyre ring in the shadow (the tyre already casts)
     return { face: m.get(M.face)[0], blur: m.get(blurMat)[0] };
   };
   for (const z of [0.85, -0.85]) {
@@ -830,11 +838,12 @@ export function buildCarMesh(livery) {
     const f = finish(a);
     wheels.push({ pivot: a.pivot, spin: a.spin, front: true, face: f.face, blur: f.blur, valve: f.face });
   }
-  {
-    const a = axle(XR, 0);
-    for (const z of [0.8, -0.8]) { wheelParts(a.pivot, a.squash, a.spin, z, 0.4, Math.sign(z), false); wishbones(XR, z, 0.4, false); }
+  // each rear wheel has its own pivot too, so a damaged corner can camber or come off on its own
+  for (const z of [0.8, -0.8]) {
+    const a = axle(XR, z);
+    wheelParts(a.pivot, a.squash, a.spin, 0, 0.4, Math.sign(z), false); wishbones(XR, z, 0.4, false);
     const f = finish(a);
-    for (let k = 0; k < 2; k++) wheels.push({ pivot: a.pivot, spin: a.spin, front: false, face: f.face, blur: f.blur, valve: f.face });
+    wheels.push({ pivot: a.pivot, spin: a.spin, front: false, face: f.face, blur: f.blur, valve: f.face });
   }
   for (const w of wheels) w.blur.visible = false;
 
@@ -871,6 +880,7 @@ export function buildCarMesh(livery) {
   bake(helmet, vmap, true);
   bake(sw, vmap, false);
   bake(fw, vmap, true);
+  bake(rw, vmap, true);
   bake(driver, vmap, true);
   bake(g, vmap);
 
@@ -884,6 +894,16 @@ export function buildCarMesh(livery) {
   d.arms = armParts; d.armMesh = armMesh;
   d.number = num;
   d.sprung = g; d.helmet = helmet;
+  // detachable parts (hidden when c.partsLost[name]; onPartLost fires once with the part's world matrix)
+  // wheels: [FR, FL, RR, RL] (+Z is the car's right)
+  d.rearWing = rw;
+  d.parts = { frontWing: fw, rearWing: rw, wheelFR: wheels[0].pivot, wheelFL: wheels[1].pivot, wheelRR: wheels[2].pivot, wheelRL: wheels[3].pivot };
+  d.lost = { frontWing: false, rearWing: false, wheelFR: false, wheelFL: false, wheelRR: false, wheelRL: false };
+  d.motion = new BodyMotion('car', XF - XR);
+  d._fire = 0;                                         // parts lost this frame (bits), hook fired after posing
+  d.head = { x: 0, z: 0, kick: 0 };                    // driver head offset (m), for a cockpit camera
+  d.helmetBase = helmet.position.clone();
+  d._imp = null; d._impSev = 0; d._kick = null; d._kseq = 0; d._hc = 0; d._vy = 0;
   d.blurMat = blurMat; d.discMat = discMat; d.numMat = decal; d.grime = grime;
   d.phase = (num % 7) * 0.13;
   Object.assign(d, { _t: null, _v: 0, _ax: 0, _ay: 0, _heat: 0, _hy: 0 });
@@ -923,18 +943,59 @@ const smooth01 = (x) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); 
 // Wheel faces cross-fade to the motion-blurred face between these speeds (m/s; ~100 -> 140 km/h).
 export const BLUR_V0 = 28, BLUR_V1 = 39;
 
+// Detachable parts. partHooks.onPartLost(car, part, worldMatrix) is called once when a part comes off, with the
+// part group's world matrix just before it is hidden (copy it: the matrix object is reused). Debris (effects)
+// sets the hook; the mesh only hides the part, and shows it again when c.partsLost clears (repair).
+export const PART_NAMES = ['frontWing', 'rearWing', 'wheelFR', 'wheelFL', 'wheelRR', 'wheelRL'];
+export const partHooks = { onPartLost: null };
+export function setPartLostHook(fn) { partHooks.onPartLost = fn; }
+const WHEEL_SIDE = [1, -1, 1, -1], WHEEL_FRONT = [1, 1, -1, -1];
+// Which corner an impact landed on (c.impact.part), or -1: accepts 'wheelFL', 'front-left wheel', 'FL', ...
+export function cornerOf(part) {
+  if (!part || typeof part !== 'string') return -1;
+  const p = part.toLowerCase();
+  if (/(^|[^a-z])fr($|[^a-z])|wheelfr|front.?right/.test(p)) return 0;
+  if (/(^|[^a-z])fl($|[^a-z])|wheelfl|front.?left/.test(p)) return 1;
+  if (/(^|[^a-z])rr($|[^a-z])|wheelrr|rear.?right/.test(p)) return 2;
+  if (/(^|[^a-z])rl($|[^a-z])|wheelrl|rear.?left/.test(p)) return 3;
+  return -1;
+}
+// Impact severity 0..1 from the shared contract (sev), the old {strength}, or vn.
+const sevOf = (imp) => (imp.sev !== undefined ? imp.sev : imp.vn !== undefined ? clamp((imp.vn - 1.5) / 28.5, 0, 1) : imp.strength || 0);
+
 export function updateCarMesh(mesh, c) {
   mesh.position.set(c.x, c.airY || 0, c.z);
   mesh.rotation.y = -c.h;
-  for (const w of mesh.userData.wheels) {
-    if (w.front) w.pivot.rotation.y = -c.steer;
-    w.spin.rotation.z = -c.wheelRot;
-  }
   const d = mesh.userData;
-  const wd = c.wingDamage || 0;
-  d.frontWing.visible = wd < 0.9;
+  // ---- detachable parts: hide what is lost (fire the hook once), show again after a repair ----
+  const wd = c.wingDamage || 0, pl = c.partsLost;
+  for (let k = 0; k < PART_NAMES.length; k++) {
+    const name = PART_NAMES[k];
+    const lost = !!(pl && pl[name]) || (k === 0 && wd >= 0.9);
+    if (lost === d.lost[name]) continue;
+    // the debris hook fires once per real loss on a live car (not on replay / podium proxies), after posing
+    if (lost && !c.replay) d._fire |= 1 << k;
+    d.lost[name] = lost; d.parts[name].visible = !lost;
+  }
   d.frontWing.rotation.z = -wd * 0.35;          // a damaged wing droops
   d.frontWing.rotation.x = wd * 0.25;
+  // ---- wheels: steer, spin; a bent corner cambers 10-20 deg, toes out and wobbles at wheel-rotation rate ----
+  // c.wheelBend [FR, FL, RR, RL] 0..1 is recorded by replay; live cars build it from impacts (below) and
+  // c.wheelDamage (physics or test override); impact.js fixParts straightens it on a repair
+  if (!c.wheelBend) c.wheelBend = [0, 0, 0, 0];
+  const wb = c.wheelBend, wdArr = Array.isArray(c.wheelDamage) ? c.wheelDamage : null;
+  if (!c.replay) {
+    if ((c.damage || 0) < 0.02 && !(pl && (pl.wheelFR || pl.wheelFL || pl.wheelRR || pl.wheelRL))) wb.fill(0);   // repaired
+    if (wdArr) for (let k = 0; k < 4; k++) wb[k] = Math.max(wb[k], clamp(wdArr[k] || 0, 0, 1));
+  }
+  for (let k = 0; k < 4; k++) {
+    const w = d.wheels[k];
+    const bend = clamp(wb[k] || 0, 0, 1);
+    const wob = bend * 0.05 * Math.sin(c.wheelRot || 0);
+    w.pivot.rotation.y = (w.front ? -c.steer : 0) + WHEEL_SIDE[k] * bend * 0.12 + wob;
+    w.pivot.rotation.x = -WHEEL_SIDE[k] * bend * 0.3 + wob * 0.6;
+    w.spin.rotation.z = -c.wheelRot;
+  }
   const brake = c.input?.brake || 0;
   d.rearLight.emissiveIntensity = brake > 0.1 ? 3.5 : 0.6;
   const wa = Math.max(-1.6, Math.min(1.6, (c.steer || 0) * 5));
@@ -943,14 +1004,55 @@ export function updateCarMesh(mesh, c) {
   // time step from the car's own sim clock (0 while parked in the menu or paused)
   const t = c.t || 0;
   let dt = d._t === null ? 0 : t - d._t;
+  const mo = d.motion;
+  // time went backward or jumped (R reset, replay seek): settle the springs instead of carrying stale motion
+  if (d._t !== null && (dt < 0 || dt > 0.25)) { mo.reset(); d._ax = 0; d._ay = 0; d._v = c.v || 0; d._vy = c.vy || 0; d._hc = c.hitCool || 0; }
   d._t = t;
   if (!(dt > 0) || dt > 0.25) dt = 0;
   const v = c.v || 0, sp = Math.abs(v);
+  // ---- impacts: kick the suspension and the driver's head ----
+  // Sources, newest contract first: c.kick {pitch, roll, head} (rad/s, from physics), c.impact {sev | vn |
+  // strength, x/z or nx/nz, part} when the mesh sees it before it is consumed, else a new hit flagged by
+  // c.hitCool rising with its speed in c.lastHit. The push direction falls back to the velocity change.
+  const imp = c.impact;
+  let fresh = false, sev = 0, dx = 0, dz = 0;
+  if (!imp) d._imp = null;
+  else if (imp !== d._imp || sevOf(imp) !== d._impSev) {
+    d._imp = imp; d._impSev = sev = sevOf(imp); fresh = true;
+    if (imp.x !== undefined && imp.z !== undefined) { dx = c.x - imp.x; dz = c.z - imp.z; }
+    else if (imp.nx !== undefined) { dx = imp.nx; dz = imp.nz; }
+    // a heavy hit on a wheel bends that corner (band Heavy starts at vn 12 m/s, sev ~0.37)
+    const corner = cornerOf(imp.part);
+    if (corner >= 0 && sev > 0.36 && !c.replay) c.wheelBend[corner] = Math.max(c.wheelBend[corner], clamp((sev - 0.36) / 0.4 + 0.35, 0, 1));
+  }
+  const hc = c.hitCool || 0;
+  if (!fresh && hc > d._hc + 1e-6 && (c.lastHit || 0) > 1.5) { fresh = true; sev = clamp((c.lastHit - 1.5) / 28.5, 0, 1); }
+  d._hc = hc;
+  // c.kick contract (impact.js): pitch rad/s + nose down, roll rad/s + right side down, head lateral m/s + right;
+  // it decays in physics, so apply it once per c.kickSeq (or per new object when there is no sequence)
+  const kk = c.kick;
+  const kickNew = !!kk && (c.kickSeq !== undefined ? c.kickSeq !== d._kseq : kk !== d._kick);
+  if (kickNew) { d._kick = kk; d._kseq = c.kickSeq; }
+  if (fresh || kickNew) {
+    const ch = Math.cos(c.h), sh = Math.sin(c.h);
+    let lx = dx * ch + dz * sh, lz = -dx * sh + dz * ch;
+    if (Math.hypot(lx, lz) < 1e-6) { lx = v - d._v; lz = (c.vy || 0) - d._vy; }    // impulse direction = dv
+    if (Math.hypot(lx, lz) < 1e-3) { lx = -1; lz = 0; }
+    const L = Math.hypot(lx, lz); lx /= L; lz /= L;
+    if (kickNew) {
+      // our pitch is + nose up: negate; roll + right side down is our + (top toward +Z)
+      mo.front.kick(-(kk.pitch || 0) * mo.wb * 0.5); mo.rear.kick((kk.pitch || 0) * mo.wb * 0.5);
+      mo.rollS.kick(kk.roll || 0);
+      mo.hz.kick(kk.head || 0); mo.hx.kick(-lx * 0.6 * Math.max(sev, Math.abs(kk.head || 0)));
+    } else if (sev > 0.05) mo.kick(sev, lx, lz);
+  }
   if (dt > 0) {
-    // ---- suspension: dive under braking, squat on throttle, roll out of the corner, settle at speed ----
-    const ax = clamp((v - d._v) / dt, -60, 30), ay = clamp(v * (c.yawRate || 0), -60, 60);
-    const k = 1 - Math.exp(-dt * 7);
+    // ---- suspension springs (springs.js, sim clock): dive under braking, squat on throttle, roll to the
+    // outside of the corner; the driver's head is pushed out by the lateral g and forward on the brakes ----
+    const ax = clamp((v - d._v) / dt, -60, 30), ay = clamp(c.ay !== undefined ? c.ay : v * (c.yawRate || 0), -60, 60);
+    const k = 1 - Math.exp(-dt * 20);                   // light filter: one-step spikes from the finite difference
     d._ax += (ax - d._ax) * k; d._ay += (ay - d._ay) * k;
+    mo.step(d._ax, d._ay, dt);
     // ---- brakes heat up with hard braking at speed and cool over ~1.5 s ----
     const heatIn = brake * clamp((sp - 12) / 40, 0, 1);
     d._heat = heatIn > 0.05 ? Math.min(1, d._heat + heatIn * 1.3 * dt) : Math.max(0, d._heat - dt / 1.5);
@@ -958,12 +1060,20 @@ export function updateCarMesh(mesh, c) {
     const hy = -clamp((c.steer || 0) * 2.5 + d._ay * 0.006, -0.42, 0.42);
     d._hy += (hy - d._hy) * (1 - Math.exp(-dt * 5));
   }
-  d._v = v;
+  d._v = v; d._vy = c.vy || 0;
   const sprung = d.sprung;
-  sprung.rotation.z = clamp(d._ax * 0.00042, -0.022, 0.012);
-  sprung.rotation.x = clamp(-d._ay * 0.00038, -0.02, 0.02);
-  sprung.position.y = -0.012 * clamp(sp / 80, 0, 1);          // aero load pulls the car down at speed
-  d.helmet.rotation.set(clamp(-d._ay * 0.0025, -0.13, 0.13), d._hy, 0);
+  // a missing wheel drops its corner onto the floor
+  let sagP = 0, sagR = 0;
+  for (let k = 0; k < 4; k++) if (d.lost[PART_NAMES[2 + k]]) { sagP += WHEEL_FRONT[k] * 0.035; sagR += WHEEL_SIDE[k] * 0.045; }
+  sprung.rotation.z = clamp(mo.pitch, -0.06, 0.06) - sagP;
+  sprung.rotation.x = clamp(mo.roll, -0.06, 0.06) + sagR;
+  sprung.position.y = clamp(mo.heave, -0.05, 0.05) - 0.012 * clamp(sp / 80, 0, 1);   // aero load pulls the car down at speed
+  if (c.kerb && sp > 8) sprung.position.y += 0.012 * Math.sin(t * 94) * clamp(sp / 30, 0, 1);   // kerb chatter ~15 Hz
+  // driver head: offset on its spring (4 Hz) and tilted with it; looks into the corner
+  const hb = d.helmetBase;
+  d.head.x = mo.headX; d.head.z = mo.headZ;
+  d.helmet.position.set(hb.x + mo.headX, hb.y, hb.z + mo.headZ);
+  d.helmet.rotation.set(clamp(mo.headZ * 2.2, -0.14, 0.14), d._hy, clamp(-mo.headX * 2.2, -0.14, 0.14));
   d.discMat.emissiveIntensity = Math.pow(d._heat, 1.5) * 4.5;
 
   // ---- wheels: cross-fade to the motion-blurred face (not on Low quality) ----
@@ -979,5 +1089,15 @@ export function updateCarMesh(mesh, c) {
   d.rainLight.emissiveIntensity = rainPulse(t, d.phase);
   d.rainLight.color.setHex(RAIN.on ? 0x5a1010 : 0x2a0808);
   d.numMat.emissiveIntensity = RAIN.night * 0.45;
+  // part-lost hook, now that the car is posed for this frame: debris starts where the part is drawn
+  if (d._fire) {
+    if (partHooks.onPartLost) for (let k = 0; k < PART_NAMES.length; k++) {
+      if (!(d._fire & (1 << k))) continue;
+      const grp = d.parts[PART_NAMES[k]];
+      grp.updateWorldMatrix(true, false);
+      partHooks.onPartLost(c, PART_NAMES[k], grp.matrixWorld);
+    }
+    d._fire = 0;
+  }
   d.grime.value = clamp((c.damage || 0) * 0.7 + Math.max(0, c.laps || 0) * 0.09, 0, 0.8);
 }

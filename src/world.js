@@ -2,16 +2,18 @@
 // stands, floodlights, skyline or far hills, trees, and the sky (see sky.js, themes.js).
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
-import { createSky, useSkyEnv } from './sky.js';
-import { buildCrowd } from './crowd.js';
+import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
+import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
+import { createTrackLights, createTunnelLights } from './lights.js';
+import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildBackdrop } from './terrain.js';
 import { detail } from './quality.js';
+import { GRID_SLOTS, gridSlot } from './grid.js';
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
-function palmFronds() {
+function palmFronds(SEG = 6, F = 9) {   // PERF: SEG segments along each of F fronds (3 x 7 on Low)
   const pos = [], idx = [];
-  const F = 9, SEG = 6;
   for (let f = 0; f < F; f++) {
     const a = (f / F) * Math.PI * 2 + (f % 2) * 0.2, ca = Math.cos(a), sa = Math.sin(a);
     const len = 4.2 + (f % 3) * 0.5, lift = 0.9 - (f % 2) * 0.5;
@@ -274,7 +276,8 @@ function asphaltMaps(street, res) {
   return { map: texOf(col, true), normal: texOf(normalFromHeight(hc, 2.2), false), rough: texOf(rc, false) };
 }
 
-export function buildWorld(scene, T, circuit, theme) {
+// opts.teamColors: the field's livery colours (crowd shirts and flags).
+export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const hw = T.hw, WALL = T.wall, TRACK_WIDTH = T.width;
   const updaters = [];
 
@@ -289,6 +292,7 @@ export function buildWorld(scene, T, circuit, theme) {
 
   // Sky, sun, clouds and time of day
   const sky = createSky(scene, theme);
+  tuneShadows(sky.sun);
 
   // Ground
   const groundTex = canvasTex(512, 512, (c, w, h) => {
@@ -320,23 +324,17 @@ export function buildWorld(scene, T, circuit, theme) {
   }
   groundTex.repeat.set((gx1 - gx0) / 20, (gz1 - gz0) / 20);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(gx1 - gx0, gz1 - gz0),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
+    grassDetail(antiTile(new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 })), 20, theme.street ? 0.25 : 0.55));
   ground.rotation.x = -Math.PI / 2; ground.position.set((gx0 + gx1) / 2, -0.08, (gz0 + gz1) / 2);
   ground.receiveShadow = true;
+  addCloudShadows(ground.material, 0.5);   // moving cloud shade (Medium/High)
   scene.add(ground);
 
   // Sea or lake beyond one edge of the circuit
   if (circuit.waterSide && theme.water) {
-    const waterTex = canvasTex(256, 256, (c, w, h) => {
-      c.fillStyle = hex(theme.water); c.fillRect(0, 0, w, h);
-      for (let i = 0; i < 900; i++) {
-        c.fillStyle = `rgba(255,255,255,${rnd(0.04, 0.16)})`;
-        c.fillRect(Math.random() * w, Math.random() * h, rnd(6, 22), 1.5);
-      }
-    });
-    waterTex.repeat.set(60, 60);
-    const waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.12, metalness: 0.35,
-      polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
+    // animated ripples + live sky reflection (materials.js)
+    const waterMat = waterMaterial(theme.water, { calm: !!theme.street });
+    Object.assign(waterMat, { polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
     const gap = WALL + 70, W = 9000;
     const side = circuit.waterSide;
     const water = new THREE.Mesh(new THREE.PlaneGeometry(W, W), waterMat);
@@ -356,7 +354,6 @@ export function buildWorld(scene, T, circuit, theme) {
     if (side === 'east') shore.position.set(maxX + gap - 13, -0.06, cz);
     if (side === 'west') shore.position.set(minX - gap + 13, -0.06, cz);
     scene.add(shore);
-    updaters.push((dt) => { waterTex.offset.x += dt * 0.004; waterTex.offset.y += dt * 0.0025; });
   }
 
   // ---------- Track surface, kerbs, run-off and barriers ----------
@@ -617,7 +614,8 @@ export function buildWorld(scene, T, circuit, theme) {
 
     // gravel: pebbly texture tinted per region, raised lip on the track side
     const GRAVEL = { alpine: '#a8a399', 'desert-night': '#d8be8e', 'tropical-coast': '#ddd3b8', 'autumn-forest': '#a29a8c',
-      outback: '#c79c74', 'south-asia': '#cbb68c', 'cape-coast': '#b8ae9c' };
+      outback: '#c79c74', 'south-asia': '#cbb68c', 'cape-coast': '#b8ae9c',
+      'nordic-fjord': '#8e8d88', patagonia: '#a89f88', savanna: '#b4633c' };
     const gravelMaps = cached('gravel', () => {
       const S = 256, col = makeCanvas(S, S), c = col.getContext('2d'), hc = makeCanvas(S, S), h = hc.getContext('2d');
       c.fillStyle = '#b9b6b0'; c.fillRect(0, 0, S, S); h.fillStyle = '#404040'; h.fillRect(0, 0, S, S);
@@ -722,13 +720,14 @@ export function buildWorld(scene, T, circuit, theme) {
     const acc = new Acc();
     for (const o of [-1, 1]) for (const y0 of [0.42, 0.76]) acc.add(wall(T, (k) => barLat(o, k) - o * 0.1, 0.3, 4, (k) => !concrete(k), y0));
     const rails = new THREE.Mesh(acc.geo(), railMat);
-    rails.castShadow = true; rails.receiveShadow = true; scene.add(rails);
-    const every = Math.max(1, Math.round((lo ? 4 : 2.5) * m1));
+    rails.castShadow = !lo; rails.receiveShadow = true; scene.add(rails);   // PERF: Low: no rail shadows (the lap-long mesh is drawn whole in the shadow pass)
+    const every = Math.max(1, Math.round((lo ? 6 : 2.5) * m1));   // PERF: Low 4 -> 6
     for (const o of [-1, 1]) for (let k = 0; k < n; k += every) if (!concrete(k)) {
       const l = barLat(o, k) + o * 0.05;
       postSpots.push([T.px[k] + T.nx[k] * l, T.pz[k] + T.nz[k] * l, 1.08, T.ang[k]]);
     }
   }
+  let tyreInfo = null;
   // Tyre walls: stacked tyres two rows deep (one on street and Low) behind a coloured conveyor belt.
   if (tyreZones.length) {
     const tyreTex = cached('tyres', () => canvasTex(64, 128, (c, w, h) => {
@@ -739,7 +738,7 @@ export function buildWorld(scene, T, circuit, theme) {
         c.fillStyle = 'rgba(255,255,255,.07)'; for (let x = 0; x < w; x += 4) c.fillRect(x, y0 + 12, 2, 8);
       }
     }));
-    const geo = new THREE.CylinderGeometry(0.3, 0.3, 0.92, 12, 1);
+    const geo = new THREE.CylinderGeometry(0.3, 0.3, 0.92, lo ? 8 : 12, 1);   // PERF: 8 sides on Low
     geo.translate(0, 0.46, 0);
     // dark caps: vertex colours (white on the sides, near-black on top/bottom)
     const cols = [], nrm = geo.attributes.normal;
@@ -750,7 +749,7 @@ export function buildWorld(scene, T, circuit, theme) {
       const s0 = T.s[wrapK(zt.k0 + 2)], s1 = s0 + (zt.len - 4) * T.ds;
       for (let r = 0; r < rows; r++) for (let s = s0 + r * 0.31; s < s1; s += 0.62) {
         const p = at(s, zt.o * (WALL + 0.17 + r * 0.6));
-        spots.push([p.x, p.z]);
+        spots.push([p.x, p.z, zt.o * p.nx, zt.o * p.nz]);   // + outward normal (FEEL: squash direction)
       }
     }
     const inst = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ map: tyreTex, vertexColors: true, roughness: 0.92 }), spots.length);
@@ -760,7 +759,8 @@ export function buildWorld(scene, T, circuit, theme) {
       m4.compose(p.set(x, 0, z), q, sc.set(1, R(0.97, 1.03), 1)); inst.setMatrixAt(i, m4);
       inst.setColorAt(i, cc.setScalar(R(0.8, 1.1)));
     });
-    inst.castShadow = true; inst.receiveShadow = true; scene.add(inst);
+    inst.castShadow = !lo; inst.receiveShadow = true; scene.add(inst);   // PERF: Low: no tyre-wall shadows (every tyre on the lap was drawn in the shadow pass)
+    tyreInfo = { inst, spots };   // FEEL: effects.js squashes these on a hit
     // the belt across their front face, where the physics wall is
     const beltTex = canvasTex(128, 32, (c, w, h) => {
       c.fillStyle = theme.barrier[0]; c.fillRect(0, 0, w / 2, h);
@@ -809,9 +809,9 @@ export function buildWorld(scene, T, circuit, theme) {
   line.position.set(T.px[0], 0.034, T.pz[0]);
   line.receiveShadow = true;
   scene.add(line);
-  // Grid boxes: painted brackets with slot numbers (cars stand at 10 + 8k m behind the line, lat ±3.5)
+  // Grid boxes: painted brackets with slot numbers, one per grid slot (src/grid.js: 10 + 8k m behind the line, lat ±3.5)
   {
-    const NS = 10;
+    const NS = GRID_SLOTS;
     const gridTex = cached('gridnums', () => canvasTex(128 * NS, 128, (c, w, h) => {
       c.clearRect(0, 0, w, h);
       for (let s = 0; s < NS; s++) {
@@ -825,8 +825,7 @@ export function buildWorld(scene, T, circuit, theme) {
     }, false));
     const acc = new Acc();
     for (let k = 0; k < NS; k++) {
-      const i = (T.n - Math.round((10 + k * 8) / T.ds)) % T.n;
-      const lat = k % 2 ? 3.5 : -3.5, y = 0.034;
+      const { i, lat } = gridSlot(T, k), y = 0.034;
       const cxg = T.px[i] + T.nx[i] * lat, czg = T.pz[i] + T.nz[i] * lat, tx = T.tx[i], tz = T.tz[i], nx = T.nx[i], nz = T.nz[i];
       const P = (a, b) => [cxg + tx * a + nx * b, y, czg + tz * a + nz * b];
       // the cell: forward = +v, driver's right = +u; covers 0.6 .. 3.4 m ahead of the car's centre
@@ -1069,15 +1068,17 @@ export function buildWorld(scene, T, circuit, theme) {
         while (ctx.measureText(short).width > 236 && fs > 12) { fs--; ctx.font = `bold ${fs}px Arial, sans-serif`; }
         ctx.fillText(short, 128, 60);
         ctx.textAlign = 'left';
-        for (let r = 0; r < 10; r++) {
-          const y = 96 + r * 65, txt = lines && lines[r] != null ? String(lines[r]) : '';
-          ctx.fillStyle = r % 2 ? '#12151c' : '#171b24'; ctx.fillRect(0, y, 256, 61);
-          ctx.fillStyle = r === 0 ? '#e0b400' : '#e9edf2'; ctx.fillRect(6, y + 8, 44, 45);
-          ctx.fillStyle = '#0a0c11'; ctx.font = 'bold 30px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(String(r + 1), 28, y + 32);
+        // one row per grid slot (12 rows of 54 px under the header)
+        const ROWS = Math.max(GRID_SLOTS, 10), rh = Math.floor((752 - 96) / ROWS), fs0 = Math.min(30, Math.round(rh * 0.5));
+        for (let r = 0; r < ROWS; r++) {
+          const y = 96 + r * rh, txt = lines && lines[r] != null ? String(lines[r]) : '', mid = y + (rh - 4) / 2;
+          ctx.fillStyle = r % 2 ? '#12151c' : '#171b24'; ctx.fillRect(0, y, 256, rh - 4);
+          ctx.fillStyle = r === 0 ? '#e0b400' : '#e9edf2'; ctx.fillRect(6, y + 5, 44, rh - 14);
+          ctx.fillStyle = '#0a0c11'; ctx.font = `bold ${fs0}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.fillText(String(r + 1), 28, mid);
           ctx.textAlign = 'left'; ctx.fillStyle = '#f4f6f8';
-          let f2 = 30; ctx.font = `bold ${f2}px Arial, sans-serif`;
+          let f2 = fs0; ctx.font = `bold ${f2}px Arial, sans-serif`;
           while (ctx.measureText(txt).width > 192 && f2 > 12) { f2--; ctx.font = `bold ${f2}px Arial, sans-serif`; }
-          ctx.fillText(txt, 58, y + 32);
+          ctx.fillText(txt, 58, mid);
         }
         tex.needsUpdate = true;
       };
@@ -1208,12 +1209,14 @@ export function buildWorld(scene, T, circuit, theme) {
     inst.castShadow = hi; inst.receiveShadow = true; scene.add(inst);
   }
 
-  const crowd = buildCrowd(scene, fanSpots, [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
-  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) }) : null;
+  const crowd = buildCrowd(scene, fanSpots, opts.teamColors?.length ? opts.teamColors : [0xff6a13, 0x0fb5a6, 0x1d3f9a, 0xd6336c]);
+  const lmCtx = { cx, cz, span, minX, maxX, minZ, maxZ, WALL, clearance: (x, z) => clearance(T, x, z) };
+  const local = theme.landmarks ? buildLandmarks(scene, T, circuit, theme, lmCtx) : null;
+  if (lmCtx.tunnel) createTunnelLights(scene, T, lmCtx.tunnel, { width: 2 * (WALL + 0.7) });   // lit road under the tunnel lamps
   if (local) updaters.push((dt) => local.update(dt, sky.state.night));
 
   // Floodlight towers (lit as the light fades)
-  const lampMats = [];
+  const lampMats = [], floodSpots = [];
   if (theme.floodlights || circuit.timeOfDay === 'night') {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x8a8f98, metalness: 0.5, roughness: 0.5 });
     const lampMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xfff4d8, emissiveIntensity: 0 });
@@ -1226,8 +1229,10 @@ export function buildWorld(scene, T, circuit, theme) {
       if (clearance(T, x, z) < WALL + 1.5) continue;
       const p = new THREE.Mesh(pole, poleMat); p.position.set(x, 8, z); scene.add(p);
       const h = new THREE.Mesh(head, lampMat); h.position.set(x, 16.2, z); h.rotation.y = -T.ang[i]; scene.add(h);
+      floodSpots.push({ x, z, i, side });
     }
   }
+  const trackLights = createTrackLights(scene, T, floodSpots);   // light pools, spot lights, vehicle lights (lights.js)
 
   // City skyline (harbour circuit): towers whose windows light up after dark
   const windowMats = [];
@@ -1275,16 +1280,18 @@ export function buildWorld(scene, T, circuit, theme) {
   const tr = theme.trees;
   const N = tr.count;
   const trunkH = tr.kind === 'palm' ? 8 : tr.kind === 'eucalypt' || tr.kind === 'umbrella' ? 7 : tr.kind === 'banyan' ? 3.5 : 3;
-  const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6);
+  const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6, 1, lo);   // PERF: open-ended on Low (ends hidden in the ground and the crown)
   let leafGeo, leafY;
   if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
-  else if (tr.kind === 'palm') { leafGeo = palmFronds(); leafY = trunkH; }
+  else if (tr.kind === 'palm') { leafGeo = palmFronds(lo ? 3 : 6, lo ? 7 : 9); leafY = trunkH; }   // PERF: half the frond triangles on Low
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
-  else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
+  else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1);   // PERF: 20-triangle crown on Low
+    leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
   else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
-  else { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafY = trunkH + 2.6; }
+  else { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1); leafY = trunkH + 2.6; }   // PERF: 20-triangle crown on Low
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
-  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }), N);
+  const leaves = new THREE.InstancedMesh(leafGeo, windSway(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }),
+    tr.kind === 'palm' ? { amp: 0.35, ref: 3, base: -0.5, freq: 1.3, flutter: 0.08 } : { amp: 0.22, ref: 4, base: -3, freq: 0.9 }), N);
   leaves.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color();
   const region = span * 0.5 + 450;
@@ -1320,12 +1327,13 @@ export function buildWorld(scene, T, circuit, theme) {
       mm.compose(pp, qq, ss); leaves2.setMatrixAt(k, mm);
       leaves.getColorAt(k, col); leaves2.setColorAt(k, col.offsetHSL(0, 0, -0.05));
     }
-    leaves2.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances) scene.add(leaves2);
+    leaves2.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
+    if (detail().post !== 'low') scene.add(leaves2);
   }
 
   // Verge detail: grass tufts and stones beyond the barriers (not on street circuits)
   if (!theme.street) {
-    const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5); tuftGeo.translate(0, 0.4, 0);
+    const tuftGeo = new THREE.ConeGeometry(0.35, 0.9, 5, 1, true); tuftGeo.translate(0, 0.4, 0);   // PERF: open base (it sits under the ground): half the triangles
     const stoneGeo = new THREE.DodecahedronGeometry(0.45, 0); stoneGeo.scale(1, 0.55, 0.8);
     const NT = Math.round(6000 * detail().tufts), NS = Math.round(700 * detail().tufts);
     const tufts = new THREE.InstancedMesh(tuftGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), NT);
@@ -1355,7 +1363,7 @@ export function buildWorld(scene, T, circuit, theme) {
       }
     }
     tufts.count = nt; stones.count = ns;
-    stones.castShadow = true;
+    stones.castShadow = !lo;   // PERF: Low: stones cast no shadow
     scene.add(tufts, stones);
   }
 
@@ -1365,6 +1373,7 @@ export function buildWorld(scene, T, circuit, theme) {
     crowd.update(dt, excite);
     for (const u of updaters) u(dt);
     const night = sky.state.night;
+    setCrowdNight(night);
     for (const m of lampMats) m.emissiveIntensity = night * 2.2;
     for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
     for (const [m, base, k] of lampMatsExtra) m.emissiveIntensity = base + night * k;
@@ -1388,9 +1397,40 @@ export function buildWorld(scene, T, circuit, theme) {
     puddleMat.opacity = 0.7 * pk;
     puddleMat.userData.skyEnvScale = 1.6 * pk; puddleMat.envMapIntensity = env * 1.6 * pk;   // water mirrors the sky
   }
-  // Timing tower: up to 10 lines, one per position (e.g. 'VERNE  +1.2'). Redraws a canvas; call at most ~1/s.
+  // Timing tower: up to 12 lines (GRID_SLOTS), one per position (e.g. 'VERNE  +1.2'). Redraws a canvas; call at most ~1/s.
   function setTower(lines) { if (tower) tower.draw(Array.isArray(lines) ? lines : null); }
 
+  // Podium spot (used after the race by podium.js): in the pit lane if there is one, else beside the start
+  // straight on whichever side has room. {x, z, tx, tz, nx, nz, o}: o is the side (+1 = right of the track).
+  let podium = null;
+  if (pit) { const p = at(pit.sc, pit.o * (WALL + 4.2)); podium = { ...p, o: pit.o }; }
+  else {
+    for (const [o, s0] of [[1, -40], [-1, -40], [1, 40], [-1, 40], [1, -90], [-1, -90]]) {
+      const p = at(s0, o * (WALL + 6));
+      if (clearance(T, p.x, p.z) >= WALL + 3) { podium = { ...p, o }; break; }
+    }
+    if (!podium) podium = { ...at(-40, WALL + 6), o: 1 };
+  }
+
+  // FEEL hooks (effects.js barrier responses): barrier type and run-off surface at sample k on a side (+1 right)
+  const barrierAt = (k, side) => {
+    k = wrapK(k | 0);
+    if (barOff[sideIx(side)][k] > 0.6) return 'tyres';
+    return concrete(k) ? 'concrete' : 'armco';
+  };
+  const surfaceAt = (k, side) => {
+    k = wrapK(k | 0);
+    const z = zone[sideIx(side)][k];
+    return street || z === 1 ? 'asphalt' : z === 2 && zoneT[sideIx(side)][k] > 0.3 ? 'gravel' : 'grass';
+  };
+  const feel = { tyres: tyreInfo, barrierAt, surfaceAt };
   scene.userData.track = { setWet, setTower };    // debug / headless checks
-  return { sun: sky.sun, lights, sky, update, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower };
+  // after-dark lights: call each frame with the race field (see lights.js)
+  const updateLights = (cars, focus, rain = 0) => trackLights.update(cars, focus, sky.state.night, Math.max(0, wetK), rain);
+  // audio (sfx.js): grandstand slap-echo zones along the lap, and the run-off surface beside the track
+  const standZones = placedStands.map(({ i, side, len }) => ({ type: 'stand', s0: T.s[i] - len / 2 - 10, s1: T.s[i] + len / 2 + 10, side, d: WALL + 9,
+    x: T.px[i] + T.nx[i] * side * (WALL + 9), z: T.pz[i] + T.nz[i] * side * (WALL + 9) }));
+  const surfaceZone = (k, lat) => ['grass', 'runoff', 'gravel'][zone[sideIx(lat)][((k % n) + n) % n]] || 'grass';
+  return { sun: sky.sun, lights, sky, update, updateLights, setExcite: (e) => (excite = e), fans: crowd.count, setWet, setTower, podium, feel, userData: { standZones, surfaceAt: surfaceZone },
+    pit: pit && { side: pit.o, s: pit.sc, len: PL, front: PIT_FRONT } };
 }

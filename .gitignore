@@ -2,3 +2,4 @@
 node_modules/
 *.log
 .gstack/
+/t[0-9]-*.png

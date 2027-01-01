@@ -1,15 +1,26 @@
-// Graphics quality: 'low' | 'medium' | 'high', or 'auto' (starts on medium and steps down if frames run long).
+// Graphics quality: 'low' | 'medium' | 'high', or 'auto' (starts on medium, or low on a phone, and steps down if frames run long).
 // Scene builders read detail() when a circuit loads; the renderer settings apply at once.
 export const LEVELS = ['low', 'medium', 'high'];
 const DETAIL = {
-  low: { pixelRatio: 1, shadow: 1024, terrainSeg: 150, tufts: 0.35, post: 'low' },
-  medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 240, tufts: 0.7, post: 'medium' },
+  low: { pixelRatio: 1, shadow: 1024, terrainSeg: 100,   // PERF: terrainSeg 120 -> 100
+    tufts: 0.35, post: 'low' },
+  medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 200, tufts: 0.7, post: 'medium' },
   high: { pixelRatio: 2, shadow: 4096, terrainSeg: 300, tufts: 1, post: 'high' },
 };
-const state = { setting: 'auto', level: 'medium' };
+// PERF: triangles per frame (main view + shadow pass) at the race start, the busiest view. tests/budget.mjs checks
+// every Earth circuit against these; Low aims for 500k so there is margin under the cap.
+export const TRI_BUDGET = { low: 550000, lowTarget: 500000, medium: 1300000 };
+// A phone: coarse pointer (touch) and a small screen. Tablets and touch laptops keep medium.
+export function isPhone() {
+  try {
+    if (typeof matchMedia !== 'function' || typeof screen === 'undefined') return false;
+    return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;
+  } catch { return false; }
+}
+const state = { setting: 'auto', level: isPhone() ? 'low' : 'medium' };
 export function setQuality(setting) {
   state.setting = setting;
-  state.level = setting === 'auto' ? (state.level || 'medium') : setting;
+  state.level = setting === 'auto' ? (isPhone() ? 'low' : (state.level || 'medium')) : setting;
   return state.level;
 }
 export const quality = () => state;

@@ -1,13 +1,117 @@
-// Keyboard + gamepad. Digital steering is ramped so a tap is a gentle correction.
+// Keyboard + gamepad + touch. Digital steering is ramped so a tap is a gentle correction.
 const keys = new Set();
 const pressed = new Set();
+const hasDom = typeof document !== 'undefined';
 addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (!keys.has(e.code)) pressed.add(e.code);
   keys.add(e.code);
+  setTouchUi(false);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => { keys.clear(); touch.clear(); });
+
+// ---------- touch ----------
+// The overlay (#touch in index.html) shows only on touch devices: a coarse pointer at load or the first touch.
+// Left half: drag anywhere to steer (analog, with a knob under the thumb). Right side: hold buttons
+// (throttle, brake, fire) and tap buttons that fire the same one-shots as the keys (C camera, X item, R reset, P pause).
+const STEER_RANGE = 70;   // px of drag for full lock
+const STEER_DEAD = 5;
+const touch = {
+  ids: new Map(),   // touch identifier -> { role: 'steer' | action, x0, y0, el }
+  steer: 0,
+  clear() { this.ids.clear(); this.steer = 0; refreshTouchUi(); },
+};
+let touchUi = false;
+function setTouchUi(on) {
+  if (!hasDom || touchUi === on) return;
+  touchUi = on;
+  document.body.classList.toggle('touch', on);
+}
+const holdOf = (role) => { for (const t of touch.ids.values()) if (t.role === role) return true; return false; };
+function refreshTouchUi() {
+  if (!hasDom) return;
+  for (const b of document.querySelectorAll('#touch [data-hold]')) b.classList.toggle('on', holdOf(b.dataset.hold));
+  const base = document.getElementById('stick'), knob = document.getElementById('knob');
+  if (!base || !knob) return;
+  let st = null;
+  for (const t of touch.ids.values()) if (t.role === 'steer') st = t;
+  base.classList.toggle('on', !!st);
+  if (st) {
+    base.style.left = `${st.x0}px`; base.style.top = `${st.y0}px`; base.style.bottom = 'auto';
+    knob.style.transform = `translate(${touch.steer * STEER_RANGE}px, 0)`;
+  } else {
+    base.style.left = ''; base.style.top = ''; base.style.bottom = '';
+    knob.style.transform = '';
+  }
+}
+function roleAt(x, y, target) {
+  const b = target?.closest?.('[data-hold], [data-key]');
+  if (b) return b;
+  const el = document.elementFromPoint(x, y);
+  return el?.closest?.('#touch [data-hold], #touch [data-key]') || null;
+}
+function onTouchStart(e) {
+  setTouchUi(true);
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    const b = roleAt(t.clientX, t.clientY, t.target);
+    if (b?.dataset.key) { pressed.add(b.dataset.key); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 140); continue; }
+    if (b?.dataset.hold) { touch.ids.set(t.identifier, { role: b.dataset.hold }); continue; }
+    if (t.clientX < innerWidth * 0.5) {
+      // a new steering thumb replaces an old one
+      for (const [k, v] of touch.ids) if (v.role === 'steer') touch.ids.delete(k);
+      touch.ids.set(t.identifier, { role: 'steer', x0: t.clientX, y0: t.clientY });
+      touch.steer = 0;
+    }
+  }
+  refreshTouchUi();
+}
+function onTouchMove(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    const s = touch.ids.get(t.identifier);
+    if (!s) continue;
+    if (s.role === 'steer') {
+      const d = t.clientX - s.x0;
+      const m = Math.max(0, Math.abs(d) - STEER_DEAD) / (STEER_RANGE - STEER_DEAD);
+      touch.steer = Math.sign(d) * Math.pow(Math.min(1, m), 1.3);
+    } else {
+      // slide a thumb between throttle, brake and fire without lifting it
+      const b = roleAt(t.clientX, t.clientY, null);
+      if (b?.dataset.hold) s.role = b.dataset.hold;
+    }
+  }
+  refreshTouchUi();
+}
+function onTouchEnd(e) {
+  for (const t of e.changedTouches) {
+    const s = touch.ids.get(t.identifier);
+    if (s?.role === 'steer') touch.steer = 0;
+    touch.ids.delete(t.identifier);
+  }
+  refreshTouchUi();
+}
+if (hasDom) {
+  const bind = () => {
+    const pad = document.getElementById('touch');
+    if (pad) {
+      pad.addEventListener('touchstart', onTouchStart, { passive: false });
+      pad.addEventListener('touchmove', onTouchMove, { passive: false });
+      pad.addEventListener('touchend', onTouchEnd);
+      pad.addEventListener('touchcancel', onTouchEnd);
+      pad.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+    // any touch anywhere (menus included) switches the touch layout on
+    addEventListener('touchstart', () => setTouchUi(true), { passive: true, capture: true });
+    // no pinch zoom (iOS Safari ignores user-scalable=no) and no double-tap zoom
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+    document.addEventListener('dblclick', (e) => e.preventDefault());
+    try { if (matchMedia('(pointer: coarse)').matches) setTouchUi(true); } catch {}
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { keys.clear(); touch.clear(); } });
+}
 
 let steerRamp = 0;
 
@@ -20,6 +124,13 @@ export function readInput(dt) {
   steerRamp += Math.max(-rate * dt, Math.min(rate * dt, target - steerRamp));
   let steer = steerRamp;
   let fire = any('KeyF', 'KeyE', 'ControlLeft', 'ControlRight') ? 1 : 0;
+
+  if (touch.ids.size) {
+    if (holdOf('throttle')) throttle = 1;
+    if (holdOf('brake')) brake = 1;
+    if (holdOf('fire')) fire = 1;
+    if (holdOf('steer')) steer = touch.steer;
+  }
 
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const p of pads) {
@@ -34,13 +145,24 @@ export function readInput(dt) {
     if (p.buttons[5]?.pressed) fire = 1;
     if (p.buttons[3]?.pressed && !p._cam) pressed.add('KeyC');
     p._cam = p.buttons[3]?.pressed;
+    const anyBtn = p.buttons.some((b) => b?.pressed);
+    if (Math.abs(ax) > 0.3 || rt > 0.3 || lt > 0.3 || anyBtn) { setTouchUi(false); padUsedAt = performance.now(); }
+    if (anyBtn && !p._any) pressed.add('Gamepad');   // FEEL: any new button press (skips the crash cam)
+    p._any = anyBtn;
   }
   return { throttle, brake, steer, fire };
 }
 
-// One-shot key presses since the last call (C, P, R, M, Enter...).
+// One-shot key presses since the last call (C, P, R, M, Enter...). Touch buttons add the same codes.
 export function takePressed() {
   const out = new Set(pressed);
   pressed.clear();
   return out;
 }
+
+// FEEL: rumble only plays while a gamepad is actually being used (any input in the last 20 s).
+let padUsedAt = -Infinity;
+export const gamepadActive = () => performance.now() - padUsedAt < 20000;
+
+// True while the touch layout is showing (touch device, no keyboard or gamepad use since).
+export const touchActive = () => touchUi;

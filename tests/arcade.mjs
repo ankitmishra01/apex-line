@@ -1,10 +1,11 @@
-// Headless checks for arcade mode (src/items.js): placement on every circuit, then 6-car AI races
+// Headless checks for arcade mode (src/items.js): placement on every circuit, then 12-car AI races
 // with items on two circuits. Run: node tests/arcade.mjs
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack, locate } from '../src/track.js';
 import * as PH from '../src/physics.js';
 import { aiInput , autoRecover } from '../src/ai.js';
 import { CIRCUITS } from '../src/circuits.js';
+import { GRID_SLOTS, gridSlot } from '../src/grid.js';
 import { Arcade, aiItemDecision, aiShootDecision, aiHazardOffset } from '../src/items.js';
 
 const { makeCar, stepCar, collideCars } = PH;
@@ -25,6 +26,14 @@ const fxTicks = (() => {
 })();
 console.log(`physics: spinOut ${realSpin ? 'real' : 'stub'}, hop ${realHop ? 'real' : 'stub'}, fx timers ${fxTicks ? 'physics' : 'arcade'}`);
 
+// Deterministic tests: Arcade.vrng (gun spread, hit wobble, particles) defaults to Math.random in live
+// play; here every Arcade gets a seeded stream so a failure reproduces exactly.
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const VSEED = +(process.env.ARCADE_SEED ?? 12345);
+console.log(`vrng seed ${VSEED} (override with ARCADE_SEED)`);
 const noop = () => {};
 const stubFx = { impact: noop, parts: noop, sparks: { emit: noop }, smoke: { emit: noop } };
 
@@ -32,7 +41,7 @@ const stubFx = { impact: noop, parts: noop, sparks: { emit: noop }, smoke: { emi
 for (const circ of CIRCUITS) {
   const T = buildTrack(circ.layout, circ);
   const scene = new THREE.Scene();
-  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks });
+  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, vrng: mulberry32(VSEED) });
   const all = [
     ...A.pickups.map((p) => ['pickup', p.x, p.z]),
     ...A.props.map((o) => [o.kind, o.hx, o.hz]),
@@ -56,7 +65,7 @@ for (const circ of CIRCUITS) {
   check(A.pads.length >= 4 && A.pads.length <= 6, `${circ.id}: 4-6 boost pads (${A.pads.length})`);
   check(bad.length === 0, `${circ.id}: all ${all.length} hazards/pickups on asphalt, clear of start and apexes${bad.length ? ': ' + bad.slice(0, 4).join('; ') : ''}`);
   // deterministic
-  const B = new Arcade(new THREE.Scene(), T, { spinOut, hop, effects: stubFx });
+  const B = new Arcade(new THREE.Scene(), T, { spinOut, hop, effects: stubFx, vrng: mulberry32(VSEED) });
   check(JSON.stringify(B.pads.map((p) => [p.x, p.z])) === JSON.stringify(A.pads.map((p) => [p.x, p.z])), `${circ.id}: placement is deterministic`);
   A.dispose(); B.dispose();
 }
@@ -69,11 +78,11 @@ for (const id of ['lakeside-park', 'marina-quay']) {
   const T = buildTrack(circ.layout, circ);
   const scene = new THREE.Scene();
   const events = [];
-  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, onEvent: (e) => events.push(e) });
-  const skills = [0.97, 0.95, 0.93, 0.91, 0.89, 0.87];
+  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, onEvent: (e) => events.push(e), vrng: mulberry32(VSEED) });
+  const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
   const cars = skills.map((skill, k) => {
-    const i = (T.n - 6 - k * 4) % T.n;
-    const c = makeCar(T, i, k % 2 ? 3.5 : -3.5);
+    const g = gridSlot(T, k);
+    const c = makeCar(T, g.i, g.lat);
     c.drv = { skill, lane: 0 }; c.baseLane = 0; c.laps = -1; c.check = true; c.prevS = c.s;
     c.slowT = 0; c.maxSlow = 0; c.finished = false; c.name = `car${k}`;
     return c;
