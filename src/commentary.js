@@ -1263,7 +1263,7 @@ export class Commentary {
       if (e.type === 'pit_in') {
         buf.splice(k--, 1);
         this.info.get(c).trouble = this.raceT;
-        this._say(c.player ? 'pit_in_you' : 'pit_in', { pri: c.player ? 6 : this._pos(c) <= 3 ? 6 : 4, ttl: 4, vars: { A: c } });
+        this._say(c.player ? 'pit_in_you' : 'pit_in', { pri: c.player ? 6 : this._pos(c) <= 3 ? 6 : 5, ttl: 8, vars: { A: c } });
       } else if (this.raceT - e.t > 1) {
         buf.splice(k--, 1);
         const secs = String(Math.round(e.secs || 0)), pos = `P${this._pos(c)}`;
