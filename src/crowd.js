@@ -87,6 +87,44 @@ function flagAtlas() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+// Home-made banners (2 x 4 atlas, full colour): bed sheets and painted boards with generic cheers, painted by
+// hand (slightly uneven letters), held up between two fans in the stands.
+const BANNERS = [
+  ['GO GO GO!', '#f4f1ea', '#d6281e', null], ['FLAT OUT', '#1d3f9a', '#ffffff', '#ffc72c'], ['VAMOS!', '#ffd21f', '#1b1b1b', null],
+  ['ALLEZ!', '#ffffff', '#1d3f9a', '#e8463c'], ['FULL SEND', '#111111', '#ff6a13', null], ['HOME RACE', '#0fb5a6', '#ffffff', null],
+  ['P1 OR BUST', '#f4f1ea', '#222222', '#d6336c'], ['LATE BRAKERS', '#d6336c', '#ffffff', null],
+];
+let BANNER_TEX = null;
+const BANNER_ARMS = { outer: [-0.56, 0.58, 2.1, 0.2], inner: [-0.4, 0.78, 2.04, -0.4] };   // az, ax, elbow, ay
+function bannerAtlas() {
+  if (BANNER_TEX) return BANNER_TEX;
+  const W = 256, H = 64, c = canvas(W * 2, H * 4), g = c.getContext('2d');
+  BANNERS.forEach(([text, bg, fg, stripe], k) => {
+    const ox = (k % 2) * W, oy = Math.floor(k / 2) * H;
+    g.save(); g.translate(ox, oy); g.beginPath(); g.rect(0, 0, W, H); g.clip();
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    if (stripe) { g.fillStyle = stripe; g.fillRect(0, 0, W, 7); g.fillRect(0, H - 7, W, 7); }
+    // fabric: faint creases and a darker hem
+    for (let i = 0; i < 5; i++) { g.fillStyle = `rgba(0,0,0,${0.03 + Math.random() * 0.04})`; g.fillRect(Math.random() * W, 0, 2 + Math.random() * 5, H); }
+    g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
+    // hand-painted letters: each one a little rotated, raised or lowered
+    g.fillStyle = fg; g.textBaseline = 'middle';
+    let size = 40; g.font = `900 ${size}px Impact, "Arial Black", sans-serif`;
+    while (g.measureText(text).width > W - 24 && size > 16) { size -= 2; g.font = `900 ${size}px Impact, "Arial Black", sans-serif`; }
+    let x = (W - g.measureText(text).width) / 2;
+    for (const ch of text) {
+      const w = g.measureText(ch).width;
+      g.save(); g.translate(x + w / 2, H / 2 + 2 + (Math.random() - 0.5) * 4); g.rotate((Math.random() - 0.5) * 0.12);
+      g.fillText(ch, -w / 2, 0); g.restore();
+      x += w;
+    }
+    g.restore();
+  });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  BANNER_TEX = t;
+  return t;
+}
+
 // ---- face atlas: 4 x 2 cells, each the whole head wrapped round a sphere (face at u = 0.75, local -z) ----
 // Cells: 0 man, 1 man with beard, 2 older man with stubble, 3 woman, 4 woman (lighter brows), 5 man in
 // sunglasses, 6 woman in sunglasses, 7 child. Colour texture plus a mask: white where the fan's skin tone
@@ -1021,6 +1059,42 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
       addPerson(tmp.clone(), yaw + rnd(-0.3, 0.3), { child: true });
     }
   }
+  // ---- banners (Medium/High): pairs of neighbours in the stands stand up and hold a home-made banner between
+  // them, just in front of their chests; both share one phase, so they jump together and the banner with them ----
+  const banners = [];
+  if (lvl !== 'low' && hasDoc()) {
+    const grid = new Map(), G = 2;
+    const gk = (x, z) => Math.floor(x / G) * 73856093 ^ Math.floor(z / G) * 19349663;
+    const ok = (p) => p.base.y > 0.5 && p.sy > 0.85 && p.o.pose !== 2 && p.o.pose !== 3 && p.o.umbrella > 1 && !p.used;
+    for (const p of people) if (ok(p)) { const k = gk(p.base.x, p.base.z); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); }
+    const side = new THREE.Vector3();
+    for (const a of people) {
+      if (!ok(a) || Math.random() > 0.045) continue;
+      side.set(1, 0, 0).applyAxisAngle(up, a.yaw);
+      let best = null, bd = 9;
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        for (const b of grid.get(gk(a.base.x + dx * G, a.base.z + dz * G)) || []) {
+          if (b === a || !ok(b) || Math.abs(b.base.y - a.base.y) > 0.15) continue;
+          off.subVectors(b.base, a.base);
+          const lat = Math.abs(off.dot(side)), dep = Math.abs(off.length() ** 2 - lat * lat) ** 0.5;
+          if (lat < 0.55 || lat > 1.6 || dep > 0.3) continue;
+          if (lat < bd) { bd = lat; best = b; }
+        }
+      }
+      if (!best) continue;
+      a.used = best.used = true;
+      // both hold it up in front at chest height: the hand toward the partner on the top edge, the other on the
+      // end (arm angles solved with handLocal for hands ~0.3 m in front, 1.5 m up)
+      const bRight = off.subVectors(best.base, a.base).dot(side) > 0;
+      for (const h of [a, best]) {
+        const innerR = h === a ? bRight : !bRight;
+        const I = BANNER_ARMS.inner, O = BANNER_ARMS.outer, R = innerR ? I : O, L = innerR ? O : I;
+        Object.assign(h.o, { seated: 0, pose: 4, armL: L[0], axL: L[1], ebL: L[2], ayL: L[3], armR: R[0], axR: R[1], ebR: R[2], ayR: R[3] });
+        h.head.seated = 0; h.o.phase = h.head.phase = a.o.phase;
+      }
+      banners.push({ a, b: best, kind: Math.floor(Math.random() * BANNERS.length) });
+    }
+  }
   const N = people.length;
 
   // ---- cells ----
@@ -1116,9 +1190,33 @@ export function buildCrowd(scene, spots, extraColors = [], opts = {}) {
   });
   ug.setAttribute('aThr', new THREE.InstancedBufferAttribute(umbThr, 1));
 
+  // banner cloth: sags in the middle, ripples in the wind, pulled taut when the holders jump
+  const bannerGeo = new THREE.PlaneGeometry(1, 1, 8, 1);
+  const bannerMesh = mkInst(bannerGeo, animated(new THREE.MeshStandardMaterial({ map: banners.length ? bannerAtlas() : null, side: THREE.DoubleSide, roughness: 0.92 }), uniforms,
+    `float bx = transformed.x * 2.0;
+     transformed.y -= (1.0 - bx * bx) * 0.12 * (1.0 - 0.6 * exc);
+     transformed.z += sin(transformed.x * 9.0 - uTime * 3.0 + ph) * 0.02 * (1.0 - bx * bx);`,
+  { decl: 'attribute float aKind;', vertAfter: '#ifdef USE_MAP\n vMapUv = (vMapUv + vec2(mod(aKind, 2.0), 3.0 - floor(aKind / 2.0))) * vec2(0.5, 0.25);\n#endif' }), banners.length);
+  const banPhase = new Float32Array(Math.max(1, banners.length)), banKind = new Float32Array(Math.max(1, banners.length));
+  banners.forEach((bn, j) => {
+    const { a, b } = bn;
+    p.copy(a.base).add(b.base).multiplyScalar(0.5);
+    off.subVectors(b.base, a.base);
+    const yaw = a.yaw + 0.5 * Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+    q.setFromAxisAngle(up, yaw);
+    const fwd = off.set(0, 0, -0.3).applyQuaternion(q);
+    p.add(fwd); p.y += 1.32 * Math.min(a.sy, b.sy);
+    q.setFromAxisAngle(up, yaw + Math.PI);          // the painted side faces the track
+    m4.compose(p, q, sv.set(a.base.distanceTo(b.base) + 0.45, 0.52, 1));
+    bannerMesh.setMatrixAt(j, m4); bannerMesh.setColorAt(j, col.setHex(0xffffff));
+    banPhase[j] = a.o.phase; banKind[j] = bn.kind;
+  });
+  bannerGeo.setAttribute('aKind', new THREE.InstancedBufferAttribute(banKind, 1));
+  bannerMesh.name = 'crowd-banners';
+
   const setPhase = (mesh, arr) => mesh.geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(arr, 1));
-  setPhase(poles, polePhase); setPhase(cloths, clothPhase); setPhase(umbMesh, umbPhase);
-  for (const m of [poles, cloths, umbMesh]) {
+  setPhase(poles, polePhase); setPhase(cloths, clothPhase); setPhase(umbMesh, umbPhase); setPhase(bannerMesh, banPhase);
+  for (const m of [poles, cloths, umbMesh, bannerMesh]) {
     if (!m.count) continue;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
     m.instanceMatrix.needsUpdate = true;
