@@ -996,7 +996,7 @@ export function buildCarMesh(livery) {
   const rainMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, map: lampMap, emissive: 0xff0d06, emissiveMap: lampMask, emissiveIntensity: 0, roughness: 0.3 });
   for (const s of [-1, 1]) add(rw, G.rainLight, rainMat, -2.655, 0.84, s * 0.5);
   // soft light glows (Medium / High, after dark, braking or in the rain): headlights, tail lamp, rain lights
-  const glow = makeGlow([[0.91, 0.455, 0.53, 1, 0, 0, 0.55], [0.91, 0.455, -0.53, 1, 0, 0, 0.55],
+  const glow = makeGlow([[0.91, 0.455, 0.53, 1, 0, 0, 0.34], [0.91, 0.455, -0.53, 1, 0, 0, 0.34],
     [-2.41, 0.42, 0, -1, 0, 0, 0.6], [-2.68, 0.84, 0.5, -1, 0, 0, 0.4], [-2.68, 0.84, -0.5, -1, 0, 0, 0.4]]);
   g.add(glow);
 
@@ -1359,7 +1359,7 @@ export function updateCarMesh(mesh, c) {
     const on = quality().level !== 'low' && (head > 0.02 || braking || RAIN.on || night > 0.05);
     gl.visible = on;
     if (on) {
-      const hk = head * 1.1;
+      const hk = head * 0.85;
       setGlow(gl, 0, hk, hk * 0.93, hk * 0.8); setGlow(gl, 1, hk, hk * 0.93, hk * 0.8);
       const tk = Math.max(tailG, rp * 0.55);
       setGlow(gl, 2, tk, tk * 0.07, tk * 0.03);

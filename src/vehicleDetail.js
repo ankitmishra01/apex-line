@@ -2,10 +2,9 @@
 // the steering-wheel display and the tyre wear shader. Everything here is original artwork drawn on canvas;
 // in Node (tests) the textures are null and only the scene graph is built.
 //
-//   lampMaterial()      one material for a vehicle's head and tail lamps. Its emissive map is a channel mask
-//                       (R tail LEDs, G headlight projectors, B daytime running strip) and userData.lamp
-//                       (Vector3: tail, head, drl) sets each channel's brightness, so head and tail lamps share
-//                       one draw call.
+//   lampMaterial()      one material for a vehicle's head and tail lamps: the lens glows in the atlas's own
+//                       colours, and userData.lamp (Vector3: tail, head projectors, head running strip) sets the
+//                       brightness of each part, so head and tail lamps share one draw call.
 //   lampUv(geo, part)   remaps a geometry's 0..1 uvs into the 'head' or 'tail' cell of the lamp atlas.
 //   makeGlow(spots)     soft additive light glows (one Points draw call per vehicle, Medium / High only), fading
 //                       as the lamp turns away from the camera. setGlow(points, i, r, g, b) sets one spot.
@@ -75,19 +74,21 @@ export function lampUv(geo, part) {
   return geo;
 }
 export function lampMaterial(env = null) {
-  const [map, mask] = lampTextures();
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map, emissive: 0xffffff, emissiveMap: mask, roughness: 0.12, metalness: 0.25 });
+  const [map] = lampTextures();
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map, emissive: 0xffffff, roughness: 0.12, metalness: 0.25 });
   const lamp = new THREE.Vector3(0.6, 0, 0.6);   // tail, head, drl
+  // the lens glows in its own colours: the atlas texel times the brightness of its part (tail cell, the head
+  // cell's running strip, or its projectors)
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uLamp = { value: lamp };
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uLamp;')
-      .replace('#include <emissivemap_fragment>', `#ifdef USE_EMISSIVEMAP
-        vec4 lmk = texture2D(emissiveMap, vEmissiveMapUv);
-        totalEmissiveRadiance = vec3(1.0, 0.07, 0.03) * lmk.r * uLamp.x + vec3(1.0, 0.93, 0.8) * lmk.g * uLamp.y
-          + vec3(0.86, 0.93, 1.0) * lmk.b * uLamp.z;
+      .replace('#include <emissivemap_fragment>', `#ifdef USE_MAP
+        vec3 ltx = texture2D(map, vMapUv).rgb;
+        float lk = vMapUv.x > 0.5 ? uLamp.x : (vMapUv.y > 0.78 && vMapUv.y < 0.93 ? uLamp.z : uLamp.y);
+        totalEmissiveRadiance = ltx * lk;
       #endif`);
   };
-  m.customProgramCacheKey = () => 'apexLamp';
+  m.customProgramCacheKey = () => 'apexLamp2';
   m.userData.lamp = lamp;
   if (env) env(m, 0.8);
   return m;
@@ -108,7 +109,7 @@ function glowMat() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vec3 n = normalize(normalMatrix * aDir);
         float f = clamp(dot(n, normalize(-mv.xyz)), 0.0, 1.0);
-        vC = color * (0.08 + 0.92 * f * f);
+        vC = color * (0.02 + 0.98 * f * f);
         gl_PointSize = min(aSize * projectionMatrix[1][1] * uH / max(0.3, -mv.z), 512.0);
         gl_Position = projectionMatrix * mv;
         gl_Position.z -= 0.0015 * gl_Position.w;   // sits just in front of its lens
