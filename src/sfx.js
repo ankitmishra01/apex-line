@@ -210,9 +210,12 @@ export class Sfx {
     const grip = !player.onGrass && surf !== 'gravel' && !down ? 1 : 0;
     const lock = clamp(player.lockup || 0);
     const wet = env.wet || 0;
-    const sq = squealGain(x) * smoothstep(4, 14, v) * grip * (1 - 0.6 * wet);
+    // FEEL: the fronts talk too: pushing wide (understeer, player.frontSlip = front slip / its peak) gives a
+    // lower, duller scrub than the rear's squeal, so you can hear which end is going
+    const xF = player.frontSlip || 0, us = 0.75 * squealGain(xF), rs = squealGain(x);
+    const sq = Math.max(rs, us) * smoothstep(4, 14, v) * grip * (1 - 0.6 * wet);
     const sqAmp = dbv(-16 + view.tyre) * sq;
-    const pitch = (950 + 220 * thr) * (1 - 0.15 * lock);
+    const pitch = (950 + 220 * thr) * (1 - 0.15 * lock) * (us > rs ? 0.68 : 1);
     set(this.sq1.frequency, pitch, 0.03); set(this.sq2.frequency, pitch * 1.037, 0.03); set(this.sq3.frequency, 2400 + 400 * clamp(x - 1.1), 0.05);
     set(this.sqN.gain, sqAmp * 0.9, 0.04); set(this.sqT.gain, sqAmp * 0.25, 0.04);
     set(this.sqH.gain, dbv(-26 + view.tyre) * smoothstep(1.1, 1.6, x) * grip * smoothstep(4, 14, v), 0.04);
@@ -234,7 +237,9 @@ export class Sfx {
     // ---- grass / gravel (stones: Poisson ~ v, hp 2 kHz; rumble lp 120) ----
     const offRoad = (player.onGrass || surf === 'gravel') && v > 1.5;
     set(this.surfLp.frequency, surf === 'gravel' ? 120 : 800, 0.05);
-    set(this.surfG.gain, offRoad ? dbv(surf === 'gravel' ? -10 : -16) * clamp(v / 40) : 0, 0.06);
+    // FEEL: two wheels off (player.edge 0..1) rumbles at up to half the full grass level
+    const edgeK = !offRoad && !down && v > 1.5 ? clamp(player.edge || 0) * 0.5 : 0;
+    set(this.surfG.gain, offRoad ? dbv(surf === 'gravel' ? -10 : -16) * clamp(v / 40) : edgeK ? dbv(-16) * clamp(v / 40) * edgeK : 0, 0.06);
     if (offRoad && surf === 'gravel' && on) {
       this.stoneAcc += Math.min(30, stoneRate(v)) * dt;
       while (this.stoneAcc >= 1) {

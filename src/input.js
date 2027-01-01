@@ -1,4 +1,5 @@
 // Keyboard + gamepad + touch. Digital steering is ramped so a tap is a gentle correction.
+import { KeyShaper, padSteer, padPedal } from './controls.js';
 const keys = new Set();
 const pressed = new Set();
 const hasDom = typeof document !== 'undefined';
@@ -113,21 +114,22 @@ if (hasDom) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) { keys.clear(); touch.clear(); } });
 }
 
-let steerRamp = 0;
+// Keys and touch pedals are on/off: src/controls.js shapes them the way a driver's hands and feet would
+// (speed-aware steering ramp, fast counter-steer, throttle squeezed on, a little brake given back while turning).
+const keyShaper = new KeyShaper();
+const _keys = { throttle: 0, brake: 0, steer: 0 };
 
-export function readInput(dt) {
+// sp: the player's speed in m/s (the keyboard steering gets gentler at speed); optional.
+export function readInput(dt, sp = 0) {
   const any = (...c) => c.some((k) => keys.has(k));
-  let throttle = any('ArrowUp', 'KeyW') ? 1 : 0;
-  let brake = any('ArrowDown', 'KeyS', 'Space') ? 1 : 0;
-  let target = (any('ArrowRight', 'KeyD') ? 1 : 0) - (any('ArrowLeft', 'KeyA') ? 1 : 0);
-  const rate = target === 0 ? 6 : 3.2;
-  steerRamp += Math.max(-rate * dt, Math.min(rate * dt, target - steerRamp));
-  let steer = steerRamp;
+  _keys.throttle = any('ArrowUp', 'KeyW') || (touch.ids.size && holdOf('throttle')) ? 1 : 0;
+  _keys.brake = any('ArrowDown', 'KeyS', 'Space') || (touch.ids.size && holdOf('brake')) ? 1 : 0;
+  _keys.steer = (any('ArrowRight', 'KeyD') ? 1 : 0) - (any('ArrowLeft', 'KeyA') ? 1 : 0);
+  const k = keyShaper.step(_keys, dt, sp);
+  let throttle = k.throttle, brake = k.brake, steer = k.steer;
   let fire = any('KeyF', 'KeyE', 'ControlLeft', 'ControlRight') ? 1 : 0;
 
   if (touch.ids.size) {
-    if (holdOf('throttle')) throttle = 1;
-    if (holdOf('brake')) brake = 1;
     if (holdOf('fire')) fire = 1;
     if (holdOf('steer')) steer = touch.steer;
   }
@@ -136,10 +138,12 @@ export function readInput(dt) {
   for (const p of pads) {
     if (!p) continue;
     const ax = p.axes[0] || 0;
-    if (Math.abs(ax) > 0.08) steer = ax;
+    const ps = padSteer(ax);   // dead zone rescaled, gentle centre (controls.js)
+    if (ps !== 0) steer = ps;
     const rt = p.buttons[7]?.value || 0, lt = p.buttons[6]?.value || 0;
-    if (rt > 0.05) throttle = Math.max(throttle, rt);
-    if (lt > 0.05) brake = Math.max(brake, lt);
+    const rp = padPedal(rt), lp = padPedal(lt);
+    if (rp > 0) throttle = Math.max(throttle, rp);
+    if (lp > 0) brake = Math.max(brake, lp);
     if (p.buttons[0]?.pressed) throttle = 1;
     if (p.buttons[1]?.pressed || p.buttons[2]?.pressed) brake = 1;
     if (p.buttons[5]?.pressed) fire = 1;
