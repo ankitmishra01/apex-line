@@ -14,12 +14,12 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 
 - **<!-- earth:num -->12<!-- /earth:num --> Earth circuits** on six continents, each with its own scenery, terrain and light. You race past an Alpine lake, a floodlit desert, a harbour street circuit, the Caribbean coast, a New England forest, the Australian outback, a Rajasthan palace ring, the Cape Town coast, a Norwegian fjord under the aurora, the Patagonian Andes, the East African savanna and an Aegean hill town.
 - **<!-- space:num -->6<!-- /space:num --> space circuits** on invented worlds, from 0.25 g on an ice moon to 1.2 g on a volcanic planet. Gravity changes grip, braking and airtime for every driver, and each world has its own sky and its own alien spectators. The championship stays on Earth.
-- **Three vehicle classes.** Single-seaters with downforce, slipstream and dirty air. Superbikes that lean up to about 57°, wheelie, stoppie and crash as a lowside or highside. 5,300 kg race trucks with a 160 km/h limiter, brake fade and body roll.
-- **A full field of 12**, made-up drivers and teams with their own numbers and liveries. You start from the back of a painted two-column grid.
+- **Four vehicle classes.** Single-seaters with downforce, slipstream and dirty air. Superbikes that lean up to about 57°, wheelie, stoppie and crash as a lowside or highside. 5,300 kg race trucks with a 160 km/h limiter, brake fade and body roll. 1.55 t V8 stock cars with a long bonnet, roll cage and big slipstream.
+- **A full field of 12**, made-up drivers and teams with their own numbers and liveries. **Qualifying:** set a solo flying lap to earn your grid slot (the rivals' times come from real reference laps), or start from the back or a random slot.
 - **Championship** across the circuits on Earth (full season or a short one of four races), with points, standings and a save that survives a reload.
 - **Ghost car** of your best lap on each circuit and vehicle, with a live gap shown on the HUD. **Time trial** if you'd rather drive alone.
-- **Replays like a TV broadcast.** A director cuts between 8 to 12 trackside cameras per circuit, a helicopter and an onboard view. After the race, the **podium** has confetti in the team colours.
-- **Live commentary** from two made-up commentators, a play-by-play caller and an analyst. They call passes, crashes, rain and the finish, as captions with an optional browser voice.
+- **Replays like a TV broadcast.** A director cuts between 8 to 12 trackside cameras per circuit, a helicopter and an onboard view. After the race the top three climb out on the **podium**: the winner jumps and lifts the trophy, second place shakes their head and then applauds, third celebrates, all with changing faces and close-up camera cuts.
+- **Live commentary** from two made-up commentators, a play-by-play caller and an analyst. They call passes and lead changes by corner name within about a second, crashes, rain and the finish, with real gaps of silence, as captions with an optional browser voice.
 - **Two modes.** Grand Prix is pure racing. Arcade adds seven items, twin guns, oil, mines and boost pads.
 - **Weather and night.** It can be dry, wet or changeable, with showers mid-race, a track that dries along the racing line, and rain curtains, lightning and rainbows. Floodlights light pools of track after dark, cars light the road, and wet asphalt shows light streaks.
 - **People.** Up to 2,400 fans: men, women and children of different builds and skin tones. They follow the cars with their heads, wave flags and stand up for the leader. Marshals in hi-vis carry flags and radios, photographers have long lenses, and every team has a pit crew in its own colours.
@@ -370,7 +370,7 @@ On every setting, water shows animated ripples and reflects the live sky (Fresne
 Add these to the address, for example `?circuit=cerro-viento&vehicle=truck&weather=wet`:
 
 - `?circuit=<id>`: <!-- circuits:ids -->`lakeside-park`, `dune-lights`, `marina-quay`, `palm-reef`, `maple-ridge`, `red-gum-downs`, `rani-bagh`, `cape-point`, `ravnfjord-ring`, `cerro-viento`, `nyika-plains`, `porto-lefko`, `ochre-mesa`, `rimefall`, `cinder-reach`, `prism-grove`, `meridian-station`, `driftstone`<!-- /circuits:ids -->
-- `?vehicle=car|bike|truck`, `?mode=arcade|gp|championship`, `?laps=1|3|5`
+- `?vehicle=car|bike|truck|stock`, `?grid=quali|back|random`, `?mode=arcade|gp|championship`, `?laps=1|3|5`
 - `?time=circuit|day|sunset|night`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather)
 - `?quality=low|medium|high`, `?cam=cockpit`
 - `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`
