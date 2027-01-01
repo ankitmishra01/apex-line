@@ -1,8 +1,9 @@
 // Driving aids for the player only: a racing line on the road coloured by the speed you need, corner coaching
 // (brake point chevrons, apex dot, a compact HUD hint), overtake / slipstream cues and an Arcade "Fire now" tip.
 // Levels: 'full' (Easy), 'light' (Medium, time trial), 'off' (Hard). Nothing here touches the computer drivers
-// or the physics; the only thing that can change the car is assistInput() (Full: a little brake when you
-// arrive far too fast), which main.js applies to the player's own keys and pad only.
+// or the physics; the only thing that can change the car is assistInput() (traction control on Light; on Full
+// also ABS, a stability aid and a little brake when you arrive far too fast), which main.js applies to the
+// player's own keys and pad only.
 //
 //   const a = createAssist(scene, T, { hud });   // hud: an element for the hint (optional: none in Node)
 //   a.setLevel('full'); a.update(player, cars, dt, { active, arcade, raceT, touch }); a.clear();
@@ -102,7 +103,7 @@ export function createAssist(scene, T, opts = {}) {
   let level = 'off', group = null, ribbon = null, chev = null, board = null, apex = null, pos = null, col = null;
   const st = {
     level: 'off', colour: 0, colourName: 'green', brakeIn: null, brakeLen: null, target: null, turn: 0,
-    overtake: null, fire: false, hint: null, brakeHelp: 0,
+    overtake: null, fire: false, hint: null, brakeHelp: 0, tc: 0, abs: 0, esc: 0,
   };
   // hint debounce: the shown hint stays at least MIN_SHOW s; a new one must be wanted for SWITCH_T s first
   // keys are numbers (kind * 1e5 + corner index) so the per-frame path allocates nothing; text is rebuilt only on change
@@ -443,18 +444,40 @@ export function createAssist(scene, T, opts = {}) {
     return false;
   }
 
-  // Full only: blend in a little brake when the player arrives far too fast at a braking zone (never the AI:
-  // main.js calls this only for the player's own input). Returns a reused object.
+  // DRIVING AIDS on the player's own inputs (never the AI: main.js calls this only for the player's keys and pad).
+  //   Light (Medium): traction control: past ~1.35x the rear's peak slip with the power on, the throttle is cut in
+  //                   proportion (a slide still happens, it just doesn't become a spin)
+  //   Full (Easy):    earlier traction control, ABS (the pedal is held just under the lock-up point while the wheel
+  //                   is turned, so the car still steers), a stability aid (eases the brake when the rear steps out
+  //                   under braking), and the brake help: a little brake when you arrive far too fast
+  // Returns `human` untouched when nothing intervenes, else a reused object (st.tc / abs / esc / brakeHelp: what did).
   function assistInput(c, human) {
     inp.throttle = human.throttle; inp.brake = human.brake; inp.steer = human.steer; inp.fire = human.fire;
-    st.brakeHelp = 0;
-    if (level !== 'full' || !c || c.onGrass || (c.fallen || 0) > 0 || c.v < 15) return human;
-    const S = c.spec || P, VM = profileFor(T, S), vk = VM[c.idx | 0] * MARGIN;
-    const over = c.v - vk;
-    if (over < 4 || vk >= S.VTOP * 0.95) return human;
+    st.brakeHelp = 0; st.tc = 0; st.abs = 0; st.esc = 0;
+    if (level === 'off' || !c || (c.fallen || 0) > 0) return human;
+    const S = c.spec || P, full = level === 'full', v = c.v || 0;
+    let changed = false;
+    // traction control
+    const slide = Math.abs(c.slipAngle || 0) / (S.ALPHA_PEAK_R || 0.07), tcAt = full ? 1.0 : 1.35;
+    if (human.throttle > 0 && v > 3 && slide > tcAt) {
+      inp.throttle = human.throttle * clamp(1 - (slide - tcAt) * 1.6, 0.15, 1);
+      st.tc = 1 - inp.throttle / human.throttle; changed = true;
+    }
+    if (!full) return changed ? inp : human;
+    if (human.brake > 0 && v > 5) {
+      // ABS: physics locks the fronts once brake x (0.55 + 4 |wheel angle|) passes 0.85
+      const maxB = 0.84 / (0.55 + Math.min(1.2, Math.abs(c.steer || 0) * 4));
+      if (inp.brake > maxB) { st.abs = inp.brake - maxB; inp.brake = maxB; changed = true; }
+      // stability: the rear stepping out under braking: give some pedal back
+      if (slide > 1.1) { const k = clamp(1 - (slide - 1.1) * 1.2, 0.4, 1); st.esc = 1 - k; inp.brake *= k; changed = true; }
+    }
+    if (c.onGrass || v < 15) return changed ? inp : human;
+    const VM = profileFor(T, S), vk = VM[c.idx | 0] * MARGIN;
+    const over = v - vk;
+    if (over < 4 || vk >= S.VTOP * 0.95) return changed ? inp : human;
     const help = clamp((over - 4) / 16, 0, 0.35);   // at most a third of the pedal
-    if (help <= human.brake) return human;
-    inp.brake = help; inp.throttle = Math.min(human.throttle, 0.3);
+    if (help <= inp.brake) return changed ? inp : human;
+    inp.brake = help; inp.throttle = Math.min(inp.throttle, 0.3);
     st.brakeHelp = help;
     return inp;
   }
@@ -462,6 +485,6 @@ export function createAssist(scene, T, opts = {}) {
   const info = () => ({ level, colour: st.colourName, brakeIn: st.brakeIn, brakeLen: st.brakeLen, target: st.target, turn: st.turn,
     overtake: st.overtake && { kind: st.overtake.kind, side: st.overtake.side, text: st.overtake.text }, fire: st.fire,
     hint: st.hint && st.hint.text, visible: !!group?.visible, objects: group ? group.children.length : 0,
-    chevrons: !!chev?.visible, board: !!board?.visible, apex: !!apex?.visible, segments: ribbon ? ribbon.geometry.drawRange.count / 6 : 0, brakeHelp: st.brakeHelp });
+    chevrons: !!chev?.visible, board: !!board?.visible, apex: !!apex?.visible, segments: ribbon ? ribbon.geometry.drawRange.count / 6 : 0, brakeHelp: st.brakeHelp, tc: st.tc, abs: st.abs, esc: st.esc });
   return { setLevel, get level() { return level; }, update, hide, clear, assistInput, info, state: st };
 }

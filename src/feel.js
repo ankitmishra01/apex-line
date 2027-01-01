@@ -245,9 +245,11 @@ export class Feel {
     }
     return band;
   }
-  // continuous floors: kerb 0.05-0.1, gravel 0.15-0.25 (and their rumble)
-  surface(kerb, gravel, speed, dt) {
-    this.trauma.floor = speed > 8 ? (gravel ? 0.2 : kerb ? 0.07 : 0) : 0;
+  // continuous floors: kerb 0.05-0.1 (harder the faster you hit it), gravel 0.15-0.25 (and their rumble);
+  // rough 0..1: grass or two wheels off the road (physics c.edge), a lighter bumpy floor up to 0.12
+  surface(kerb, gravel, speed, dt, rough = 0) {
+    const kf = 0.05 + 0.05 * clamp((speed - 8) / 50, 0, 1);
+    this.trauma.floor = speed > 8 ? (gravel ? 0.2 : kerb ? kf : 0.12 * clamp(rough, 0, 1)) : 0;
     if (!this.rumbleOn || !(kerb || gravel) || speed < 8) return;
     this._surfT -= dt;
     if (this._surfT > 0 || !this.padActive()) return;

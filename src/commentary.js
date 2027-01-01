@@ -1525,7 +1525,8 @@ export class CommentaryUI {
   55% { transform: translateX(calc(-50% + 4px)); } 100% { transform: translateX(-50%) translateY(-4px); } }
 @keyframes cmtPulse { 50% { box-shadow: 0 0 18px rgba(255,178,31,.6); } }
 @media (prefers-reduced-motion: reduce) { #cmt.h3.on, #cmt.m-tension.h3 .txt { animation: none; } }
-@media (max-width: 600px) { #cmt { bottom: 120px; } #cmt .txt { font-size: 15px; } #cmt.h3 .txt { font-size: 17px; } }`;
+@media (max-width: 600px) { #cmt { bottom: 120px; } #cmt .txt { font-size: 15px; } #cmt.h3 .txt { font-size: 17px; } }
+@media (max-width: 900px), (max-height: 500px) { body:has(#results:not(.hidden)) #cmt { top: 8px; bottom: auto; width: min(520px, 60vw); left: 4vw; transform: none; } body:has(#results:not(.hidden)) #cmt .prev { display: none; } }`;
       document.head.appendChild(st);
     }
     this.el = document.getElementById('cmt');

@@ -27,6 +27,7 @@ import { setPartLostHook, PART_NAMES as MESH_PARTS } from './carMesh.js';   // F
 import { Feel, feelMode, readImpact, crashCamSpot, diagramSvg, partKey, partStyle, DIAGRAM_PARTS } from './feel.js';   // FEEL
 import { Engine, gearAndRpm } from './audio.js';
 import { Sfx } from './sfx.js';   // AUDIO HOOK
+import { CamRig } from './camrig.js';   // DRIVING CAMERA: chase / cockpit rig (see updateCamera)
 // ---- replay + podium (see the "REPLAY + PODIUM" block further down) ----
 import { ReplayRecorder, ReplayPlayer, makeProxies } from './replay.js';
 import { createPodium } from './podium.js';
@@ -38,6 +39,8 @@ import { seedTyres, tyreState, wheelLabel, emitTyreFx, withTyres, tyreClass, for
 import { createPits, pitAdvice, pitIssue, inPits } from './pits.js';   // PITS: pit stops for repairs (see the PITS block)
 import { touchActive } from './input.js';
 import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
+import { controlsHtml } from './ui/help.js';   // UI: controls help (pause screen, first-race coach card)
+import { LapTiming, neighbours, signed } from './ui/timing.js';   // UI: sectors, lap delta, gaps either side
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
@@ -126,7 +129,8 @@ let recordBase = recordKey0;
 const recordKeyFor = (kind = vehicleKind(el.vehicleSel?.value)) => (kind === 'car' ? recordBase : `${recordBase}-${kind}`);
 const showRecord = () => {
   const r = +localStorage.getItem(recordKeyFor());
-  el.recordLine.textContent = r ? `Your best lap: ${fmt(r)}` : 'No lap record yet';
+  const v = { car: 'in a single-seater', bike: 'on a superbike', truck: 'in a race truck' }[vehicleKind(el.vehicleSel?.value)];
+  el.recordLine.textContent = r ? `Your best lap here ${v}: ${fmt(r)}` : `No lap record here ${v} yet`;
 };
 showRecord();
 
@@ -225,7 +229,7 @@ function feed(html, mine) {
   const d = document.createElement('div');
   d.innerHTML = html; if (mine) d.className = 'mine';
   el.feed.prepend(d);
-  while (el.feed.children.length > 5) el.feed.lastChild.remove();
+  while (el.feed.children.length > 3) el.feed.lastChild.remove();   // UI: three lines at most, clear of the racing line
   setTimeout(() => d.remove(), 5000);
 }
 function applyTime(dt) {
@@ -331,6 +335,8 @@ function startCountdown() {
   el.menu.classList.add('hidden'); el.results.classList.add('hidden');
   el.hud.classList.remove('hidden'); el.lightsBox.classList.remove('hidden');
   el.msg.textContent = '';
+  coachStart();   // UI: first race only
+  recordBefore = +localStorage.getItem(recordKeyFor()) || NaN;   // UI: to flag a new lap record on the results card
   engine.start();
   // commentary hook: new race for the booth
   cmtUI.stop();
@@ -355,6 +361,7 @@ function updateLaps(c) {
       }
     }
     if (c.player) ghostLap(c);   // ghost: save the lap if it is the best, start recording the next
+    if (c.player && lapTiming) { if (c.laps >= 1) lapTiming.endLap(raceT, c.lastLap); if (c.laps < totalLaps) lapTiming.startLap(raceT); }   // UI: splits
     c.lapStart = raceT;
     if (arcade && c.laps >= 1 && (c.damage || c.wingDamage)) {   // Arcade: quick fix each lap
       c.damage = (c.damage || 0) * 0.5; c.wingDamage = 0; c.wingGone = false;
@@ -382,6 +389,7 @@ function update(dt) {
       state = 'race'; raceT = 0;
       cars.forEach((c) => (c.lapStart = 0));
       flash('GO!', 1);
+      coachEnd();   // UI
       setTimeout(() => el.lightsBox.classList.add('hidden'), 900);
     }
     cmtTick(dt);   // commentary hook (intro only; quiet while the lights come on)
@@ -395,7 +403,7 @@ function update(dt) {
     if (ev === 'rain') flash(weather.words.start, 2.4);
     else if (ev === 'clearing') flash(weather.words.clear, 2.2);
   }
-  const human = readInput(dt);
+  const human = readInput(dt, player ? Math.abs(player.v) : 0);   // DRIVING: speed for the keyboard steering ramp
   for (const c of cars) {
     pits.update(c, dt, raceT, { racing: state === 'race', autoPlayer: c.player && touchActive(), aiPlayer: c.player && AUTO });   // PITS
     let inp;
@@ -456,63 +464,70 @@ function showResults() {
   const order = [...cars].sort((a, b) => progress(b) - progress(a));
   const winner = finishOrder[0];
   const stopsCol = pits.enabled;   // PITS: pit stops per driver
+  const fastest = cars.reduce((b, c) => (isFinite(c.best) && (!b || c.best < b.best) ? c : b), null);   // UI: fastest lap tag
   el.resultsBody.innerHTML = `<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Best lap</td>${stopsCol ? '<td>Stops</td>' : ''}${arcade ? '<td>Hits</td>' : ''}</tr>` + order.map((c, k) => {
     let gap;
     if (c.finished) gap = c === winner ? fmt(c.finishTime) : `+${(c.finishTime - winner.finishTime).toFixed(3)}s`;
     else gap = `on lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}`;
-    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}</td>${stopsCol ? `<td>${c.pit?.stops || 0}</td>` : ''}${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
+    return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td><span class="dot" style="background:#${c.livery.main.toString(16).padStart(6, '0')}"></span>${c.name}</td><td>${gap}</td><td>${fmt(c.best)}${c === fastest ? '<span class="fl" title="Fastest lap of the race">FASTEST</span>' : ''}</td>${stopsCol ? `<td>${c.pit?.stops || 0}</td>` : ''}${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;
   }).join('');
+  resultsSummary(order, winner);   // UI: your result, big, above the table
   champResults(order);
   el.results.classList.remove('hidden');
   showRecord();
   podiumStart(order);   // REPLAY + PODIUM: podium scene; the results card slides in over it
 }
+// UI: the player's own result on top of the results card, and keyboard focus on the main action
+let recordBefore = NaN;   // your stored best lap when the race started (to flag a new record)
+function resultsSummary(order, winner) {
+  const box = $('res-sum'), c = player; if (!box || !c) return;
+  const pos = order.indexOf(c) + 1, solo = cars.length === 1;
+  $('res-where').textContent = `${circuit.name} · ${totalLaps} lap${totalLaps > 1 ? 's' : ''}${solo ? ' · time trial' : ''}`;
+  $('res-h').textContent = solo ? 'Time trial' : pos === 1 ? 'You win!' : 'Results';
+  const gap = !c.finished ? 'Did not finish' : c === winner ? fmt(c.finishTime) : `+${(c.finishTime - winner.finishTime).toFixed(3)}`;
+  const rec = isFinite(c.best) && (!(recordBefore > 0) || c.best < recordBefore - 1e-6);
+  box.innerHTML = (solo ? '' : `<div class="pos"><span>Position</span><b>P${pos}</b></div><div><span>${c === winner ? 'Race time' : 'To the winner'}</span><b>${gap}</b></div>`) +
+    `<div><span>Your best lap</span><b>${fmt(c.best)}</b>${rec ? '<span class="rec">NEW RECORD</span>' : ''}</div>`;
+  const main = [$('champ-next'), $('again')].find((b) => b && !b.classList.contains('hidden'));
+  setTimeout(() => { if (state === 'done' && !el.results.classList.contains('hidden')) main?.focus({ preventScroll: true }); }, 60);
+}
 
 // ---------- camera + HUD ----------
-const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+// DRIVING CAMERA (src/camrig.js): chase cam on springs (yaw lag, slides show the flank, range breathes with
+// acceleration, looks into the corner), cockpit head moving with g, FOV with speed, a fine road buzz. Reduced motion
+// (prefers-reduced-motion or the Camera shake menu at Reduced / Off) shrinks all of it and drops the buzz.
+const camRig = new CamRig(), _eye = new THREE.Vector3();
 let camInit = false;
 function updateCamera(dt) {
   if (camMode === 'free' && freeCam) { camera.position.set(...freeCam.pos); camera.lookAt(...freeCam.at); camera.fov = freeCam.fov || 50; camera.updateProjectionMatrix(); return; }
   const c = player; if (!c) return;
-  if (feelCameraOverride()) { feelCamera(c, 'chase', dt); camera.updateProjectionMatrix(); return; }   // FEEL: slow-mo crash cam
-  const hx = Math.cos(c.h), fz = Math.sin(c.h);
-  const sp = Math.max(0, c.v);
+  if (feelCameraOverride()) { feelCamera(c, 'chase', dt); camera.updateProjectionMatrix(); camInit = false; return; }   // FEEL: slow-mo crash cam
   const bikeUd = c.kind === 'bike' ? meshes[cars.indexOf(c)]?.userData : null;
   const truck = c.kind === 'truck';
+  if (!camInit) camRig.reset();
+  camInit = true;
+  const calm = reducedMotion || feel.mode === 'calm' ? 0.35 : feel.mode === 'off' ? 0.5 : 1;
+  let eye = null;
+  if (camMode === 'cockpit' && truck) eye = truckEye(meshes[cars.indexOf(c)], _eye);
+  else if (camMode === 'cockpit' && bikeUd) eye = bikeUd.eyeValid ? bikeUd.eye : null;
+  const rig = camRig.update(c, { mode: camMode === 'cockpit' && (!bikeUd || eye) ? 'cockpit' : 'chase', calm, eye, buzz: feel.mode !== 'off' });
+  camera.position.set(rig.pos.x, rig.pos.y, rig.pos.z);
+  camera.lookAt(rig.look.x, rig.look.y, rig.look.z);
+  camera.fov = rig.fov;
   if (camMode === 'cockpit' && truck) {
-    // TRUCK: from the driver's seat, rolling and pitching with the cab
-    const m = meshes[cars.indexOf(c)];
-    truckEye(m, camera.position);
-    const cab = m.userData.cab, kick = c.kick || {};   // the cab's lagged attitude + impact kick (if any)
-    camera.lookAt(c.x + hx * 40, camera.position.y - 1.2 + (cab.p + (kick.pitch || 0)) * 40, c.z + fz * 40);
+    // TRUCK: from the driver's seat, rolling and pitching with the cab (its lagged attitude + impact kick, if any)
+    const cab = meshes[cars.indexOf(c)].userData.cab, kick = c.kick || {};
+    camera.rotateX(cab.p + (kick.pitch || 0));
     camera.rotateZ(-(cab.r + (kick.roll || 0)));
     if (kick.head) camera.rotateX(-kick.head);
-    camera.fov = 66 + sp * 0.08;
-  } else if (camMode === 'cockpit' && bikeUd) {
-    if (bikeUd.eyeValid) camera.position.copy(bikeUd.eye);
-    else camera.position.set(c.x - hx * 6, 2.5, c.z - fz * 6);
-    camera.lookAt(c.x + hx * 30, 0.8, c.z + fz * 30);
+  } else if (camMode === 'cockpit' && bikeUd && eye) {
     camera.rotateZ(-(bikeUd.camLean || 0) * 0.7);
-    camera.fov = 62 + sp * 0.06;
-  } else if (camMode === 'cockpit') {
-    camera.position.set(c.x - hx * 0.15, 0.92, c.z - fz * 0.15);
-    camera.lookAt(c.x + hx * 30, 0.75, c.z + fz * 30);
-    camera.fov = 58 + sp * 0.06;
-  } else {
-    const back = bikeUd ? 5.5 : truck ? 11.5 : 7, up = bikeUd ? 2.0 : truck ? 4.6 : 2.2;   // TRUCK: higher, further back
-    const want = new THREE.Vector3(c.x - hx * back, up, c.z - fz * back);
-    const look = new THREE.Vector3(c.x + hx * (truck ? 9 : 6), truck ? 2.0 : 1.0, c.z + fz * (truck ? 9 : 6));
-    const k = camInit ? 1 - Math.exp(-dt * 9) : 1;
-    camPos.lerp(want, k); camLook.lerp(look, camInit ? 1 - Math.exp(-dt * 14) : 1);
-    camInit = true;
-    camera.position.copy(camPos);
-    camera.lookAt(camLook);
-    camera.fov = 62 + sp * (truck ? 0.2 : 0.17);
-  }
+  } else if (rig.roll) camera.rotateZ(-rig.roll);
   feelCamera(c, camMode === 'cockpit' ? (bikeUd ? 'bikeCockpit' : 'cockpit') : 'chase', dt);   // FEEL: FOV punch + trauma shake (kerb/gravel floors)
   camera.updateProjectionMatrix();
 }
 
+const tItemBtn = $('t-item');
 function updateHud() {
   if (el.wx) {
     const lbl = weather.rain > 0.12 ? weather.words.now : weather.label();
@@ -530,12 +545,20 @@ function updateHud() {
   const g = gearAndRpm(c.v, c.kind);
   el.gear.textContent = c.v < -0.3 ? 'R' : g.gear;
   updateRevs(c, g);
-  if (performance.now() > towerHudT) { towerHudT = performance.now() + 200; updateTower(order); }
+  if (performance.now() > towerHudT) { towerHudT = performance.now() + 200; updateTower(order); relHud(order); }
+  splitHud();   // UI: sector / lap splits
   const it = arcade && c.item && Arcade.ITEMS[c.item];
-  el.item.innerHTML = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : '<span class="ic">·</span>No item<small>drive through a drone</small>') : '';
+  const itemHtml = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : `<span class="ic">·</span>No item${c.laps < 1 ? '<small>drive through a drone</small>' : ''}`) : '';
+  if (itemHtml !== el.item._h) { el.item._h = itemHtml; el.item.innerHTML = itemHtml; el.item.classList.toggle('none', !it); }   // UI: rebuilt only on change
   el.item.style.borderColor = it ? it.color : '';
+  if (arcade && tItemBtn) {   // UI: on touch the ITEM button shows what you hold
+    const h = it ? `<span class="ic">${it.icon}${c.itemCount > 1 ? `<small>×${c.itemCount}</small>` : ''}</span>` : 'ITEM';
+    if (h !== tItemBtn._h) { tItemBtn._h = h; tItemBtn.innerHTML = h; tItemBtn.style.borderColor = it ? it.color : ''; tItemBtn.style.opacity = it ? '' : '.55'; }
+  }
   el.item.classList.toggle('hidden', !arcade);
   el.hud.classList.toggle('arcade', !!arcade);   // touch Fire and Item buttons show only in Arcade
+  const keysOff = state === 'race' && raceT > 15;   // UI: the key hint line fades once the race is under way
+  if (keysOff !== el.hud.classList.contains('keys-off')) el.hud.classList.toggle('keys-off', keysOff);
   el.ammo.classList.toggle('hidden', !arcade);
   if (arcade) {
     const n = c.ammo ?? Arcade.GUN.ammo, max = Arcade.GUN.ammo;
@@ -547,6 +570,7 @@ function updateHud() {
   const dmg = Math.round((c.damage || 0) * 100);
   el.damage.textContent = dmg ? `Damage ${dmg}%${(c.wingDamage || 0) >= 0.9 ? ' · no front wing' : ''}` : '';
   el.damage.classList.toggle('bad', dmg >= 40);
+  uiTick(c, order);   // UI: places gained / lost, wrong way
   feelHud(c);   // FEEL: damage diagram
   tyreHud(c);   // TYRES: tyre marks on the same diagram
   pitHud(c);    // PITS: limiter, service panel, Box suggestion
@@ -743,7 +767,7 @@ function feelCameraOverride() {
 }
 function feelCamera(c, view, dt) {
   camera.fov = feel.fov(camera.fov);
-  feel.surface(!!c.kerb, !!c.inGravel, Math.abs(c.v || 0), dt);
+  feel.surface(!!c.kerb, !!c.inGravel, Math.abs(c.v || 0), dt, c.onGrass ? 1 : c.edge || 0);   // DRIVING: grass / two wheels off shake a little
   feel.applyCamera(camera, view);
 }
 // Replay: cut to the crash spot for ~1 s when the replay passes a Big crash (no time change; controls untouched)
@@ -847,9 +871,10 @@ function tyreHud(c) {
 const SPLITS = 48;
 const splitFirst = new Map();
 let towerHudT = 0;
-function hudReset() { splitFirst.clear(); towerHudT = 0; towerHtml = ''; }
+function hudReset() { splitFirst.clear(); towerHudT = 0; towerHtml = ''; lapTiming = new LapTiming(T.L); splitUi.until = 0; splitUi.el?.classList.add('hidden'); relUi.key = ''; }
 function hudSplit(c) {
   if (state !== 'race' && state !== 'done') return;
+  if (c === player && lapTiming && !c.finished) lapTiming.update(c.s, raceT);   // UI: sector lines
   const k = c.laps * SPLITS + Math.floor((c.s / T.L) * SPLITS);
   if (k === c._splitK) return;
   c._splitK = k;
@@ -886,11 +911,57 @@ function updateTower(order) {
     else if (k === 0) g = state === 'race' || state === 'done' ? 'Leader' : '';
     else {
       const down = Math.floor((progress(lead) - progress(c)) / T.L);
-      g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : c._gap != null && state !== 'countdown' ? `+${c._gap.toFixed(1)}` : '';
+      g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : c._gap != null && state !== 'countdown' && c.laps >= 0 ? `+${c._gap.toFixed(1)}` : '';   // UI: no gap until over the line (grid order)
     }
     html += `<li class="${c.player ? 'me' : ''}${k === 0 ? ' lead' : ''}${c.finished ? ' fin' : ''}"><span class="p">${k + 1}</span><span class="c" style="background:${hex(c.livery.main)}"></span><span class="n">${shortName(c)}</span><span class="g">${g}</span></li>`;
   }
   if (html !== towerHtml) { towerHtml = html; towerEl.innerHTML = html; }   // rebuild only when order or gaps change
+}
+// Sector / lap splits: a small banner under the timing box for a few seconds at each sector line
+let lapTiming = null;
+const splitUi = { el: $('split'), until: 0 };
+const fmtSplit = (t) => (t < 60 ? t.toFixed(3) : fmt(t));
+function splitHud() {
+  if (!lapTiming || !splitUi.el) return;
+  const evs = lapTiming.take();
+  const now = performance.now();
+  if (evs.length) {
+    const e = evs.find((x) => x.type === 'lap') || evs[evs.length - 1];   // the lap beats its own last sector
+    const pb = e.grade === 'pb', lap = e.type === 'lap';
+    const tag = lap ? `Lap ${Math.max(1, player.laps)}` : `S${e.sector + 1}`;
+    const d = isFinite(e.delta) ? signed(e.delta, lap ? 3 : 2) : pb ? 'PB' : '';
+    splitUi.el.className = `${e.grade}${lap ? ' lap' : ''}`;
+    splitUi.el.innerHTML = `<b>${tag}${pb && d !== 'PB' ? ' · PB' : ''}</b><span class="t">${fmtSplit(e.time)}</span><span class="d">${d}</span>`;
+    splitUi.el.setAttribute('aria-label', `${tag} ${fmtSplit(e.time)}${pb ? ', personal best' : ''}${d && d !== 'PB' ? `, ${d} to your best lap` : ''}`);
+    splitUi.until = now + (lap ? 5000 : 3200);
+  } else if (splitUi.until && now > splitUi.until) { splitUi.until = 0; splitUi.el.classList.add('hidden'); }
+}
+// Gaps to the cars directly ahead and behind (interval timing from hudSplit)
+const relUi = { box: $('rel'), a: $('rel-a'), b: $('rel-b'), key: '' };
+function relHud(order) {
+  if (!relUi.box) return;
+  const live = (state === 'race' || state === 'done') && player && !player.finished && player.laps >= 0 && order.length > 1 && raceT > 2;
+  const nb = live ? neighbours(order, player, (c) => (c._gap == null || c.laps < 0 ? NaN : c._gap)) : null;
+  const row = (r, x) => {
+    if (!x) return 'h';
+    const lapped = Math.abs(progress(x.car) - progress(player)) > T.L;
+    const g = lapped ? 'lap' : isFinite(x.gap) ? x.gap.toFixed(1) : '';
+    return `${x.car.name}|${g}|${!lapped && x.gap < 1 ? 1 : 0}`;
+  };
+  const key = nb ? row('a', nb.ahead) + '/' + row('b', nb.behind) : '';
+  if (key === relUi.key) return;
+  relUi.key = key;
+  relUi.box.classList.toggle('hidden', !nb);
+  if (!nb) return;
+  for (const [elr, x] of [[relUi.a, nb.ahead], [relUi.b, nb.behind]]) {
+    elr.classList.toggle('hidden', !x);
+    if (!x) continue;
+    const lapped = Math.abs(progress(x.car) - progress(player)) > T.L;
+    elr.classList.toggle('close', !lapped && x.gap < 1);
+    elr.querySelector('.c').style.background = hex(x.car.livery.main);
+    elr.querySelector('.n').textContent = shortName(x.car);
+    elr.querySelector('.g').textContent = lapped ? '1 lap' : isFinite(x.gap) ? x.gap.toFixed(1) : '';
+  }
 }
 function updateRevs(c, g) {
   const f = Math.max(0, Math.min(1, (g.rpm - 4500) / 7500));
@@ -990,6 +1061,7 @@ function menuPreviewTick(dt) {
   }
 }
 addEventListener('resize', () => { menuBase = null; });
+let stepCircuit = null;
 function setupMenuCards() {
   const sync = () => document.querySelectorAll('[data-for]').forEach((g) => {
     const sel = $(g.dataset.for);
@@ -1017,6 +1089,7 @@ function setupMenuCards() {
   const pick = (id) => { if (state !== 'menu' || id === el.circuitSel.value) return; el.circuitSel.value = id; el.circuitSel.dispatchEvent(new Event('change')); };
   thumbs.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(b.dataset.v); });
   const step = (d) => { const i = CIRCUITS.findIndex((c) => c.id === el.circuitSel.value); pick(CIRCUITS[(i + d + CIRCUITS.length) % CIRCUITS.length].id); };
+  stepCircuit = step;   // UI: ← → in the menu
   $('c-prev').addEventListener('click', () => step(-1));
   $('c-next').addEventListener('click', () => step(1));
   return sync;
@@ -1294,6 +1367,95 @@ cEl.cont?.addEventListener('click', startCountdown);
 cEl.fresh?.addEventListener('click', () => { champNew(); startCountdown(); });
 el.modeSel.addEventListener('change', champMenu);
 
+// ======================= UI: pause screen, first-race coach card =======================
+const isTouchUi = () => document.body.classList.contains('touch');
+function syncSoundBtn() {
+  const b = $('sound'); if (!b) return;
+  b.setAttribute('aria-pressed', String(!engine.muted));
+  b.textContent = engine.muted ? 'Sound: off' : 'Sound: on';
+}
+function setPaused(on) {
+  paused = !!on;
+  el.pause.classList.toggle('hidden', !paused);
+  cmtUI.pause(paused);
+  if (!paused) return;
+  const c = player;
+  if (c) {
+    const order = [...cars].sort((a, b) => progress(b) - progress(a));
+    $('pause-info').textContent = `${circuit.name} · lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))} of ${totalLaps} · P${order.indexOf(c) + 1} of ${cars.length}.`;
+  }
+  $('pause-keys').innerHTML = controlsHtml({ touch: isTouchUi(), arcade: !!arcade, full: true });
+  pauseSettings();
+  syncSoundBtn();
+  $('resume').focus({ preventScroll: true });
+}
+// Settings you may want mid-race, on the pause screen: each mirrors the menu's own select (same options, same
+// saving), so changing one here is exactly like changing it in the menu.
+const PAUSE_SETS = [['commentary', 'Commentary'], ['shake', 'Camera shake'], ['assist', 'Driving aids'], ['ghost', 'Ghost']];
+function pauseSettings() {
+  const box = $('pause-set'); if (!box) return;
+  if (!box.childElementCount) {
+    for (const [id, label] of PAUSE_SETS) {
+      const src = $(id); if (!src) continue;
+      const lab = document.createElement('label');
+      const sel = document.createElement('select');
+      sel.id = `p-${id}`; sel.innerHTML = src.innerHTML;
+      sel.addEventListener('change', () => { src.value = sel.value; src.dispatchEvent(new Event('change')); });
+      lab.append(label, sel); box.append(lab);
+    }
+  }
+  for (const [id] of PAUSE_SETS) { const src = $(id), sel = $(`p-${id}`); if (src && sel) sel.value = src.value; }
+}
+// The first race in this browser: a small "How to drive" card under the start lights, gone at the green light.
+// ?coach shows it every time (screenshots).
+const coach = { el: $('coach'), on: false, t: 0 };
+function coachStart() {
+  let seen = null; try { seen = localStorage.getItem('apex-line-coached'); } catch {}
+  if (!coach.el || AUTO || (seen && !params.has('coach'))) return;
+  $('coach-keys').innerHTML = controlsHtml({ touch: isTouchUi(), arcade: !!arcade });
+  coach.el.classList.remove('hidden', 'out');
+  coach.on = true;
+}
+function coachEnd(now) {
+  if (!coach.on) return;
+  coach.on = false;
+  try { localStorage.setItem('apex-line-coached', '1'); } catch {}
+  coach.el.classList.add('out');
+  clearTimeout(coach.t);
+  coach.t = setTimeout(() => coach.el.classList.add('hidden'), now ? 0 : 600);
+}
+// Places gained or lost (a short ▲2 / ▼1 tag by the position) and a Wrong way warning
+const uiT = { pos: 0, posT: 0, posd: $('posd'), wrong: $('wrong'), wrongT: 0, last: performance.now() };
+function uiTick(c, order) {
+  const now = performance.now(), dt = Math.min(0.1, (now - uiT.last) / 1000); uiT.last = now;
+  const pos = order.indexOf(c) + 1;
+  if (state !== 'race') uiT.pos = pos;
+  else if (pos !== uiT.pos) {
+    const d = uiT.pos ? uiT.pos - pos : 0; uiT.pos = pos;
+    if (d && uiT.posd && raceT > 3) { uiT.posd.textContent = `${d > 0 ? '▲' : '▼'}${Math.abs(d)}`; uiT.posd.className = d > 0 ? 'up' : 'down'; uiT.posT = now + 1800; }
+  }
+  if (uiT.posT && now > uiT.posT) { uiT.posT = 0; uiT.posd.className = ''; }
+  // wrong way: rolling forwards against the direction of the track for a second
+  const i = c.idx | 0, along = Math.cos(c.h) * T.tx[i] + Math.sin(c.h) * T.tz[i];
+  const bad = state === 'race' && !paused && !c.finished && !AUTO && !(c.fallen > 0) && !c.pit?.phase && c.v > 3 && along < -0.35;
+  uiT.wrongT = bad ? uiT.wrongT + dt : 0;
+  const show = uiT.wrongT > 1;
+  if (uiT.wrong && show === uiT.wrong.classList.contains('hidden')) uiT.wrong.classList.toggle('hidden', !show);
+}
+// Keyboard focus stays inside the pause and results dialogs (Tab wraps round)
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return;
+  const box = !el.pause.classList.contains('hidden') ? el.pause : state === 'done' && !el.results.classList.contains('hidden') ? el.results : null;
+  if (!box) return;
+  const f = [...box.querySelectorAll('button:not([disabled]):not(.hidden), select, [tabindex="0"]')].filter((b) => b.offsetParent);
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+});
+// Switching tab or app mid-race pauses the game
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'race' && !paused && !AUTO) setPaused(true); });
+// ======================= end UI =======================
+
 // ---------- keys, buttons ----------
 function handleKeys() {
   const p = takePressed();
@@ -1302,13 +1464,19 @@ function handleKeys() {
   // Enter starts a race, unless a button, slider or select has focus (Enter is then that control's own action)
   const ae = document.activeElement, onCtl = !!ae?.matches?.('button, select, summary, [role="slider"], input');
   if (p.has('Enter') && !onCtl && (state === 'menu' || state === 'done')) startCountdown();
+  // UI: ← → pick the circuit in the menu (not while a dropdown has focus); the focused thumbnail follows
+  if (state === 'menu' && !ae?.matches?.('select') && (p.has('ArrowLeft') || p.has('ArrowRight')) && !champOn()) {
+    stepCircuit?.(p.has('ArrowRight') ? 1 : -1);
+    if (ae?.closest?.('#c-thumbs')) document.querySelector(`#c-thumbs button[data-v="${el.circuitSel.value}"]`)?.focus();
+  }
   if ((p.has('KeyX') || p.has('ShiftLeft') || p.has('ShiftRight')) && state === 'race' && !paused && arcade && player && !player.finished) arcade.use(player);
   if (p.has('KeyC')) camMode = camMode === 'chase' ? 'cockpit' : 'chase';
   if (p.has('KeyM')) cmtUI.onMute(engine.toggleMute());
   if (p.has('KeyV')) flash(cmtUI.toggleCaptions() ? 'Commentary captions on' : 'Commentary captions off', 1.2);
   if (p.has('KeyP') || p.has('Escape')) {
-    if (state === 'race') { paused = !paused; el.pause.classList.toggle('hidden', !paused); cmtUI.pause(paused); }
+    if (state === 'race') setPaused(!paused);
   }
+  if (p.has('Escape') && state === 'done' && !el.results.classList.contains('hidden')) $('to-menu').click();   // UI: Esc leaves the results
   if (p.has('KeyB') && state === 'race' && !paused && player && !player.finished) pits.cycle(player);   // PITS: Box this lap / plan / cancel
   // R puts you back on the track; it never repairs anything (that is what the pits are for). Not while in your box.
   if (p.has('KeyR') && state === 'race' && player && !player.finished && !['box', 'service', 'release', 'out'].includes(player.pit?.phase)) {
@@ -1324,9 +1492,11 @@ $('to-menu').addEventListener('click', () => {
   champMenu(); syncMenuCards();   // the season may have changed the vehicle, laps and rivals
   state = 'menu'; cmtUI.stop(); el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
 });
-$('resume').addEventListener('click', () => { paused = false; el.pause.classList.add('hidden'); cmtUI.pause(false); });
-$('sound')?.addEventListener('click', () => cmtUI.onMute(engine.toggleMute()));
+$('resume').addEventListener('click', () => setPaused(false));
+$('restart')?.addEventListener('click', () => { setPaused(false); startCountdown(); });
+$('sound')?.addEventListener('click', () => { cmtUI.onMute(engine.toggleMute()); syncSoundBtn(); });
 $('quit')?.addEventListener('click', () => {
+  coachEnd(true);
   paused = false; state = 'menu'; cmtUI.stop();
   el.pause.classList.add('hidden'); el.hud.classList.add('hidden'); el.lightsBox.classList.add('hidden');
   el.menu.classList.remove('hidden'); el.msg.textContent = '';
@@ -1339,6 +1509,18 @@ $('quit')?.addEventListener('click', () => {
   const opt = (c) => `<option value="${c.id}">${c.name} (${c.region})</option>`;
   const groups = [...new Set(CIRCUITS.map(circuitGroup))];
   el.circuitSel.innerHTML = groups.map((g) => `<optgroup label="${g}">${CIRCUITS.filter((c) => circuitGroup(c) === g).map(opt).join('')}</optgroup>`).join('');
+}
+// UI: the race setup (type, vehicle, laps, rivals, time, weather) is remembered between visits; URL parameters win
+{
+  const KEY = 'apex-line-setup';
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {}
+  for (const id of ['mode', 'vehicle', 'laps', 'difficulty', 'time', 'weather']) {
+    const sel = $(id); if (!sel) continue;
+    const v = saved[id];
+    if (typeof v === 'string' && [...sel.options].some((o) => o.value === v)) sel.value = v;
+    sel.addEventListener('change', () => { saved[id] = sel.value; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} });
+  }
 }
 const savedCircuit = params.get('circuit') || (() => { try { return localStorage.getItem('apex-line-circuit'); } catch { return null; } })();
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
@@ -1364,6 +1546,7 @@ el.circuitSel.addEventListener('change', () => { if (state === 'menu') loadCircu
 el.timeSel.addEventListener('change', () => { timeMode = el.timeSel.value; applyTime(0); });
 el.hud.classList.add('hidden');
 let last = performance.now(), acc = 0, menuOrbit = 0, frameMs = 0;
+let bootEl = $('boot');   // UI: the loading screen goes once the first frame is drawn
 function frame(now) {
   requestAnimationFrame(frame);
   const real = Math.max(0, Math.min(0.1, (now - last) / 1000));   // the first rAF time can be earlier than last
@@ -1446,12 +1629,17 @@ function frame(now) {
   const kmh = player && state === 'race' ? Math.max(0, player.v) * 3.6 : 0;
   post.render(scene, camera, { speed: Math.min(1, Math.max(0, (kmh - 190) / 140)), t: now / 1000 });
   frameMs = frameMs * 0.9 + (performance.now() - now) * 0.1;
+  if (bootEl) { bootEl.classList.add('gone'); bootEl.setAttribute('aria-busy', 'false'); bootEl = null; }
   if (autoTick(real * 1000)) { applyQuality(); el.qualitySel && (el.qualitySel.title = `Auto: ${quality().level}`); }
 }
 requestAnimationFrame(frame);
 
 // Test / debug options: ?auto (computer drives you), ?ts=N (speed up time), ?autostart, ?cam=cockpit, ?laps=N, ?debug
-if (params.get('laps')) el.lapsSel.value = params.get('laps');
+if (params.get('laps')) {   // a lap count the menu doesn't list is added to it (?laps=2)
+  const n = String(Math.max(1, Math.min(99, parseInt(params.get('laps'), 10) || 3)));
+  if (![...el.lapsSel.options].some((o) => o.value === n)) el.lapsSel.add(new Option(n, n));
+  el.lapsSel.value = n;
+}
 if (params.get('cam') === 'cockpit') camMode = 'cockpit';
 syncMenuCards();
 if (params.has('autostart')) startCountdown();
@@ -1498,6 +1686,8 @@ window.__apex = {
   replaySeek: (f) => replay && replay.seek(replay.t0 + (replay.t1 - replay.t0) * f),
   replayShot: (type) => { if (replay) { replay.shot = null; replay.forceShot = type || null; } },   // debug: hold a shot type (null = director)
   get podium() { return !!podium; },
+  // UI: lap timing (sectors this lap, best sectors, best lap) and the split banner's text
+  get timing() { return lapTiming && { sector: lapTiming.sector, cur: [...lapTiming.cur], best: [...lapTiming.best], bestLap: lapTiming.bestLap, split: splitUi.el?.textContent || '', rel: relUi.box?.classList.contains('hidden') ? '' : relUi.box?.textContent.replace(/\s+/g, ' ').trim() }; },
   // ghost + championship
   get ghost() { return { has: !!ghost.best, time: ghost.best?.time, frames: ghost.best?.frames.length, key: ghost.key, visible: !!ghost.mesh?.visible, delta: gEl.delta?.textContent, deltaClass: gEl.delta?.className, saved: ghost.saved, lastBytes: ghost.lastBytes, storeBytes: ghostStore ? ghostBytes(ghostStore) : 0, recording: ghost.recording, recFrames: ghost.rec?.frames.length }; },
   get ghostMesh() { return ghost.mesh; },

@@ -59,6 +59,12 @@ export const P = {
   TRANSFER: 0.035,   // load moved front/rear per m/s^2 of acceleration (h/L), capped below
   TRANSFER_CAP: 0.06, // max fraction of the load moved
   BRAKE_LAT: 0.32,   // front lateral grip lost at full brake pedal (combined slip)
+  // FEEL (weight transfer + combined slip): the load moves with the car's real, lagged longitudinal g (the chassis
+  // pitches over ~PITCH_TAU s), not the pedal; each axle's cornering grip shrinks on a friction ellipse as its tyres
+  // also brake (BRK_F / BRK_R: share of the ellipse a full pedal uses), and a loaded tyre's grip grows less than its
+  // load (LOAD_SENS). Together: trail braking loads the front and turns the car in, a big stop while turning
+  // lightens the rear, a lift mid-corner tucks the nose, and the stability assist still catches a keyboard driver.
+  PITCH_TAU: 0.07, XFER: 0.07, XFER_CAP: 0.2, LOAD_SENS: 0.12, BRK_F: 0.8, BRK_R: 0.5,
   TRACTION: 1.8,     // rear traction circle size relative to grip; smaller = more power oversteer
   TC: 0.7,           // how hard the drive is cut once the rear slides (0 = no traction control)
   SCRUB: 0.9,        // speed scrubbed by sliding tyres (fraction of the sliding force)
@@ -68,7 +74,9 @@ export const P = {
   // --- racing ---
   TOW_RANGE: 45, TOW_WIDTH: 3, TOW_DRAG: 0.30,
   DIRTY_RANGE: 20, DIRTY_GRIP: 0.05,
-  KERB_W: 1.3, KERB_CURV: 0.006, KERB_GRIP: 0.92,
+  KERB_W: 1.3, KERB_CURV: 0.006, KERB_GRIP: 0.94,
+  KERB_V: 0.05, KERB_WET: 0.22,   // FEEL: kerb grip lost at speed (0.94 -> 0.89 at 250 km/h) and on wet paint
+  WET_FALL: 0.12,    // FEEL: extra force drop past the peak in the wet (a wet slide is harder to catch)
   WARM_T: 10, WARM_GRIP: 0.04, // tyres reach full grip over the first ~10 s of running
 
   // --- impacts / damage ---
@@ -115,6 +123,7 @@ const BIKE = {
   FALL_F: 0.08, FALL_R: 0.0,
   TRANSFER: 0.06, TRANSFER_CAP: 0.2,
   BRAKE_LAT: 0.4,
+  PITCH_TAU: 0.1, XFER: 0.1, XFER_CAP: 0.3, LOAD_SENS: 0.08, BRK_F: 0.85, BRK_R: 0.55,   // FEEL: tall and short: big pitch
   TRACTION: 2.2, TC: 0.85,
   ASSIST: 8,
   GRASS_MU: 0.4, GRASS_DF: 1,
@@ -122,7 +131,7 @@ const BIKE = {
   DMG_ENGINE: 0.38, DMG_DRAG: 0.25, DMG_GRIP: 0.1, DMG_LIMP: 0.27, DMG_SHAKE: 0.004,   // DAMAGE
   COLL_R: 0.45, COLL_OFF: 0.5,
   CORNERS: [[1.0, 0.4], [1.0, -0.4], [-0.95, 0.4], [-0.95, -0.4], [0, 0.45], [0, -0.45]],
-  AI_MARGIN: 0.975, AI_FOLLOW_DECEL: 10,
+  AI_MARGIN: 0.975, AI_FOLLOW_DECEL: 10, AI_LOOK: 1.12,   // FEEL: looks further ahead, so it starts leaning in time
   // bike only
   CRASH_V: 14,       // normal impact speed (m/s) that throws the rider off
   CRASH_SPIN: 0.7,   // Arcade spinOut strength that does the same
@@ -131,6 +140,11 @@ const BIKE = {
   REMOUNT_V: 6,      // speed after remounting
   REMOUNT_GRACE: 1.5, // seconds after remounting before another crash can happen
   LEAN_MAX: 1.05,    // ~60 degrees
+  // FEEL: lean dynamics. The rider has to lay the bike over (counter-steer) before it can turn: the roll angle the
+  // handlebar asks for builds at up to LEAN_RATE rad/s (slower at speed: the wheels' gyroscopic stiffness), and the
+  // front wheel can only be turned as far as the current lean (plus LEAN_SLACK g of grip) supports. A bike turns in a
+  // beat later than a car, and a fast left-right flick takes real time.
+  LEAN_RATE: 2.8, LEAN_V: 25, LEAN_SLACK: 0.2,
 };
 // ---- TRUCK class (race truck) ----
 // Cab-over race truck (tractor unit, no trailer): ~5,300 kg, ~1,100 kW of diesel torque, 160 km/h speed
@@ -162,6 +176,7 @@ const TRUCK = {
   FALL_F: 0.06, FALL_R: 0.08,
   TRANSFER: 0.05, TRANSFER_CAP: 0.12,
   BRAKE_LAT: 0.35,
+  PITCH_TAU: 0.15, XFER: 0.07, XFER_CAP: 0.16, LOAD_SENS: 0.1, BRK_F: 0.8, BRK_R: 0.6,   // FEEL: heavy, slower to pitch than a car (a longer lag, 0.22 s, let the load swing out of phase and set a truck snaking on ice)
   TRACTION: 2.0, TC: 0.6, // no TC or ABS in the series; this light cut stands in for the driver feathering 5,500 Nm (keyboard / AI)
   ASSIST: 3,
   LLT_MU: 0.05,       // grip lost at full body roll (load piled onto the outside tyres)
@@ -280,7 +295,7 @@ export function remount(c, T) {
   c.vy = 0; c.yawRate = 0; c.steer = 0; c.slipAngle = 0; c.lockup = 0;
   c.fallen = 0; c.rider = null; c.grace = S.REMOUNT_GRACE ?? 1.5;
   c.crashType = null; c.rSlideT = 0;   // IMPACT
-  c.lean = 0; c.wheelie = 0; c.stoppie = 0; c.tuck = 0;
+  c.lean = 0; c.leanP = 0; c.wheelie = 0; c.stoppie = 0; c.tuck = 0;
   if (S.KIND === 'truck') { c.roll = 0; c.rollV = 0; c.pitch = 0; c.pitchV = 0; }
   c.onGrass = false; c.kerb = false; c.air = c.airT = 0; c.airY = 0;   // back on the ground, not mid-jump
   c._lx = c.x; c._lz = c.z;
@@ -399,7 +414,9 @@ function step(c, inp, dt, T) {
   const dmg = c.damage || 0, tt = c.t || 0;
   if (dmg > 0.4) pull += (S.DMG_SHAKE || 0) * ((dmg - 0.4) / 0.6) * Math.sin(tt * 9 + (c.pullDir || 1));
   if (PF.wobble) pull += PF.wobble * Math.sin(tt * (5 + 0.06 * sp));
-  const target = clamp(inp.steer, -1, 1) * maxSteerAt(v, S) + pull;
+  let target = clamp(inp.steer, -1, 1) * maxSteerAt(v, S) + pull;
+  if (S.LEAN_RATE && !airborne) target = leanSteer(c, S, target, v, sp, gF, dt);   // FEEL: a bike turns only as hard as it is leaned
+  else if (S.LEAN_RATE) c.leanP = (c.leanP || 0) * Math.max(0, 1 - S.LEAN_RATE * 2 * dt);   // FEEL: in the air the bike is stood up (as drawn), so it lands upright, not with a stale lean
   if (!airborne) c.steer += clamp(target - c.steer, -dt * S.STEER_RATE, dt * S.STEER_RATE);
   const d = c.steer, cd = Math.cos(d), sd = Math.sin(d);
 
@@ -445,13 +462,18 @@ function step(c, inp, dt, T) {
   const drag = S.DRAG * (1 - S.TOW_DRAG * (c.tow || 0)) * (boost ? 0.5 : 1) * (1 + PF.drag + (S.DMG_DRAG || 0) * dmg);   // DAMAGE: bodywork drag
   a -= Math.sign(v) * (drag * v * v + S.ROLL + TY.drag);   // TYRES: a flapping tyre drags
   if (c.onGrass) a -= Math.sign(v) * (tarmacRunoff ? S.RUNOFF_DRAG : S.GRASS_DRAG + S.GRASS_DRAGV * sp);
+  // FEEL: two wheels off (c.edge 0..1, set below from the position): half the car on the grass pays half the price
+  const edge = c.onGrass || c.kerb || tarmacRunoff ? 0 : c.edge || 0;
+  if (edge) a -= Math.sign(v) * edge * 0.5 * (S.GRASS_DRAG + S.GRASS_DRAGV * sp);
 
   // ---- grip ----
   let mu = S.MU;
   if (spin) mu *= 0.3;
   if (slick) mu *= 0.35;
   if (c.onGrass) mu *= tarmacRunoff ? S.RUNOFF_MU : S.GRASS_MU;
-  else if (c.kerb) mu *= S.KERB_GRIP;
+  // FEEL: kerbs: the bumps cost more grip the faster you hit them, and painted kerbs are slippery in the rain
+  else if (c.kerb) mu *= S.KERB_GRIP - S.KERB_V * Math.min(1, sp / 70) - S.KERB_WET * wetK;
+  else if (edge) mu *= 1 - edge * 0.5 * (1 - S.GRASS_MU);
   mu *= 1 - S.DIRTY_GRIP * (c.dirty || 0);
   mu *= 1 - WM * wetK;
   mu *= 1 - (S.DMG_GRIP || 0) * dmg;   // DAMAGE: bent suspension, damaged floor
@@ -459,17 +481,29 @@ function step(c, inp, dt, T) {
   if (sp > 3) c.tyreT = (c.tyreT || 0) + dt;
   mu *= 1 - S.WARM_GRIP * Math.max(0, 1 - (c.tyreT || 0) / S.WARM_T);
   if (S.LLT_MU) mu *= 1 - S.LLT_MU * Math.min(1, Math.abs(c.roll || 0) / S.ROLL_MAX);   // TRUCK: rolled onto the outside tyres
+  c.gripK = mu / S.MU;   // FEEL: surface / weather / damage grip factor this step (tests, sound)
   const load = S.G * gF + S.DF * v * v * (c.onGrass && !tarmacRunoff ? S.GRASS_DF : 1) * (1 - PF.df); // vertical load per unit mass
-  const dF = clamp((a) * S.TRANSFER, -S.TRANSFER_CAP * load, S.TRANSFER_CAP * load); // + under power: load moves back
-  const fzF = load * (S.B / S.WB) - dF, fzR = load * (S.A / S.WB) + dF;
+  // FEEL: weight transfer from the chassis' lagged longitudinal acceleration (c.axW, + = speeding up: load moves back)
+  // low gravity (space circuits): the brakes and the air do not get weaker with gravity but the load does, so the
+  // transfer there is capped like the old model and the rear keeps its braking grip (kG fades the new effects)
+  const kG = gF >= 1 ? 1 : gF * gF, xCap = (S.XFER_CAP * kG + S.TRANSFER_CAP * (1 - kG)) * load;
+  const dF = clamp((c.axW || 0) * S.XFER, -xCap, xCap);
+  const fzF0 = load * (S.B / S.WB), fzR0 = load * (S.A / S.WB);
+  const fzF = fzF0 - dF, fzR = fzR0 + dF;
+  c.loadF = fzF / (fzF + fzR);   // FEEL: share of the weight on the front axle (tests, camera, sound)
+  // load sensitivity: a tyre pressed harder gives less grip per newton (so the loaded axle gains less than the other loses)
+  const lsF = 1 - S.LOAD_SENS * (fzF / fzF0 - 1), lsR = 1 - S.LOAD_SENS * (fzR / fzR0 - 1);
+  // combined slip: the friction ellipse of each axle, shared between braking and cornering
+  const bOn = braking > 0 ? brakeIn : 0, uF = S.BRK_F * bOn, uR = S.BRK_R * bOn * kG;
+  const ellF = Math.sqrt(Math.max(0.05, 1 - uF * uF)), ellR = Math.sqrt(Math.max(0.05, 1 - uR * uR));
   // Lock-up: hard braking while the front tyres are also asked to turn.
   const lockDemand = brakeIn * (0.55 + Math.min(1.2, Math.abs(d) * 4)) * (braking > 0 ? 1 : 0);
   c.lockup = clamp((lockDemand - 0.85) * 2.5, 0, 1);
-  const capF = mu * S.MU_F * fzF * (1 - S.BRAKE_LAT * brakeIn) * (1 - 0.3 * c.lockup)
+  const capF = mu * S.MU_F * fzF * lsF * ellF * (1 - 0.3 * c.lockup)
     * (1 - S.WING_GRIP * (c.wingDamage || 0)) * (1 - PF.front) * TY.gF;   // TYRES: front tyres' grip
   // IMPACT: a rear-quarter tap knocks the rear loose for a moment (c.tapSpin s, set by impact.js)
   const tapK = c.tapSpin > 0 ? (c.tapSpin = Math.max(0, c.tapSpin - dt), TAP_GRIP) : 0;
-  const capR0 = mu * S.MU_R * fzR * (1 - PF.rear) * (1 - tapK) * TY.gR;   // TYRES: rear tyres' grip
+  const capR0 = mu * S.MU_R * fzR * lsR * ellR * (1 - PF.rear) * (1 - tapK) * TY.gR;   // TYRES: rear tyres' grip
   const tr = drive / (capR0 * S.TRACTION);
   const capR = capR0 * Math.sqrt(Math.max(0.25, 1 - tr * tr));
 
@@ -480,8 +514,9 @@ function step(c, inp, dt, T) {
   const aF = Math.atan2(vLatW, Math.max(Math.abs(vLongW), S.U0));
   const vLatR = c.vy - S.B * r;
   const aR = Math.atan2(vLatR, Math.max(Math.abs(v), S.U0));
-  const Fw = airborne ? 0 : -capF * tyreCurve(aF / S.ALPHA_PEAK, S.FALL_F);
-  const Fr = airborne ? 0 : -capR * tyreCurve(aR / S.ALPHA_PEAK_R, S.FALL_R);
+  const wf = S.WET_FALL * wetK;   // FEEL: wet rubber falls off harder past the peak
+  const Fw = airborne ? 0 : -capF * tyreCurve(aF / S.ALPHA_PEAK, S.FALL_F + wf);
+  const Fr = airborne ? 0 : -capR * tyreCurve(aR / S.ALPHA_PEAK_R, S.FALL_R + wf);
   const exF = Math.max(0, Math.abs(aF) / S.ALPHA_PEAK - 1), exR = Math.max(0, Math.abs(aR) / S.ALPHA_PEAK_R - 1);
   // Sliding tyres scrub speed.
   const scrub = S.SCRUB * (Math.min(1, exF) * capF * 0.5 + Math.min(1, exR) * capR * 0.5);
@@ -510,6 +545,8 @@ function step(c, inp, dt, T) {
       c.yawRate -= over * Math.min(1, S.ASSIST * dt);
     }
   }
+  // FEEL: the chassis pitches toward the new longitudinal g over PITCH_TAU (the weight transfer lags the pedals)
+  c.axW = (c.axW || 0) + (clamp(ax, -60, 30) - (c.axW || 0)) * Math.min(1, dt / S.PITCH_TAU);
   // Parked car: settle completely.
   if (nv === 0 && Math.abs(c.vy) < 0.05 && Math.abs(c.yawRate) < 0.02) { c.vy = 0; c.yawRate = 0; }
   c.v = nv;
@@ -520,6 +557,7 @@ function step(c, inp, dt, T) {
   c.z += (sh * c.v + ch * c.vy) * dt;
   c.wheelRot += (c.v * dt) / S.WHEEL_R;
   c.slipAngle = Math.abs(c.v) > 2 || Math.abs(c.vy) > 2 ? aR : 0;
+  c.frontSlip = Math.abs(c.v) > 2 ? Math.abs(aF) / S.ALPHA_PEAK : 0;   // FEEL: front slip over its peak (understeer sound)
   c.slip = clamp(Math.max(exF * 0.8, exR * 1.2, c.lockup), 0, 1);
   if (S.KIND === 'bike') {
     bikeAttitude(c, S, dt, ay, drive, brakeIn, braking, throttle, sp, gF);
@@ -535,7 +573,7 @@ function step(c, inp, dt, T) {
     io.xF = Math.abs(aF) / S.ALPHA_PEAK; io.xR = Math.abs(aR) / S.ALPHA_PEAK_R; io.spin = drive > 0 ? tr : 0;
     io.ay = ay; io.kerb = c.kerb; io.steer = d; io.lean = c.lean || 0;
     // a bike's front locks under a big handful of front brake while leaned over
-    io.lock = S.KIND === 'bike' ? Math.max(c.lockup, braking > 0 ? clamp((brakeIn - 0.9) / 0.1, 0, 1) * clamp((Math.abs(c.lean || 0) - 0.3) / 0.3, 0, 1) : 0) : c.lockup;
+    io.lock = S.KIND === 'bike' ? Math.max(c.lockup, braking > 0 ? clamp((brakeIn - 0.9) / 0.1, 0, 1) * clamp((Math.abs(c.lean || 0) - 0.25) / 0.3, 0, 1) : 0) : c.lockup;   // FEEL: from 0.25 rad, the ellipse shares the front with braking
     if (tyreStep(c, T, dt, io) && S.KIND === 'bike') { c._brk = brakeIn; c._exF = Math.max(exF, 0.6); crashBike(c); }
   }
 
@@ -545,7 +583,8 @@ function step(c, inp, dt, T) {
   const alat = Math.abs(loc.lat);
   c.kerb = alat > T.hw && alat <= T.hw + S.KERB_W && Math.abs(T.curvS[loc.i]) > S.KERB_CURV;
   c.onGrass = !c.kerb && alat > T.hw + 0.7;
-  if (c.pitPaved) { c.onGrass = false; c.kerb = false; }   // PITS: the pit road and lane are tarmac (pits.js)
+  c.edge = c.onGrass || c.kerb ? 0 : clamp((alat - T.hw - 0.2) / 0.5, 0, 1);   // FEEL: the outside wheels on the grass
+  if (c.pitPaved) { c.onGrass = false; c.kerb = false; c.edge = 0; }   // PITS: the pit road and lane are tarmac (pits.js)
   if (T.crests && !airborne) crestLaunch(c, T, s0, gF);
 
   c.hitCool = Math.max(0, c.hitCool - dt);
@@ -582,6 +621,23 @@ function crestLaunch(c, T, s0, gF) {
     c.jumps = (c.jumps || 0) + 1;
     return;
   }
+}
+
+// FEEL: bike lean dynamics (see BIKE.LEAN_RATE). c.leanP: the roll angle the chassis has reached (+ = right); the
+// visual lean (bikeAttitude) still follows the real lateral acceleration. Returns the steering angle allowed.
+function leanSteer(c, S, target, v, sp, gF, dt) {
+  const g = S.G * gF;
+  const lim = (c.gripK ?? 1) * S.MU * (g + S.DF * v * v);
+  const ayReq = clamp((v * v * Math.tan(target)) / S.WB, -lim, lim);
+  const leanReq = clamp(Math.atan(ayReq / g), -S.LEAN_MAX, S.LEAN_MAX);
+  const rate = S.LEAN_RATE * (0.55 + 0.45 * Math.min(1, S.LEAN_V / Math.max(1, sp)));
+  const lp = c.leanP || 0;
+  c.leanP = lp + clamp(leanReq - lp, -rate * dt, rate * dt);
+  if (sp < 8) return target;   // walking pace: balance, not lean, is the limit
+  const into = Math.max(0, c.leanP * Math.sign(target));
+  const aCap = g * (Math.tan(Math.min(into, S.LEAN_MAX)) + S.LEAN_SLACK);
+  const dCap = Math.atan((S.WB * aCap) / Math.max(1, v * v)) + S.ALPHA_PEAK * (0.3 + Math.min(1, into / 0.6));   // + slip angle: a little upright, all of it once leaned over
+  return Math.abs(target) > dCap ? Math.sign(target) * dCap : target;
 }
 
 // Bike visuals: lean from lateral acceleration, wheelie under hard throttle at low speed, stoppie under

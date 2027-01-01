@@ -206,9 +206,12 @@ function race(T, kind, n, LAPS, opts = {}) {
 // Refreshed for tyres (src/tyres.js): tyre wear, flat spots and the AI's occasional over-braking change car
 // and bike laps on purpose (by -0.4 to +1.0 s; a61fb36 values were 73.27/82.38, 88.82/102.52, 80.99/88.65,
 // 67.49/77.93, 78.01/88.03, 68.37/84.60, 83.08/96.41, 85.20/98.53).
+// Refreshed for the driving-feel work (weight transfer, friction ellipse, kerbs, bike lean, AI brake feel): car
+// -0.3 to +0.7 s, bike -2.9 to -0.2 s (the tyres values were 73.25/82.30, 88.87/102.58, 80.68/88.81, 67.52/78.05,
+// 78.03/88.05, 68.38/84.60, 84.10/96.62, 84.78/98.41).
 const REF = {
-  'lakeside-park': [73.25, 82.30], 'dune-lights': [88.87, 102.58], 'marina-quay': [80.68, 88.81], 'palm-reef': [67.52, 78.05],
-  'maple-ridge': [78.03, 88.05], 'red-gum-downs': [68.38, 84.60], 'rani-bagh': [84.10, 96.62], 'cape-point': [84.78, 98.41],
+  'lakeside-park': [73.94, 82.07], 'dune-lights': [89.06, 101.74], 'marina-quay': [79.39, 85.91], 'palm-reef': [67.21, 77.35],
+  'maple-ridge': [77.80, 87.52], 'red-gum-downs': [68.33, 84.57], 'rani-bagh': [83.86, 96.09], 'cape-point': [84.49, 97.98],
 };
 
 console.log(`\n== Twelve AI trucks, two laps, on each of the ${CIRCUITS.length} circuits (vs six AI cars and six AI bikes)`);
