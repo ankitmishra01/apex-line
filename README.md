@@ -285,6 +285,14 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 
 The touch controls appear on touch screens and hide again when you use a keyboard or gamepad. It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
 
+**Driving aids** (menu setting, or `?assist=full|light|off`; saved in the browser). Auto follows Rivals: Easy gets Full, Medium and time trial get Light, Hard gets Off.
+
+- **Full**: a racing line on the road for the next 150-250 m, green where you can accelerate, amber where you should ease off and red where you must brake at your current speed. Before each corner, red chevrons on the road mark your braking point, an amber dot marks the apex, and a short hint counts down ("Turn 4 · Brake in 120 m → 95 km/h", then "Brake", "Turn in", "On throttle"). It also tells you when to pass ("Overtake on the inside into Turn 4", "Slipstream: pull out now"), and in Arcade when a clear shot is lined up ("Fire now (F)"). If you arrive far too fast, it adds a little brake (at most a third of the pedal).
+- **Light**: short dashes of the line only in braking and turn-in zones, the brake chevrons, the inside-overtake cue and the Arcade fire cue. No brake help.
+- **Off**: nothing.
+
+The aids are only for your car. The line and hints follow your vehicle (bikes and trucks brake earlier), the rain and the circuit's grip. They never show in replays, on the podium or for the ghost, and they don't change the computer drivers.
+
 Your best lap on each circuit is saved in the browser, along with a ghost of it.
 
 
@@ -347,6 +355,7 @@ node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ra
 node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
 node tests/damage.mjs       # damage: lap-time bands per state (car, bike, truck), same physics for player and AI, overtaking a damaged car, smoke budget, booth, determinism
 node tests/pits.mjs         # pit stops: right garage, service times, repairs, total loss, laps through the line, limiter, AI, queue, unsafe release, hooks, every circuit
+node tests/assist.mjs      # driving aids: levels, line colour, brake points per vehicle, overtake cue, same AI lap times on/off, clear()
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every Earth circuit vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M
@@ -377,6 +386,7 @@ node tools/readme-circuits.mjs                                # refresh the circ
 | `src/physics.js` | Vehicle model (car, bike and truck specs): engine, drag, braking, grip that rises with downforce, grass, barriers, car-to-car contact; truck speed limiter, brake fade, body roll and low-bounce contact |
 | `src/impact.js` | Impact model: severity bands, barrier types per section, contact numbers per class (car, bike, truck), part breakage and its handling cost, animation kicks, bike lowside / highside, the rider's ragdoll-lite slide |
 | `src/ai.js` | Computer drivers: pure-pursuit steering on the racing line, braking to the speed profile, simple overtaking |
+| `src/assist.js` | Driving aids for the player (Full / Light / Off): the speed-coloured racing line (one ribbon mesh, vertex colours rewritten in place), brake chevrons, apex dot, the HUD hint (corner coaching, overtake, Arcade fire), Full's gentle brake help. Reads the optional `T.mu` / `T.gF` grip and gravity |
 | `src/carMesh.js` | The low-poly single-seater: nose, wings, sidepods, halo, steering and rolling wheels |
 | `src/bikeMesh.js` | The superbike and rider: lean, wheelie, stoppie, tuck, crashes |
 | `src/truckMesh.js` | The race truck: cab with livery and door numbers, grille, splitter, stacks, mirrors, driver in the cab; body roll with a lagging cab, diesel smoke and brake water spray |

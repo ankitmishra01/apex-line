@@ -68,7 +68,7 @@ export function speedProfile(T, S = P, g = 1) {
 }
 
 // Upcoming corner within `dist` metres: the curvature sign of the tightest point, and its speed.
-function nextCorner(c, T, dist, VM = T.vmax) {
+export function nextCorner(c, T, dist, VM = T.vmax) {   // also used by assist.js
   let minV = Infinity, side = 0, at = 0, j0 = c.idx;
   const steps = Math.round(dist / T.ds);
   for (let k = 0; k <= steps; k += 2) {
