@@ -69,6 +69,16 @@ console.log(`hard corner after a straight at s=${T.s[apex].toFixed(0)} m, ${(VM[
   for (let k = 0; k < 40; k++) { const st = A.update(cf, [cf], 1 / 30, ctx); if (st.hint) hintSeen = st.hint.text; }
   check(/Brake in \d+ m → \d+ km\/h/.test(hintSeen), `Full: brake countdown hint ("${hintSeen}")`);
   check(A.info().chevrons, 'Full: brake chevrons shown');
+  // a moving car (the corner index from nextCorner wobbles as the car moves): the hint must still settle and count down
+  {
+    const B = createAssist(new THREE.Scene(), T); B.setLevel('full');
+    const seen = new Set();
+    for (let k = 0; k < 60; k++) { const st = B.update(place(back(280 - k * 2), 70), [], 1 / 30, ctx); if (st.hint) seen.add(st.hint.text); }
+    const counts = [...seen].filter((t) => /Brake in/.test(t));
+    check(counts.length >= 2, `moving: the brake hint shows and counts down (${[...seen].join(' | ')})`);
+    check(B.info().board, 'Full: upright brake board shown');
+    B.clear();
+  }
   A.setLevel('light');
   check(!A.state.hint, 'changing level clears the hint');
   let lightHint = null;

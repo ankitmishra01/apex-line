@@ -153,9 +153,9 @@ export function createAssist(scene, T, opts = {}) {
       bi.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
     };
     const RED = [1, 0.16, 0.12], WHITE = [1, 1, 1], GREY = [0.35, 0.37, 0.4];
-    quad(0.02, 0, 1.0, -0.07, 0.07, GREY);
-    quad(0, 0.95, 2.75, -0.85, 0.85, RED);
-    for (const y of [1.35, 1.8, 2.25]) quad(-0.02, y, y + 0.2, -0.62, 0.62, WHITE);
+    quad(0.02, 0, 1.2, -0.08, 0.08, GREY);
+    quad(0, 1.1, 3.5, -1.2, 1.2, RED);
+    for (const y of [1.55, 2.15, 2.75]) quad(-0.02, y, y + 0.3, -0.9, 0.9, WHITE);
     const bg = new THREE.BufferGeometry();
     bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
     bg.setAttribute('color', new THREE.Float32BufferAttribute(bc, 3));
@@ -257,7 +257,7 @@ export function createAssist(scene, T, opts = {}) {
     pulse += dt;
 
     // brake point for the current speed: the first point ahead whose target speed is below yours
-    const window = clamp(130 + v * 1.4, 150, 250);
+    const window = clamp(160 + v * 1.2, 200, 250);
     const segs = Math.min(SEG, Math.floor(window / T.ds));
     let kb = -1;
     for (let k = 0; k <= segs; k++) if (VM[(i0 + k) % n] * MARGIN < v - 0.5) { kb = k; break; }
@@ -278,7 +278,7 @@ export function createAssist(scene, T, opts = {}) {
     for (let k = 1; k <= segs; k++) {
       const a = (i0 + k) % n, b = (a + 1) % n, d = k * T.ds;
       const vk = VM[a] * MARGIN, cc = colourFor(v, vk, S.VTOP);
-      let alpha = Math.min(1, (d - T.ds) / 18) * Math.min(1, (window - d) / 60) * (full ? 0.82 : 0.9);
+      let alpha = Math.min(1, (d - T.ds) / 18) * Math.min(1, (window - d) / 40) * (full ? 0.82 : 0.9);
       if (!full) {   // Light: short dashes in braking and turn-in zones only
         const inZone = cc > 0 || (turnOf[a] && VM[(a + 1) % n] <= VM[a] + 0.05 && vk < S.VTOP * 0.9);
         if (!inZone || ((a >> 1) & 1)) alpha = 0;
@@ -332,7 +332,12 @@ export function createAssist(scene, T, opts = {}) {
           coach.j = -1;
         }
       }
-      if (needBrake && cn.at > 2 && cn.at < 320) coach.j = cn.j;
+      // nextCorner samples every other point, so its index wobbles by one as you move: keep the coached corner
+      // (and the hint key) steady unless it is really a different corner
+      if (needBrake && cn.at > 2 && cn.at < 320) {
+        const dj = Math.abs(cn.j - coach.j), far = Math.min(dj, n - dj) > 12;
+        if (coach.j < 0 || far) coach.j = cn.j;
+      }
       const vcC = coach.j >= 0 ? VM[coach.j] * MARGIN : vc, kmh = Math.round(vcC * 3.6);
       if (coach.j >= 0) {
         if (st.brakeIn === 0 || (needBrake && here === 2)) hint = setCand(K.BRAKE, coach.j, kmh, 0, 'red', 3);
