@@ -74,7 +74,7 @@ const STREAK_VERT = `
     vec2 s0 = c0.xy / c0.w * 0.5 * uVp, s1 = c1.xy / max(c1.w, 0.05) * 0.5 * uVp;
     vec2 dl = s0 - s1;
     float len = min(length(dl), 90.0);
-    float w = max(1.6, size * (300.0 / -mv.z));
+    float w = clamp(size * (300.0 / -mv.z) * 0.3, 1.5, 5.0);   // a spark is a thin hot thread, whatever its glow size
     float ps = max(w, len + w);
     vDir = len > 0.5 ? normalize(dl) * len / ps : vec2(0.0);
     vDir.y = -vDir.y;                           // gl_PointCoord y runs down
@@ -388,7 +388,7 @@ export class Effects {
     scene.add(this.blocks);
     this.tyreWall = null; this.surfaceAt = null; this.barrierAt = null;
     this.impacts = 0;
-    this.spray = new Pool(scene, this.level.spray, false, rich ? SMOKE_FRAG : FRAG, { drag: 0.5 });
+    this.spray = new Pool(scene, this.level.spray, false, FRAG, { drag: 0.5, fadeIn: 0.15 });
     this.haze = this.level.haze ? new Pool(scene, 160, false, HAZE_FRAG) : null;
     this.wet = 0;
     this.time = 0;
@@ -653,7 +653,7 @@ export class Effects {
         // thrown up and back off the tread; in the world it hangs where it left the tyre and falls
         const up = 1.8 + Math.random() * 3.4 * (0.5 + k), lat = (Math.random() - 0.5) * 1.4 + s * 0.5;
         this.spray.emit(x, 0.2 + Math.random() * 0.15, z, fx * v * 0.3 + rx * lat, up, fz * v * 0.3 + rz * lat,
-          0.4 + Math.random() * 0.35, bike ? 0.14 : 0.2, (bike ? 0.45 : 0.8) * (0.6 + k), 7, SPRAY, 0.1 + 0.16 * k);
+          0.4 + Math.random() * 0.35, bike ? 0.12 : 0.16, (bike ? 0.3 : 0.5) * (0.6 + k), 7, SPRAY, 0.09 + 0.14 * k);   // VFX: finer droplets
       }
     }
     // VFX: wet, humid air condenses in the rear wing's tip vortices: two thin grey threads trailing off the
@@ -665,11 +665,12 @@ export class Effects {
           0.45 + Math.random() * 0.2, 0.07, 0.35, 0, MIST, 0.16);
       }
     }
-    if (Math.random() < 0.35 * k + 0.05) {
+    // the mist veil: more, bigger, fainter puffs, so they merge into one cloud instead of reading as blobs
+    if (Math.random() < 0.6 * k + 0.08) {
       const x = c.x + fx * (back - 0.5), z = c.z + fz * (back - 0.5);
       this.spray.emit(x + (Math.random() - 0.5) * 1.2, 0.5 + Math.random() * 0.5, z + (Math.random() - 0.5) * 1.2,
         fx * v * 0.55 + (Math.random() - 0.5), 0.3 + Math.random() * 0.5, fz * v * 0.55 + (Math.random() - 0.5),
-        1.2 + Math.random() * 0.8, bike ? 1.0 : 1.6, (bike ? 3 : 5.5) * (0.5 + k), -0.15, MIST, (0.05 + 0.09 * k) * (bike ? 0.7 : 1));
+        1.2 + Math.random() * 0.8, bike ? 1.3 : 2.2, (bike ? 3.5 : 6.5) * (0.5 + k), -0.15, MIST, (0.035 + 0.065 * k) * (bike ? 0.7 : 1));
     }
   }
   update(dt) {
