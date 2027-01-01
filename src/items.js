@@ -373,7 +373,9 @@ export class Arcade {
     const coreMat = this._m(new THREE.MeshStandardMaterial({ color: 0x16e0c8, emissive: 0x0fd6b8, emissiveIntensity: 1.6, roughness: 0.25, metalness: 0.3 }));
     const ringMat = this._m(new THREE.MeshStandardMaterial({ color: 0xff3fd2, emissive: 0xff2ec8, emissiveIntensity: 1.8, roughness: 0.3 }));
     this.coreMesh = new THREE.InstancedMesh(this._g(new THREE.OctahedronGeometry(0.55, 0)), coreMat, n);
-    this.ringMesh = new THREE.InstancedMesh(this._g(new THREE.TorusGeometry(0.95, 0.08, 6, 24)), ringMat, n);
+    // PERF: Low: a 4-sided, 16-step ring (128 triangles, not 288)
+    const lowRing = ((detail() || {}).sparkle ?? 1) < 0.5;
+    this.ringMesh = new THREE.InstancedMesh(this._g(new THREE.TorusGeometry(0.95, 0.08, lowRing ? 4 : 6, lowRing ? 16 : 24)), ringMat, n);
     for (const m of [this.coreMesh, this.ringMesh]) { m.frustumCulled = false; G.add(m); }
 
     // cones and tyre stacks (instanced)
