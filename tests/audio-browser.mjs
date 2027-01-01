@@ -151,7 +151,7 @@ try {
   check(A.doppler.semis >= 7 && A.doppler.semis <= 9, `Doppler pass-by at 80 m/s: ${A.doppler.semis.toFixed(2)} semitone drop (${A.doppler.f1.toFixed(1)} -> ${A.doppler.f2.toFixed(1)} Hz)`);
 
   // ---------------- Part B: in game ----------------
-  await send('Page.navigate', { url: BASE + '?autostart&laps=3' });
+  await send('Page.navigate', { url: BASE + '?autostart&laps=3&grid=back' });
   check(await waitFor('!!window.__apex && __apex.state === "race"', 150), 'game boots and the race starts (autostart, no gesture)');
   await ev('__apex.setAuto(true)');
   await waitFor('__apex.player.v > 20', 60);

@@ -65,8 +65,30 @@ check(await waitFor('!!window.__apex', 15), 'game boots and exposes the test hoo
 }
 await shot('t1-menu.png');
 
-// Human driving: hold throttle from the start.
+// QUALI: the default Start is a qualifying lap: one timed lap alone (the computer drives it here), the table,
+// then the race from the grid the times set.
 await ev('__apex.start(1)');
+check(await waitFor(`__apex.quali && __apex.quali.phase === 'lap'`, 20), 'qualifying: the flying lap starts (default Start option)');
+check((await ev('__apex.cars.length')) === 1 && (await ev(`!document.getElementById('qbar').classList.contains('hidden')`)), 'qualifying: you alone on track, Qualifying banner up');
+await ev('__apex.setAuto(true)');
+check(await waitFor('__apex.player.laps >= 0', 30), 'qualifying: over the line, the lap clock runs');
+await sleep(1500); await shot('t1b-quali.png');
+check(await waitFor(`__apex.quali && __apex.quali.phase === 'table'`, 150), 'qualifying: lap done, the qualifying table shows');
+{
+  const q = await ev('__apex.quali');
+  const rows = await ev(`document.querySelectorAll('#q-body tr:not(.head)').length`);
+  check(q && q.times.length === 12 && q.times.every((t) => t > 20 && t < 600) && rows === 12, `qualifying: 12 times in the table (you ${q && q.time && q.time.toFixed(3)} s, slot ${q && q.slots[11] + 1})`);
+  check(await ev(`!!document.querySelector('#q-body tr:not(.head) .fl') && !!document.querySelector('#q-body tr.me')`), 'qualifying: pole called out, your row highlighted');
+  await shot('t1c-quali-table.png');
+  await ev('__apex.setAuto(false)');
+  await ev(`document.getElementById('q-go').click()`);
+  check(await waitFor(`__apex.state === 'countdown'`, 10), 'Start the race: the countdown begins');
+  const slot = await ev(`(() => { const L = __apex.T.L, pr = (c) => c.laps * L + c.s; return [...__apex.cars].sort((a, b) => pr(b) - pr(a)).indexOf(__apex.player); })()`);
+  check(slot === q.slots[11], `you start where you qualified (grid position ${slot + 1}, qualified ${q.slots[11] + 1})`);
+  const boxes = await ev(`__apex.cars.map((c) => c.box).join()`);
+  check(boxes === '0,1,2,3,4,5,6,7,8,9,10,11', 'pit boxes stay with the teams, not the grid slots');
+}
+// Human driving: hold throttle from the start.
 check(await waitFor(`__apex.state === 'race'`, 20), 'start lights go out and the race begins');
 check((await ev('__apex.cars.length')) === 12, `full field of 12 on the grid (${await ev('__apex.cars.length')})`);
 if (/quality=low/.test(URL)) {
