@@ -2,7 +2,8 @@
 // platform with a small hut) every ~400 m on alternating sides outside the barrier, who wave a yellow flag when
 // a car near their post spins, crashes or stops off the track, with a second marshal on the radio; photographers
 // in vests with long white lenses on monopods at the slow corners; a pit crew for every team in team overalls in
-// front of the garages (wheel-gun operators in full-face helmets, tyre carriers holding a wheel, a crew chief);
+// front of the garages (PITCREW: lollipop, front and rear jacks, wheel guns in full-face helmets, tyre carriers, a
+// wing man; fewer on lower quality) who walk out and act each stop out (pitcrew.js);
 // and a starter on a rostrum by the gantry. Everyone turns their head to follow the cars.
 // Everything is instanced and reuses the fan body, heads, hair and hats from crowd.js. No DOM at import time
 // (Node tests can import it); face textures are only made when a document exists.
@@ -10,7 +11,8 @@ import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { quality } from './quality.js';
 import { personGeometry, personMaterial, personAttributes, headSet, headMaterial, wearMaterial, handLocal, crowdLod, setCrowdCars,
-  SKIN, HAIR_COLS, NECK_TOP, HEAD_UP, FACE, HAT, HAIR } from './crowd.js';
+  SKIN, HAIR_COLS, NECK_TOP, HEAD_UP, FACE, HAT, HAIR, packAng } from './crowd.js';
+import { crewRoles, newMember, stepMember } from './pitcrew.js';   // PITCREW: who is in a crew, their walk and stations
 
 const ORANGE = 0xff6a10, YELLOW = 0xffd400;
 const TEAM = [0xd62828, 0x1d3f9a, 0x0fb5a6, 0xff7a1a, 0x33b36b, 0x6b3fd1, 0xf2c230];
@@ -24,7 +26,20 @@ const ARMS = {
   rest: [0.1, 0.05, 0.2, 0], radio: [0.39, 1.34, 2.48, -0.19], hip: [0.55, -0.1, 1.9, 0.6],
   gunR: [0.01, 0.17, 1.05, -0.38], gunL: [-0.35, 0.45, 0.68, 0.02], tyre: [-0.06, -0.14, 1.59, 0.42], fold: [0.05, 0.15, 1.55, -1.0],
   camR: [0.42, 0.96, 2.31, -0.23], camL: [-1.01, 1.24, 1.77, -1.11],
+  // PITCREW: kneeling at a wheel with the gun, jack handle, lollipop held out / raised, hands on the bodywork
+  gunLowR: [0.02, 0.75, 0.75, -0.35], gunLowL: [-0.3, 0.85, 0.6, 0.05], jack: [0.1, 0.5, 0.5, 0.35],
+  lolli: [0.05, 1.45, 0.15, -0.1], lolliUp: [2.6, 0.2, 0.15, 0], work: [0.1, 0.9, 0.9, 0.25],
 };
+// PITCREW: each crew role's look and arm poses per act ('idle' | 'work' | 'go'): [left arm, right arm]
+const CREW_LOOK = {
+  gun: { kit: 'gun', hat: 'FULLFACE', idle: ['gunL', 'gunR'], work: ['gunLowL', 'gunLowR'] },
+  tyre: { kit: 'wheel', hat: 'HELMET', idle: ['tyre', 'tyre'] },
+  jack: { kit: 'jack', hat: 'HELMET', idle: ['jack', 'jack'] },
+  lolli: { kit: 'lolli', hat: 'CAP', idle: ['rest', 'lolli'], go: ['rest', 'lolliUp'] },
+  wing: { kit: null, hat: 'HELMET', idle: ['fold', 'fold'], work: ['work', 'work'] },
+};
+const lookOf = (role) => CREW_LOOK[role.replace(/\d$|[FR]$/, '')] || CREW_LOOK.wing;
+const KNEE = 0.42;   // crowd.js THIGH: how far a fully crouched body drops (the body shader drops itself)
 const armOpts = (L, R) => ({ armL: L[0], axL: L[1], ebL: L[2], ayL: L[3], armR: R[0], axR: R[1], ebR: R[2], ayR: R[3] });
 
 // A car in trouble: spinning (Arcade items or a big hit), a fallen bike, sliding well sideways, or stopped
@@ -117,6 +132,21 @@ function kitGeometry(kind, lod) {
     [new THREE.CylinderGeometry(0.012, 0.012, 0.14, 5).rotateZ(Math.PI / 2).translate(0, 0.02, -0.09), [0.15, 0.15, 0.16]],
     [new THREE.TorusGeometry(0.35, 0.012, 4, s, Math.PI * 0.6).rotateY(Math.PI / 2).translate(0, -0.33, 0.1), [0.85, 0.3, 0.1]],
   ]);
+  if (kind === 'jack') {   // PITCREW: a lever jack: cross handle at the grip, a bar down to a wheeled foot
+    const a = -Math.atan2(0.78, 0.95);
+    return coloured([
+      [new THREE.BoxGeometry(0.42, 0.035, 0.035), [0.15, 0.15, 0.16]],
+      [new THREE.BoxGeometry(0.05, 0.05, 1.23).rotateX(a).translate(0, -0.39, -0.475), [0.2, 0.2, 0.22]],
+      [new THREE.BoxGeometry(0.3, 0.1, 0.5).translate(0, -0.76, -1.05), [0.85, 0.32, 0.1]],
+    ]);
+  }
+  if (kind === 'lolli') {   // PITCREW: the release board on a pole held out in front (axis along -z)
+    return coloured([
+      [new THREE.CylinderGeometry(0.015, 0.015, 1.5, 5).rotateX(Math.PI / 2).translate(0, 0, -0.75), [0.9, 0.9, 0.9]],
+      [new THREE.CylinderGeometry(0.2, 0.2, 0.025, s).rotateX(Math.PI / 2).translate(0, 0, -1.5), [0.82, 0.08, 0.08]],
+      [new THREE.TorusGeometry(0.2, 0.02, 4, s).translate(0, 0, -1.5), [0.95, 0.95, 0.95]],
+    ]);
+  }
   return coloured([
     [new THREE.TorusGeometry(0.255, 0.085, lod ? 5 : 8, lod ? 12 : 20), [0.07, 0.07, 0.075]],
     [new THREE.CylinderGeometry(0.19, 0.19, 0.12, lod ? 8 : 16).rotateX(Math.PI / 2), [0.55, 0.56, 0.6]],
@@ -150,7 +180,7 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   const specs = [];          // people
   const boxes = [];          // [x, y, z, yaw, sx, sy, sz, colour] structural boxes (bottom-centred)
   const tyres = [];          // [x, y, z, yaw, upright]
-  const kit = { camera: [], radio: [], gun: [], wheel: [] };   // [person index, side, offset]
+  const kit = { camera: [], radio: [], gun: [], wheel: [], jack: [], lolli: [] };   // [person index, side, offset]
   const box = (fx, fz, yaw, lx, ly, lz, sx, sy, sz, c) => {
     const cs = Math.cos(yaw), sn = Math.sin(yaw);
     boxes.push([fx + cs * lx + sn * lz, ly, fz - sn * lx + cs * lz, yaw, sx, sy, sz, c]);
@@ -222,7 +252,9 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   // ---- pit crews: one per team, in front of their garage (or behind the wall on the start straight) ----
   const teams = (ctx.teamColors && ctx.teamColors.length ? ctx.teamColors : TEAM).slice();
   const accents = teams.map((c, k) => ctx.teamAccents?.[k] ?? (luma(c) > 0.55 ? 0x161616 : 0xf4f4f4));
-  const perTeam = lvl === 'low' ? 1 : lvl === 'medium' ? 2 : 3;
+  // PITCREW: a full crew per team (crewRoles by level: 12 on High, 7 on Medium, 2 on Low) in two rows in front
+  // of the garage; they walk out and act the stop out (pitcrew.js)
+  const roles = crewRoles(lvl);
   const pit = ctx.pit;
   const pitSide = pit ? pit.side : ctx.pitSide || -1;
   const crewOf = [];   // PITS: team index -> [{ k (person index), role }]
@@ -235,18 +267,18 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
     } else {
       i = idxAt(34 + t * 9); lat0 = WALL + 3.5;
     }
-    for (let r = 0; r < perTeam; r++) {
-      const along = [0, 1.4, -1.6][r];
-      const lat = pitSide * (lat0 - [0, 0.5, 0.9][r] + rnd(-0.2, 0.2));
+    roles.forEach((role, j) => {
+      const row = j < 6 ? 0 : 1, col = row ? j - 6 : j;
+      const along = -2.75 + 1.1 * col + (row ? 0.55 : 0) + rnd(-0.1, 0.1);
+      const lat = pitSide * (lat0 + (row ? 0.9 : 0) + rnd(-0.15, 0.15));
       const [x, z] = ptAt(i, lat, along);
-      if (clearance(x, z) < WALL + 1.2) continue;
-      const yaw = yawAt(i, pitSide) + rnd(-0.35, 0.35) + (r === 2 ? rnd(-1, 1) : 0);
-      const role = ['gun', 'tyre', 'chief'][r];
-      if (role === 'gun') kit.gun.push([specs.length, 1]);
-      if (role === 'tyre') kit.wheel.push([specs.length, 0]);
+      if (clearance(x, z) < WALL + 1.2) return;
+      const yaw = yawAt(i, pitSide) + rnd(-0.35, 0.35) + (role === 'lolli' ? rnd(-0.8, 0.8) : 0);
+      const look = lookOf(role);
+      if (look.kit) kit[look.kit].push([specs.length, 1]);
       (crewOf[t] || (crewOf[t] = [])).push({ k: specs.length, role });   // PITS: who is in this team's crew
       specs.push({ kind: 'crew', role, pos: [x, z, 0], yaw, team, accent: accents[t] });
-    }
+    });
     // a stack of tyres in blankets beside the garage door
     if (lvl !== 'low') {
       const [tx, tz] = ptAt(i, pitSide * (lat0 + 0.8), 3.2);
@@ -290,9 +322,9 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
       if (h.cell === FACE.MAN[1] || Math.random() < 0.3) h.cell = FACE.MAN[0];
     } else if (sp.kind === 'crew') {
       Object.assign(o, { shirt: sp.team, pants: sp.team, acc: sp.accent, print: 3, shoes: 0x161616 });
-      if (sp.role === 'gun') { Object.assign(o, armOpts(ARMS.gunL, ARMS.gunR)); h.hat = HAT.FULLFACE; h.hatCol = sp.team; }
-      else if (sp.role === 'tyre') { Object.assign(o, armOpts(ARMS.tyre, ARMS.tyre)); h.hat = HAT.HELMET; h.hatCol = sp.team; }
-      else { Object.assign(o, armOpts(ARMS.fold, ARMS.fold)); h.hat = HAT.CAP; h.hatCol = sp.accent === 0xf4f4f4 ? sp.team : 0x161616; }
+      const look = lookOf(sp.role);   // PITCREW
+      Object.assign(o, armOpts(ARMS[look.idle[0]], ARMS[look.idle[1]]));
+      h.hat = HAT[look.hat]; h.hatCol = look.hat === 'CAP' ? (sp.accent === 0xf4f4f4 ? sp.team : 0x161616) : sp.team;
     } else if (sp.kind === 'starter') {
       Object.assign(o, { shirt: 0xf4f4f4, pants: 0x1e1e22, acc: 0x1e1e22, variant: 1, armL: 0.1, armR: 2.55 });
     }
@@ -356,26 +388,40 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   const kitMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.2 });
   const kitMeshes = [];
   // where each item sits in the person's local frame (scaled by the body)
+  // PITCREW: kit follows the arm pose of each act (kneeling gun, lollipop held out or raised)
+  const handOf = (side, A) => handLocal(side, A[0], A[1], new THREE.Vector3(), A[2], A[3]);
   const kitAt = {
     camera: () => hand.set(0.03, 1.645, -0.17),
     radio: () => handLocal(1, ...ARMS.radio.slice(0, 2), hand, ARMS.radio[2], ARMS.radio[3]),
-    gun: () => { const a = handLocal(1, ARMS.gunR[0], ARMS.gunR[1], new THREE.Vector3(), ARMS.gunR[2], ARMS.gunR[3]); const b = handLocal(-1, ARMS.gunL[0], ARMS.gunL[1], new THREE.Vector3(), ARMS.gunL[2], ARMS.gunL[3]); return hand.copy(a).add(b).multiplyScalar(0.5); },
+    gun: (L = ARMS.gunL, R = ARMS.gunR) => hand.copy(handOf(1, R)).add(handOf(-1, L)).multiplyScalar(0.5),
     wheel: () => handLocal(1, ARMS.tyre[0], ARMS.tyre[1], hand, ARMS.tyre[2], ARMS.tyre[3]).setX(0),
+    jack: () => hand.copy(handOf(1, ARMS.jack)).add(handOf(-1, ARMS.jack)).multiplyScalar(0.5).setX(0),
+    lolli: (L, R = ARMS.lolli) => hand.copy(handOf(1, R)),
   };
-  const qk = new THREE.Quaternion(), tilt = new THREE.Quaternion();
-  for (const kind of ['camera', 'radio', 'gun', 'wheel']) {
+  const qk = new THREE.Quaternion(), tilt = new THREE.Quaternion(), xAxis = new THREE.Vector3(1, 0, 0);
+  const kitVar = new Map();   // PITCREW: `${kind}:${person}` -> { idle, work, go } kit matrices (Float32Array(16))
+  const kitMatrix = (kind, pp, act) => {
+    const look = pp.kind === 'crew' ? lookOf(pp.role) : null, arms = look && look[act];
+    if (look && !arms) return null;
+    arms ? kitAt[kind](ARMS[arms[0]], ARMS[arms[1]]) : kitAt[kind]();
+    q.setFromAxisAngle(up, pp.yaw);
+    p.set(hand.x * pp.sx, hand.y * pp.sy, hand.z * pp.sx).applyQuaternion(q).add(sv.set(pp.pos[0], pp.pos[2] || 0, pp.pos[1]));
+    qk.copy(q);
+    if (kind === 'radio') qk.multiply(tilt.setFromAxisAngle(zAxis, 0.3));
+    if (kind === 'gun') qk.multiply(tilt.setFromAxisAngle(xAxis, act === 'work' ? -0.75 : -0.35));
+    if (kind === 'lolli' && act === 'go') qk.multiply(tilt.setFromAxisAngle(xAxis, 1.25));
+    return m4.compose(p, qk, sv.set(1, 1, 1)).toArray(new Float32Array(16));
+  };
+  for (const kind of ['camera', 'radio', 'gun', 'wheel', 'jack', 'lolli']) {
     const list = kit[kind];
     if (!list.length) continue;
     const m = new THREE.InstancedMesh(kitGeometry(kind, lod), kitMat, list.length);
     list.forEach(([pi], k) => {
       const pp = people[pi];
-      kitAt[kind]();
-      q.setFromAxisAngle(up, pp.yaw);
-      p.set(hand.x * pp.sx, hand.y * pp.sy, hand.z * pp.sx).applyQuaternion(q).add(sv.set(pp.pos[0], pp.pos[2] || 0, pp.pos[1]));
-      qk.copy(q);
-      if (kind === 'radio') qk.multiply(tilt.setFromAxisAngle(zAxis, 0.3));
-      if (kind === 'gun') qk.multiply(tilt.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.35));
-      m4.compose(p, qk, sv.set(1, 1, 1)); m.setMatrixAt(k, m4);
+      const v = { idle: kitMatrix(kind, pp, 'idle') };
+      if (pp.kind === 'crew') for (const act of ['work', 'go']) v[act] = kitMatrix(kind, pp, act) || v.idle;
+      kitVar.set(`${kind}:${pi}`, v);
+      m.instanceMatrix.array.set(v.idle, k * 16);
     });
     kitMeshes.push(m);
   }
@@ -383,54 +429,61 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
   const meshes = [bodies, ...headMeshes, flags, structs, tyreMesh, ...kitMeshes].filter((m) => m.count > 0);
   for (const m of meshes) { m.frustumCulled = false; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.instanceMatrix.needsUpdate = true; scene.add(m); }
 
-  // ---- PITS: crews walk out to a car in their box (pits.js crewTargets gives where to stand) ----
-  // Each crew member's instance matrices (body, head, hair / hat, hand-held kit) are moved as one rigid body:
-  // M = T(pos) * Ry(yaw - yaw0) * T(-home) * M0. Only members away from home are touched, so it costs nothing
-  // between stops.
+  // ---- PITS / PITCREW: crews walk out to a car in their box and act the stop out ----
+  // pits.js crewTargets gives each team's stations (pitcrew.js crewStations); pitcrew.js stepMember walks each
+  // member there and back. Each member's instance matrices (body, head, hair / hat, hand-held kit) move as one
+  // rigid body: M = T(pos) * Ry(yaw - yaw0) * T(-home) * M0; a crouch drops everything but the body (the body
+  // shader folds its legs itself, from aStyle.z). The kit's M0 follows the act (gun down at the hub, lollipop
+  // up). Only members away from home are touched, so it costs nothing between stops.
   const crew = [];
+  const styleAttr = inst.aStyle;
   if (crewOf.length && N) {
     const wearIdx = new Map();           // the same ordering as crowd.js headSet: wear types by first use
     const types = [];
     heads.forEach((h, k) => { for (const tp of [h.hair, h.hat]) if (tp) { if (!types.includes(tp)) types.push(tp); } });
     const counts = types.map(() => 0);
     heads.forEach((h, k) => { for (const tp of [h.hair, h.hat]) if (tp) { const ti = types.indexOf(tp); wearIdx.set(`${k}:${tp}`, [ti, counts[ti]++]); } });
-    const kitKinds = ['camera', 'radio', 'gun', 'wheel'].filter((kd) => kit[kd].length);
+    const kitKinds = ['camera', 'radio', 'gun', 'wheel', 'jack', 'lolli'].filter((kd) => kit[kd].length);
     crewOf.forEach((list, t) => {
       crew[t] = (list || []).map(({ k, role }) => {
-        const pp = people[k], refs = [[bodies.instanceMatrix, k]];
+        const pp = people[k], refs = [[bodies.instanceMatrix, k, null, true]];
         if (headMeshes[0]) refs.push([headMeshes[0].instanceMatrix, k]);
         for (const tp of [heads[k].hair, heads[k].hat]) if (tp) { const w = wearIdx.get(`${k}:${tp}`); if (w && headMeshes[1 + w[0]]) refs.push([headMeshes[1 + w[0]].instanceMatrix, w[1]]); }
-        kitKinds.forEach((kd, mi) => { const j = kit[kd].findIndex(([pi]) => pi === k); if (j >= 0 && kitMeshes[mi]) refs.push([kitMeshes[mi].instanceMatrix, j]); });
-        return { role, home: [pp.pos[0], pp.pos[1], pp.yaw], cur: [pp.pos[0], pp.pos[1], pp.yaw], away: false,
-          refs: refs.map(([a, i]) => [a, i, a.array.slice(i * 16, i * 16 + 16)]) };
+        kitKinds.forEach((kd, mi) => { const j = kit[kd].findIndex(([pi]) => pi === k); if (j >= 0 && kitMeshes[mi]) refs.push([kitMeshes[mi].instanceMatrix, j, kitVar.get(`${kd}:${k}`)]); });
+        return { k, sy: pp.sy, look: lookOf(role), m: newMember(role, [pp.pos[0], pp.pos[1], pp.yaw]), act: 'idle', crouch: 0,
+          refs: refs.map(([a, i, v, body]) => ({ a, i, body: !!body, v, m0: a.array.slice(i * 16, i * 16 + 16) })) };
       });
     });
   }
-  const _D = new THREE.Matrix4(), _R = new THREE.Matrix4(), _B = new THREE.Matrix4(), _o = new THREE.Matrix4();
+  const _D = new THREE.Matrix4(), _R = new THREE.Matrix4(), _B = new THREE.Matrix4(), _o = new THREE.Matrix4(), _Dk = new THREE.Matrix4();
   const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-  function placeCrew(m) {
-    const [hx, hz, hy] = m.home, [x, z, yaw] = m.cur;
+  function placeCrew(mm) {
+    const m = mm.m, [hx, hz, hy] = m.home, [x, z, yaw] = m.cur, cr = m.crouch;
+    const drop = KNEE * (1 - Math.cos(1.5708 * cr)) * mm.sy;
     _D.makeTranslation(-hx, 0, -hz).premultiply(_R.makeRotationY(wrapA(yaw - hy))).premultiply(_B.makeTranslation(x, 0, z));
-    for (const [a, i, m0] of m.refs) { _o.fromArray(m0).premultiply(_D).toArray(a.array, i * 16); a.needsUpdate = true; }
+    _Dk.copy(_D).premultiply(_B.makeTranslation(0, -drop, 0));
+    for (const r of mm.refs) {
+      const m0 = r.v ? r.v[m.act] || r.v.idle : r.m0;
+      _o.fromArray(m0).premultiply(r.body ? _D : _Dk).toArray(r.a.array, r.i * 16); r.a.needsUpdate = true;
+    }
+    if (m.act !== mm.act) {   // arms for this act
+      mm.act = m.act;
+      const arms = mm.look[m.act] || mm.look.idle, L = ARMS[arms[0]], R = ARMS[arms[1]];
+      armAttr.setXYZW(mm.k, L[0], R[0], packAng(L[1], L[2], L[3]), packAng(R[1], R[2], R[3])); armAttr.needsUpdate = true;
+    }
+    if (Math.abs(cr - mm.crouch) > 1e-4) { mm.crouch = cr; styleAttr.setZ(mm.k, cr); styleAttr.needsUpdate = true; }
   }
-  // targets: Map(team -> { gun, tyre, chief }: [x, z, yaw] or null); everyone else walks home. dt: seconds.
+  // targets: Map(team -> { role: [x, z, yaw, act, crouch] | null }) from pits.crewTargets; everyone else walks
+  // home. dt: seconds.
   function setCrews(targets, dt) {
     if (!crew.length) return;
-    const step = Math.max(0, dt) * 4.5, turn = Math.max(0, dt) * 7;   // walk 4.5 m/s, turn 7 rad/s
     crew.forEach((list, t) => {
       if (!list) return;
-      const tg = targets?.get(t);
-      for (const m of list) {
-        const want = (tg && tg[m.role]) || m.home;
-        const c = m.cur, dx = want[0] - c[0], dz = want[1] - c[1], d = Math.hypot(dx, dz), dy = wrapA(want[2] - c[2]);
-        if (d < 1e-3 && Math.abs(dy) < 1e-3) { if (m.away && want === m.home) { m.away = false; c[0] = want[0]; c[1] = want[1]; c[2] = want[2]; placeCrew(m); } continue; }
-        const f = d > step ? step / d : 1;
-        c[0] += dx * f; c[1] += dz * f;
-        // face where they are walking, then the target heading once there
-        const head = d > 0.35 ? Math.atan2(-dx, -dz) : want[2];
-        c[2] = wrapA(c[2] + Math.max(-turn, Math.min(turn, wrapA(head - c[2]))));
-        m.away = true;
-        placeCrew(m);
+      const tg = targets?.get(t) || null;
+      for (const mm of list) {
+        const want = tg ? tg[mm.m.role] || null : null;
+        if (mm.m.state === 'home' && !want) continue;
+        if (stepMember(mm.m, want, dt)) placeCrew(mm);
       }
     });
   }
@@ -483,6 +536,7 @@ export function buildTrackPeople(scene, T, theme, ctx = {}) {
     }
   }
 
-  return { update, setFlag, setCrews, posts, starter, count: N, meshes, get waving() { return waving.size; },
-    get crewAway() { let n = 0; for (const l of crew) if (l) for (const m of l) if (m.away) n++; return n; } };
+  return { update, setFlag, setCrews, posts, starter, count: N, meshes, crewRoles: roles, get waving() { return waving.size; },
+    get crewAway() { let n = 0; for (const l of crew) if (l) for (const mm of l) if (mm.m.state !== 'home') n++; return n; },
+    crew };   // PITCREW: crewRoles for pits.crewTargets; crew (tests) = team -> [{ m: member, act, crouch }]
 }

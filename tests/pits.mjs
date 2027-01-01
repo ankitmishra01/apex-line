@@ -280,10 +280,10 @@ console.log('\n== crew');
     if (!set && a.laps === 0 && a.s > T.L * 0.5) { set = true; pits.request(a, 'tyres'); homeBefore = pits.crewTargets(cars).size; }
     if (a.pit?.phase === 'service' && a.pit.el > 1.5 && !near) {
       const m = pits.crewTargets(cars).get(2);
-      near = m && ['gun', 'tyre', 'chief'].every((r) => m[r] && Math.hypot(m[r][0] - a.x, m[r][1] - a.z) < 4.5);
+      near = m && ['lolli', 'jackF', 'jackR', 'gun0', 'gun1', 'gun2', 'gun3', 'tyre0', 'wing'].every((r) => m[r] && Math.hypot(m[r][0] - a.x, m[r][1] - a.z) < 4.5);
     }
   } });
-  check(homeBefore === 0 && near, 'crew targets: nobody out before the stop, gun, tyre carrier and chief around the car during it');
+  check(homeBefore === 0 && near, 'crew targets: nobody out before the stop; lollipop, both jacks, four guns, tyre carriers and the wing man round the car during it (PITCREW)');
 }
 
 // ---------------------------------------------------------------------------------------------

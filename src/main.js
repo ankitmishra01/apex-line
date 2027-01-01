@@ -38,6 +38,7 @@ import { Commentary, CommentaryUI } from './commentary.js';
 // TYRES: wear, flat spots and punctures for every driver (physics hooks in physics.js; this file: seed, HUD, captions, fx)
 import { seedTyres, tyreState, wheelLabel, emitTyreFx, withTyres, tyreClass, forcePuncture } from './tyres.js';
 import { createPits, pitAdvice, pitIssue, inPits } from './pits.js';   // PITS: pit stops for repairs (see the PITS block)
+import { poseVehicle, stopSummary } from './pitcrew.js';   // PITCREW: the stop acted out (jacks, wheels, wing; HUD line)
 import { touchActive } from './input.js';
 import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
 import { controlsHtml } from './ui/help.js';   // UI: controls help (pause screen, first-race coach card)
@@ -652,7 +653,7 @@ function pitEvent(e) {
   commentary.event(e);   // commentary hook: "X dives into the pits", "a 21-second stop for Y", "comes out in P7"
   const c = e.car;
   if (e.type === 'pit_out' && c?.player) {
-    pitUi.done = `Stop ${(e.stop || 0).toFixed(1)} s · pit lane ${(e.secs || 0).toFixed(1)} s`; pitUi.doneT = 5;
+    pitUi.done = `${stopSummary(c.pit?.lastSv, e.stop || 0)} · pit lane ${(e.secs || 0).toFixed(1)} s`; pitUi.doneT = 6;   // PITCREW: what was done
     pitUi.seen.clear();   // a new problem after the stop gets its own suggestion
   }
 }
@@ -680,8 +681,10 @@ function pitHud(c) {
     if (pitUi.doneT > 0) pitUi.doneT -= real;
     const touch = document.body.classList.contains('touch');
     if (st.phase === 'service' || st.phase === 'release') {
-      const rows = (st.items || []).map((it) => `<li class="${it.done ? 'ok' : ''}"><span>${it.label}</span><span>${it.done ? '✓' : it.t.toFixed(1) + ' s'}</span></li>`).join('');
-      html = `<div class="ph">Pit stop <small>${PLAN_LABEL[st.plan] || ''}</small></div><div class="cd">${st.phase === 'service' ? st.left.toFixed(1) : 'GO'}</div><ul>${rows}</ul>` +
+      // PITCREW: each job with a progress bar (in 5% steps, so the panel is not rebuilt every frame), the stop's total
+      const rows = (st.items || []).map((it) => `<li class="${it.done ? 'ok' : it.p > 0 ? 'on' : ''}"><span>${it.label}</span><span>${it.done ? '✓' : it.t.toFixed(1) + ' s'}</span>` +
+        `<i style="width:${Math.round(it.p * 20) * 5}%"></i></li>`).join('');
+      html = `<div class="ph">Pit stop <small>${PLAN_LABEL[st.plan] || ''} · ${st.total.toFixed(1)} s</small></div><div class="cd">${st.phase === 'service' ? st.left.toFixed(1) : 'GO'}</div><ul>${rows}</ul>` +
         (st.held ? '<div class="hold">Wait: car passing in the fast lane</div>' : '');
     } else if (st.phase === 'box' && st.queued) html = `<div class="lim">PIT LIMITER ${st.limit}</div><div class="sub">Box busy: waiting for your teammate</div>`;
     else if (st.lim) html = `<div class="lim">PIT LIMITER ${st.limit}</div>`;
@@ -1194,7 +1197,7 @@ function podiumStop() {
   el.results.classList.remove('podium');
 }
 function podiumFrame(real) {
-  podiumOrder.forEach((c, k) => { podiumProxies[k].t += real; c.updMesh(meshes[cars.indexOf(c)], podiumProxies[k]); });
+  podiumOrder.forEach((c, k) => { podiumProxies[k].t += real; c.updMesh(meshes[cars.indexOf(c)], podiumProxies[k]); poseVehicle(meshes[cars.indexOf(c)], c.kind, null); });   // PITCREW: off the jacks
   for (const o of podiumSeated) o.visible = false;   // (a bike's update shows its rider again)
   podium.update(reducedMotion ? 0 : real, real);   // reduced motion: the confetti hangs still; the drivers celebrate calmly
   podiumT += real;
@@ -1237,7 +1240,7 @@ function rpSync() {
 function replayFrame(real) {
   replay.step(real);
   replay.apply(proxies);
-  cars.forEach((c, k) => c.updMesh(meshes[k], proxies[k]));
+  cars.forEach((c, k) => { c.updMesh(meshes[k], proxies[k]); if (pits.active) poseVehicle(meshes[k], c.kind, pits.vehiclePose(proxies[k])); });   // PITCREW
   const info = replay.camera(camera, proxies, meshes, real);
   replayFocus = info.target;
   feelReplayCam();   // FEEL: cut to the crash spot as the replay passes a Big crash
@@ -1695,7 +1698,7 @@ function frame(now) {
   // Low: fewer shadows and parts on distant vehicles, only while racing (replay, podium, menu: full detail).
   // Runs before the mesh updates, so they still decide the parts they manage (wheel faces, valves, wing, rider).
   vehicleLod(meshes, camera, state === 'race' || state === 'countdown' ? quality().level : 'full');
-  cars.forEach((c, k) => { if (!posedElsewhere(c)) c.updMesh(meshes[k], c); });
+  cars.forEach((c, k) => { if (!posedElsewhere(c)) { c.updMesh(meshes[k], c); if (pits.active) poseVehicle(meshes[k], c.kind, pits.vehiclePose(c)); } });   // PITCREW: jacks, wheels, wing
   if (state === 'menu' && camMode !== 'free') {
     // slow orbit around the grid as an attract screen
     menuOrbit += real * 0.15;
@@ -1745,7 +1748,7 @@ function frame(now) {
   }
   skids.update();
   people.update(paused ? 0 : real, cars);
-  if (pits.active) people.setCrews?.(pits.crewTargets(state === 'replay' && proxies ? proxies : cars), paused ? 0 : real * (state === 'replay' ? replay?.speed || 1 : TIME_SCALE));   // PITS: crews at work
+  if (pits.active) people.setCrews?.(pits.crewTargets(state === 'replay' && proxies ? proxies : cars, people.crewRoles), paused ? 0 : real * (state === 'replay' ? replay?.speed || 1 : TIME_SCALE));   // PITS: crews at work; PITCREW: the crew people.js built
   {
     // weather visuals: rain, darker sky, wet road, spray, rain lights, umbrellas in the stands
     const night = world.sky.state.night || 0;
