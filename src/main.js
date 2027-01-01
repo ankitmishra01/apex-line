@@ -27,6 +27,7 @@ import { setPartLostHook, PART_NAMES as MESH_PARTS } from './carMesh.js';   // F
 import { Feel, feelMode, readImpact, crashCamSpot, diagramSvg, partKey, partStyle, DIAGRAM_PARTS } from './feel.js';   // FEEL
 import { Engine, gearAndRpm } from './audio.js';
 import { Sfx } from './sfx.js';   // AUDIO HOOK
+import { CamRig } from './camrig.js';   // DRIVING CAMERA: chase / cockpit rig (see updateCamera)
 // ---- replay + podium (see the "REPLAY + PODIUM" block further down) ----
 import { ReplayRecorder, ReplayPlayer, makeProxies } from './replay.js';
 import { createPodium } from './podium.js';
@@ -395,7 +396,7 @@ function update(dt) {
     if (ev === 'rain') flash(weather.words.start, 2.4);
     else if (ev === 'clearing') flash(weather.words.clear, 2.2);
   }
-  const human = readInput(dt);
+  const human = readInput(dt, player ? Math.abs(player.v) : 0);   // DRIVING: speed for the keyboard steering ramp
   for (const c of cars) {
     pits.update(c, dt, raceT, { racing: state === 'race', autoPlayer: c.player && touchActive(), aiPlayer: c.player && AUTO });   // PITS
     let inp;
@@ -469,46 +470,36 @@ function showResults() {
 }
 
 // ---------- camera + HUD ----------
-const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+// DRIVING CAMERA (src/camrig.js): chase cam on springs (yaw lag, slides show the flank, range breathes with
+// acceleration, looks into the corner), cockpit head moving with g, FOV with speed, a fine road buzz. Reduced motion
+// (prefers-reduced-motion or the Camera shake menu at Reduced / Off) shrinks all of it and drops the buzz.
+const camRig = new CamRig(), _eye = new THREE.Vector3();
 let camInit = false;
 function updateCamera(dt) {
   if (camMode === 'free' && freeCam) { camera.position.set(...freeCam.pos); camera.lookAt(...freeCam.at); camera.fov = freeCam.fov || 50; camera.updateProjectionMatrix(); return; }
   const c = player; if (!c) return;
-  if (feelCameraOverride()) { feelCamera(c, 'chase', dt); camera.updateProjectionMatrix(); return; }   // FEEL: slow-mo crash cam
-  const hx = Math.cos(c.h), fz = Math.sin(c.h);
-  const sp = Math.max(0, c.v);
+  if (feelCameraOverride()) { feelCamera(c, 'chase', dt); camera.updateProjectionMatrix(); camInit = false; return; }   // FEEL: slow-mo crash cam
   const bikeUd = c.kind === 'bike' ? meshes[cars.indexOf(c)]?.userData : null;
   const truck = c.kind === 'truck';
+  if (!camInit) camRig.reset();
+  camInit = true;
+  const calm = reducedMotion || feel.mode === 'calm' ? 0.35 : feel.mode === 'off' ? 0.5 : 1;
+  let eye = null;
+  if (camMode === 'cockpit' && truck) eye = truckEye(meshes[cars.indexOf(c)], _eye);
+  else if (camMode === 'cockpit' && bikeUd) eye = bikeUd.eyeValid ? bikeUd.eye : null;
+  const rig = camRig.update(c, { mode: camMode === 'cockpit' && (!bikeUd || eye) ? 'cockpit' : 'chase', calm, eye, buzz: feel.mode !== 'off' });
+  camera.position.set(rig.pos.x, rig.pos.y, rig.pos.z);
+  camera.lookAt(rig.look.x, rig.look.y, rig.look.z);
+  camera.fov = rig.fov;
   if (camMode === 'cockpit' && truck) {
-    // TRUCK: from the driver's seat, rolling and pitching with the cab
-    const m = meshes[cars.indexOf(c)];
-    truckEye(m, camera.position);
-    const cab = m.userData.cab, kick = c.kick || {};   // the cab's lagged attitude + impact kick (if any)
-    camera.lookAt(c.x + hx * 40, camera.position.y - 1.2 + (cab.p + (kick.pitch || 0)) * 40, c.z + fz * 40);
+    // TRUCK: from the driver's seat, rolling and pitching with the cab (its lagged attitude + impact kick, if any)
+    const cab = meshes[cars.indexOf(c)].userData.cab, kick = c.kick || {};
+    camera.rotateX(cab.p + (kick.pitch || 0));
     camera.rotateZ(-(cab.r + (kick.roll || 0)));
     if (kick.head) camera.rotateX(-kick.head);
-    camera.fov = 66 + sp * 0.08;
-  } else if (camMode === 'cockpit' && bikeUd) {
-    if (bikeUd.eyeValid) camera.position.copy(bikeUd.eye);
-    else camera.position.set(c.x - hx * 6, 2.5, c.z - fz * 6);
-    camera.lookAt(c.x + hx * 30, 0.8, c.z + fz * 30);
+  } else if (camMode === 'cockpit' && bikeUd && eye) {
     camera.rotateZ(-(bikeUd.camLean || 0) * 0.7);
-    camera.fov = 62 + sp * 0.06;
-  } else if (camMode === 'cockpit') {
-    camera.position.set(c.x - hx * 0.15, 0.92, c.z - fz * 0.15);
-    camera.lookAt(c.x + hx * 30, 0.75, c.z + fz * 30);
-    camera.fov = 58 + sp * 0.06;
-  } else {
-    const back = bikeUd ? 5.5 : truck ? 11.5 : 7, up = bikeUd ? 2.0 : truck ? 4.6 : 2.2;   // TRUCK: higher, further back
-    const want = new THREE.Vector3(c.x - hx * back, up, c.z - fz * back);
-    const look = new THREE.Vector3(c.x + hx * (truck ? 9 : 6), truck ? 2.0 : 1.0, c.z + fz * (truck ? 9 : 6));
-    const k = camInit ? 1 - Math.exp(-dt * 9) : 1;
-    camPos.lerp(want, k); camLook.lerp(look, camInit ? 1 - Math.exp(-dt * 14) : 1);
-    camInit = true;
-    camera.position.copy(camPos);
-    camera.lookAt(camLook);
-    camera.fov = 62 + sp * (truck ? 0.2 : 0.17);
-  }
+  } else if (rig.roll) camera.rotateZ(-rig.roll);
   feelCamera(c, camMode === 'cockpit' ? (bikeUd ? 'bikeCockpit' : 'cockpit') : 'chase', dt);   // FEEL: FOV punch + trauma shake (kerb/gravel floors)
   camera.updateProjectionMatrix();
 }
@@ -743,7 +734,7 @@ function feelCameraOverride() {
 }
 function feelCamera(c, view, dt) {
   camera.fov = feel.fov(camera.fov);
-  feel.surface(!!c.kerb, !!c.inGravel, Math.abs(c.v || 0), dt);
+  feel.surface(!!c.kerb, !!c.inGravel, Math.abs(c.v || 0), dt, c.onGrass ? 1 : c.edge || 0);   // DRIVING: grass / two wheels off shake a little
   feel.applyCamera(camera, view);
 }
 // Replay: cut to the crash spot for ~1 s when the replay passes a Big crash (no time change; controls untouched)
