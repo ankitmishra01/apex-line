@@ -55,6 +55,17 @@ const B = {
     'Spray everywhere on the grid at {circuit}. This could be chaos.',
     'A wet one at {circuit}. {pole} on pole, but pole means less in the rain.',
   ],
+  // QUALI: after a qualifying lap the intro talks about your grid slot ({gridw} = sixth ...)
+  intro_pole_you: [
+    'Pole position for you at {circuit}. Now you have to keep it.',
+    'You qualified on pole at {circuit}. {laps} to defend it.',
+    'Nobody went quicker than you in qualifying. You start from pole at {circuit}.',
+  ],
+  intro_grid_you: [
+    'Qualifying put you {gridw} on the grid at {circuit}. {laps} to move forward.',
+    'You line up {gridw} at {circuit} after that qualifying lap.',
+    'After qualifying you start {gridw} at {circuit}. Let us see what you can do from there.',
+  ],
   intro_night: [
     'Under the lights at {circuit}. {n} {field}, {laps} to go.',
     'Night racing at {circuit}, and the floodlights are blazing. {pole} on pole.',
@@ -869,7 +880,7 @@ export class Commentary {
   }
 
   // Call when the grid is set and the countdown starts.
-  reset({ cars, T, circuit = {}, totalLaps = 3, weather = null, arcade = false, night = false } = {}) {
+  reset({ cars, T, circuit = {}, totalLaps = 3, weather = null, arcade = false, night = false, quali = false } = {}) {
     this.rng = mulberry(this.seed + (this.log.length * 7919));
     this.cars = cars; this.T = T; this.circuit = circuit; this.totalLaps = totalLaps; this.weather = weather; this.arcade = arcade;
     this.map = mapCorners(T);
@@ -899,7 +910,9 @@ export class Commentary {
     if (!this.enabled) return;
     const wet = (weather?.wet || 0) > 0.4, px = this._px();
     const bank = wet ? (px ? 'intro_' + px : 'intro_wet') : night && this.rng() < 0.6 ? 'intro_night' : 'intro';
-    this._say(bank, { pri: 6, ttl: 4, vars: {} });
+    const g = quali && !wet && this.player ? this.info.get(this.player).grid : 0;   // QUALI: your grid slot after qualifying
+    if (g) this._say(g === 1 ? 'intro_pole_you' : 'intro_grid_you', { pri: 6, ttl: 4, vars: { gridw: ordw(g) } });
+    else this._say(bank, { pri: 6, ttl: 4, vars: {} });
   }
 
   // dust or ash storms on space circuits use their own lines, never the rain ones

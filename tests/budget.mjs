@@ -41,7 +41,7 @@ async function measure(id, box = {}) {
     const send = (method, params = {}) => new Promise((r) => { const i = ++n; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
     const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
     await send('Runtime.enable');
-    await send('Page.navigate', { url: `${BASE}?circuit=${id}` });
+    await send('Page.navigate', { url: `${BASE}?circuit=${id}&grid=back` });
     for (let t = 0; t < 150 && !(await ev('!!window.__apex')); t++) await sleep(200);
     await ev(`__apex.load('${id}')`);
     await ev(`__apex.setQuality('${Q}')`); await sleep(1000);

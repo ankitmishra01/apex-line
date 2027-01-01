@@ -42,13 +42,15 @@ import { touchActive } from './input.js';
 import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
 import { controlsHtml } from './ui/help.js';   // UI: controls help (pause screen, first-race coach card)
 import { LapTiming, neighbours, signed } from './ui/timing.js';   // UI: sectors, lap delta, gaps either side
+import { parseGrid, backGrid, randomGrid, gridFromTimes, qualiOrder, qualiPace, aiQualiTimes, rollingStart } from './qualifying.js';   // QUALI
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
 const TIME_SCALE = Math.max(1, +params.get('ts') || 1);
 const STEP = 1 / 120;
 
-// The field: 11 computer drivers (grid order = array order, quickest first) and you, from the back.
+// The field: 11 computer drivers (quickest first) and you. QUALI: the grid comes from the menu's Start option
+// (qualifying lap, back of the grid = this order, or random); team, livery and pit box stay with the driver.
 // All names, teams and liveries are made up. Bikes use the same roster. number = race number.
 const DRIVERS = [
   { name: 'R. Okafor', team: 'Aqualis Racing', livery: { main: 0x0fb5a6, accent: 0xf4f4f4, helmet: 0xffffff, number: 7 }, skill: 0.965 },
@@ -271,7 +273,8 @@ function disposeUnused(oldRoots, keepRoots) {
   for (const r of keepRoots) if (r) each(r, (x) => keep.add(x));
   for (const r of oldRoots) each(r, (x) => { if (!keep.has(x) && !done.has(x)) { done.add(x); x.dispose(); } });
 }
-function resetRace() {
+function resetRace(qs = false) {   // QUALI: qs = a qualifying session (you alone, rolling start)
+  quali = null; qualiHide();   // QUALI
   for (const m of meshes) scene.remove(m);
   const oldMeshes = meshes;
   cars = []; meshes = []; finishOrder = [];
@@ -281,10 +284,11 @@ function resetRace() {
   const raceSeed = (params.get('seed') ? +params.get('seed') : Math.floor(Math.random() * 2 ** 32)) >>> 0;
   let rs = raceSeed || 1;
   const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
+  const slots = qualiSlots(timeTrial, raceSeed);   // QUALI: grid slot per driver
   DRIVERS.forEach((d, k) => {
-    if (timeTrial && !d.player) return;
-    const g = gridSlot(T, k);   // grid slot k: the player is last in DRIVERS, so starts from the back
+    if ((timeTrial || qs) && !d.player) return;   // QUALI
     const kind = vehicleKind(el.vehicleSel?.value);   // trucks race only trucks, stock cars only stock cars
+    const g = qs ? { i: rollingStart(T, kind).i, lat: 0 } : gridSlot(T, slots[k]);   // QUALI: k stays the driver (box, lane, livery)
     const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, {
       drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 + (rnd() - 0.5) * 0.7, seed: Math.floor(rnd() * 2 ** 31) },
@@ -303,7 +307,8 @@ function resetRace() {
     c.updMesh(m, c);
   });
   player = cars.find((c) => c.player);
-  pitsReset(timeTrial);   // PITS: time trial (no rivals) has no pit stops
+  if (qs) player.v = rollingStart(T, player.kind).v0;   // QUALI: rolling start
+  pitsReset(timeTrial || qs);   // PITS: time trial (no rivals) has no pit stops; QUALI: nor qualifying
   feelReset();   // FEEL
   disposeUnused(oldMeshes, [...meshes, ghost.mesh]);
   skids?.clear();
@@ -337,8 +342,10 @@ function startCountdown() {
   timeMode = el.timeSel.value;
   const wantArcade = el.modeSel.value === 'arcade';
   if (wantArcade !== arcadeOn) { arcadeOn = wantArcade; makeArcade(); }
+  if (qualiWanted()) { startQuali(); return; }   // QUALI: one timed lap first; its table starts the race
   if (el.circuitSel.value !== circuit.id) loadCircuit(el.circuitSel.value);
   else resetRace();
+  const qualified = qualiGrid; lastGrid = qualiGrid; qualiGrid = null;   // QUALI: a grid is used once
   applyTime(0);
   state = 'countdown';
   countdownT = 0;
@@ -351,7 +358,7 @@ function startCountdown() {
   engine.start();
   // commentary hook: new race for the booth
   cmtUI.stop();
-  commentary.reset({ cars, T, circuit, totalLaps, weather, arcade: !!arcade, night: (world.sky.state?.night || 0) > 0.5 });
+  commentary.reset({ cars, T, circuit, totalLaps, weather, arcade: !!arcade, night: (world.sky.state?.night || 0) > 0.5, quali: !!qualified });   // QUALI
 }
 
 function progress(c) {
@@ -381,7 +388,8 @@ function updateLaps(c) {
     }
     if (c.laps >= totalLaps && !c.finished) {
       c.finished = true; c.finishTime = raceT; finishOrder.push(c);
-      if (c.player) { flash(finishOrder.length === 1 ? 'You win!' : `Finished P${finishOrder.length}`, 3); doneT = raceT; }
+      if (c.player && quali) qualiEnd(c.lastLap);   // QUALI
+      else if (c.player) { flash(finishOrder.length === 1 ? 'You win!' : `Finished P${finishOrder.length}`, 3); doneT = raceT; }
     } else if (c.player && totalLaps > 1 && c.laps === totalLaps - 1) flash('Final lap', 1.6);
   }
   c.prevS = c.s;
@@ -408,6 +416,7 @@ function update(dt) {
   }
   if (state !== 'race' && state !== 'done') return;
   raceT += dt;
+  if (quali) qualiTick();   // QUALI
   {
     const ev = weather.update(dt, state === 'race');
     T.wet = weather.wet; T.lineDry = weather.lineDry;
@@ -440,7 +449,7 @@ function update(dt) {
   collideCars(cars, dt);
   if (state === 'race') replayRec?.sample(raceT, cars, T.L);   // REPLAY: ~30 Hz ring buffer
   ghostRecord();
-  if (arcade && state === 'race') {
+  if (arcade && state === 'race' && !quali) {   // QUALI: no items in qualifying
     arcade.update(dt, cars, raceT);
     for (const c of cars) if ((!c.player || AUTO) && !c.finished && (c.item === 'nitro' || c.item === 'shield' || raceT > (c.launch?.calm ?? 0)) && aiItemDecision(c, cars, T, arcade)) arcade.use(c);
     for (const c of cars) {
@@ -449,7 +458,7 @@ function update(dt) {
       if (pull) arcade.shoot(c);
     }
   }
-  cmtTick(dt);   // commentary hook: before impacts are consumed below
+  if (!quali) cmtTick(dt);   // commentary hook: before impacts are consumed below (QUALI: quiet in qualifying)
   for (const c of cars) {
     if (c.impact) { const im = c.impact; c.impact = null; c.meshImpact = im; feelImpact(c, im); sfx.impact(c, im, player); }   // FEEL: effects, shake, hit-stop, crash cam; AUDIO HOOK
     feelParts(c);                                                                // FEEL: parts off -> debris
@@ -471,7 +480,7 @@ function update(dt) {
     } else fx.tyre(c);
   }
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) el.msg.textContent = ''; }
-  if (player.finished && state === 'race' && raceT - doneT > 4) showResults();
+  if (player.finished && state === 'race' && !quali && raceT - doneT > 4) showResults();   // QUALI
 }
 
 function showResults() {
@@ -559,7 +568,7 @@ function updateHud() {
   const order = [...cars].sort((a, b) => progress(b) - progress(a));
   el.pos.innerHTML = `${order.indexOf(c) + 1}<small>/${cars.length}</small>`;
   el.lap.innerHTML = `${Math.min(totalLaps, Math.max(1, c.laps + 1))}<small>/${totalLaps}</small>`;
-  el.cur.textContent = state === 'race' && !c.finished ? fmt(raceT - c.lapStart) : fmt(NaN);
+  el.cur.textContent = state === 'race' && !c.finished && !(quali && c.laps < 0) ? fmt(raceT - c.lapStart) : fmt(NaN);   // QUALI: clock from the line
   el.last.textContent = fmt(c.lastLap);
   el.best.textContent = fmt(c.best);
   el.speed.textContent = Math.round(Math.abs(c.v) * 3.6);
@@ -1483,6 +1492,83 @@ addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'race' && !paused && !AUTO) setPaused(true); });
 // ======================= end UI =======================
 
+// ======================= QUALI: qualifying (src/qualifying.js) =======================
+// Start: Qualifying lap (default) = you drive one timed flying lap alone, from a rolling start 220 m before the
+// line (K or Skip: no time). Meanwhile two reference laps by the real AI and physics set the rivals' pace (a slice
+// per step, no hitch); each rival's time is placed by skill with a small spread from the session seed (?seed=N
+// replays). The table then starts the race from the grid the times set; no time (skip, reset, out of time) = the
+// back. Championship rounds qualify too; time trial never does. Back of grid / Random grid (race seed) skip it.
+let quali = null, qualiGrid = null, lastGrid = null;   // the session; the grid it set (used once); the grid of this race (Restart)
+const qEl = { bar: $('qbar'), barT: $('qbar-t'), box: $('quali-res'), body: $('q-body'), sum: $('q-sum'), where: $('q-where') };
+const gridMode = () => $('grid')?.value || 'quali';
+const qualiKey = () => `${el.circuitSel.value}|${vehicleKind(el.vehicleSel?.value)}|${el.diffSel.value}`;
+const qualiWanted = () => gridMode() === 'quali' && !(el.diffSel.value === 'tt' && !champOn()) && qualiGrid?.key !== qualiKey();
+const meIdx = DRIVERS.findIndex((d) => d.player);
+function qualiSlots(tt, seed) {   // grid slot for each driver index
+  const n = DRIVERS.length, m = gridMode();
+  if (tt || m === 'back') return backGrid(n);
+  if (m === 'random') return randomGrid(n, seed);
+  return qualiGrid?.key === qualiKey() ? qualiGrid.slots : backGrid(n);
+}
+function startQuali() {
+  if (el.circuitSel.value !== circuit.id) loadCircuit(el.circuitSel.value);
+  resetRace(true);
+  applyTime(0);
+  totalLaps = 1;
+  const skills = DRIVERS.map((d) => (d.player ? null : (d.skill || 0.9) * difficulty));
+  quali = { phase: 'lap', key: qualiKey(), skills, pace: qualiPace(T, player.kind, skills.filter((s) => s != null)), time: NaN, times: null, why: '', endT: 0, laps: -2,
+    seed: (params.get('seed') ? +params.get('seed') : Math.floor(Math.random() * 2 ** 32)) >>> 0 };
+  state = 'race'; raceT = 0;
+  el.menu.classList.add('hidden'); el.results.classList.add('hidden'); el.lightsBox.classList.add('hidden');
+  el.hud.classList.remove('hidden'); el.hud.classList.add('quali'); qEl.bar?.classList.remove('hidden');
+  flash('Qualifying', 1.6);
+  recordBefore = +localStorage.getItem(recordKeyFor()) || NaN;
+  engine.start(); cmtUI.stop();
+}
+function qualiTick() {
+  if (quali.phase === 'lap') {
+    quali.pace.run(40);   // the rivals' reference laps, 40 steps per game step
+    if (player.laps !== quali.laps && qEl.barT) { quali.laps = player.laps; qEl.barT.textContent = player.laps < 0 ? 'Cross the line to start the clock' : 'Flying lap'; }
+    const cap = quali.pace.ref.tLo * 2 + 20;
+    if (raceT > (isFinite(cap) ? cap : 600)) qualiEnd(NaN, 'Out of time: you start from the back');
+  } else if (quali.phase === 'end' && raceT > quali.endT) qualiShow();
+}
+function qualiEnd(t, why = '') {
+  if (!quali || quali.phase !== 'lap') return;
+  const times = aiQualiTimes(quali.skills, quali.pace, quali.seed);   // finishes the reference laps if still running
+  times[meIdx] = isFinite(t) ? t : NaN;
+  const slots = gridFromTimes(times);
+  Object.assign(quali, { phase: 'end', time: times[meIdx], times, why, endT: raceT + (isFinite(t) ? 2.5 : 0.6) });
+  qualiGrid = { key: quali.key, slots };
+  player.finished = true;   // the computer brings your car round while the table shows
+  qEl.bar?.classList.add('hidden');
+  flash(isFinite(t) ? (slots[meIdx] ? `P${slots[meIdx] + 1} on the grid` : 'Pole position!') : why || 'No time', 2.5);
+}
+function qualiShow() {
+  quali.phase = 'table'; state = 'done';
+  const order = qualiOrder(quali.times), pole = quali.times[order[0]], pos = order.indexOf(meIdx) + 1;
+  qEl.where.textContent = `${circuit.name} · one flying lap`;
+  qEl.sum.innerHTML = !isFinite(quali.time) ? `<b>P${pos}</b>${esc(quali.why || 'No time: you start from the back')}`
+    : pos === 1 ? `<b>Pole</b>You start from pole position, ${fmt(quali.time)}` : `<b>P${pos}</b>on the grid, +${(quali.time - pole).toFixed(3)} s off pole`;
+  qEl.body.innerHTML = '<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Gap</td></tr>' + order.map((k, p) => {
+    const d = DRIVERS[k], t = quali.times[k];
+    return `<tr class="${d.player ? 'me' : ''}"><td>${p + 1}</td><td><span class="dot" style="background:${hex(d.livery.main)}"></span>${esc(d.name)}${p === 0 && isFinite(t) ? '<span class="fl" title="Pole position">POLE</span>' : ''}</td>` +
+      `<td>${isFinite(t) ? fmt(t) : 'No time'}</td><td>${p && isFinite(t) ? '+' + (t - pole).toFixed(3) : ''}</td></tr>`;
+  }).join('');
+  el.hud.classList.add('hidden'); qEl.box.classList.remove('hidden'); el.msg.textContent = ''; flashT = 0;
+  setTimeout(() => { if (quali?.phase === 'table') $('q-go')?.focus({ preventScroll: true }); }, 60);
+}
+function qualiHide() { qEl.bar?.classList.add('hidden'); qEl.box?.classList.add('hidden'); el.hud.classList.remove('quali'); }
+function qualiKeys(p) {
+  if (quali.phase === 'lap' && p.has('KeyK') && !paused) { qualiEnd(NaN, 'Skipped: you start from the back'); return true; }
+  if (quali.phase === 'table' && p.has('Escape')) { $('q-menu').click(); return true; }
+  return false;
+}
+$('q-skip')?.addEventListener('click', () => { if (quali?.phase === 'lap' && !paused) qualiEnd(NaN, 'Skipped: you start from the back'); });
+$('q-go')?.addEventListener('click', startCountdown);
+$('q-menu')?.addEventListener('click', () => { resetRace(); $('to-menu').click(); });
+// ======================= end QUALI =======================
+
 // ---------- keys, buttons ----------
 function handleKeys() {
   const p = takePressed();
@@ -1504,10 +1590,12 @@ function handleKeys() {
     if (state === 'race') setPaused(!paused);
   }
   if (p.has('Escape') && state === 'done' && !el.results.classList.contains('hidden')) $('to-menu').click();   // UI: Esc leaves the results
+  if (quali && qualiKeys(p)) return;   // QUALI: K skips the lap; Esc on the table goes to the menu
   if (p.has('KeyB') && state === 'race' && !paused && player && !player.finished) pits.cycle(player);   // PITS: Box this lap / plan / cancel
   // R puts you back on the track; it never repairs anything (that is what the pits are for). Not while in your box.
   if (p.has('KeyR') && state === 'race' && player && !player.finished && !['box', 'service', 'release', 'out'].includes(player.pit?.phase)) {
     pits.cancel(player);   // PITS
+    if (quali) qualiEnd(NaN, 'Lap invalid: you reset the car');   // QUALI: a reset ends the lap (back of the grid)
     const i = player.idx;
     if (player.kind !== 'car') remount(player, T); else Object.assign(player, { x: T.px[i], z: T.pz[i], h: T.ang[i], v: 0, vy: 0, yawRate: 0, steer: 0, lat: 0, air: 0, airT: 0, airY: 0 });
   }
@@ -1520,7 +1608,7 @@ $('to-menu').addEventListener('click', () => {
   state = 'menu'; cmtUI.stop(); el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
 });
 $('resume').addEventListener('click', () => setPaused(false));
-$('restart')?.addEventListener('click', () => { setPaused(false); startCountdown(); });
+$('restart')?.addEventListener('click', () => { setPaused(false); if (!quali) qualiGrid = lastGrid; startCountdown(); });   // QUALI: a restarted race keeps its grid
 $('sound')?.addEventListener('click', () => { cmtUI.onMute(engine.toggleMute()); syncSoundBtn(); });
 $('quit')?.addEventListener('click', () => {
   coachEnd(true);
@@ -1542,7 +1630,7 @@ $('quit')?.addEventListener('click', () => {
   const KEY = 'apex-line-setup';
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {}
-  for (const id of ['mode', 'vehicle', 'laps', 'difficulty', 'time', 'weather']) {
+  for (const id of ['mode', 'vehicle', 'laps', 'difficulty', 'time', 'weather', 'grid']) {   // QUALI: + grid
     const sel = $(id); if (!sel) continue;
     const v = saved[id];
     if (typeof v === 'string' && [...sel.options].some((o) => o.value === v)) sel.value = v;
@@ -1557,6 +1645,7 @@ champMenu();
 { const v = params.get('vehicle');   // only a vehicle the menu offers
   if (v && [...el.vehicleSel.options].some((o) => o.value === v)) el.vehicleSel.value = v; }
 if (params.get('weather') && el.weatherSel) el.weatherSel.value = params.get('weather');
+{ const g = parseGrid(params.get('grid')); if (g && $('grid')) $('grid').value = g; }   // QUALI: ?grid=quali|back|random
 el.vehicleSel.addEventListener('change', () => { showRecord(); if (state === 'menu') resetRace(); });
 arcadeOn = el.modeSel.value === 'arcade';
 timeMode = el.timeSel.value;
@@ -1729,6 +1818,9 @@ window.__apex = {
   get ghostMesh() { return ghost.mesh; },
   setGhost: (v) => { if (gEl.sel) gEl.sel.value = v; },
   get season() { return season; },
+  // QUALI: the session ({ phase: lap|end|table, time, times per driver, grid slot per driver }) and a skip
+  get quali() { return quali && { phase: quali.phase, time: quali.time, times: quali.times, slots: qualiGrid?.slots, ref: quali.pace.ref }; },
+  get gridMode() { return gridMode(); }, setGrid: (m) => { if ($('grid')) $('grid').value = m; }, skipQuali: () => qualiEnd(NaN, 'Skipped: you start from the back'),
   newSeason: () => champNew(),
   // commentary: log of every line said this race ({ t, speaker, name, text, bank, pri, lap })
   get commentary() { return commentary.log; },
