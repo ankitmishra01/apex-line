@@ -26,6 +26,14 @@ const fxTicks = (() => {
 })();
 console.log(`physics: spinOut ${realSpin ? 'real' : 'stub'}, hop ${realHop ? 'real' : 'stub'}, fx timers ${fxTicks ? 'physics' : 'arcade'}`);
 
+// Deterministic tests: Arcade.vrng (gun spread, hit wobble, particles) defaults to Math.random in live
+// play; here every Arcade gets a seeded stream so a failure reproduces exactly.
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const VSEED = +(process.env.ARCADE_SEED ?? 12345);
+console.log(`vrng seed ${VSEED} (override with ARCADE_SEED)`);
 const noop = () => {};
 const stubFx = { impact: noop, parts: noop, sparks: { emit: noop }, smoke: { emit: noop } };
 
@@ -33,7 +41,7 @@ const stubFx = { impact: noop, parts: noop, sparks: { emit: noop }, smoke: { emi
 for (const circ of CIRCUITS) {
   const T = buildTrack(circ.layout, circ);
   const scene = new THREE.Scene();
-  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks });
+  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, vrng: mulberry32(VSEED) });
   const all = [
     ...A.pickups.map((p) => ['pickup', p.x, p.z]),
     ...A.props.map((o) => [o.kind, o.hx, o.hz]),
@@ -57,7 +65,7 @@ for (const circ of CIRCUITS) {
   check(A.pads.length >= 4 && A.pads.length <= 6, `${circ.id}: 4-6 boost pads (${A.pads.length})`);
   check(bad.length === 0, `${circ.id}: all ${all.length} hazards/pickups on asphalt, clear of start and apexes${bad.length ? ': ' + bad.slice(0, 4).join('; ') : ''}`);
   // deterministic
-  const B = new Arcade(new THREE.Scene(), T, { spinOut, hop, effects: stubFx });
+  const B = new Arcade(new THREE.Scene(), T, { spinOut, hop, effects: stubFx, vrng: mulberry32(VSEED) });
   check(JSON.stringify(B.pads.map((p) => [p.x, p.z])) === JSON.stringify(A.pads.map((p) => [p.x, p.z])), `${circ.id}: placement is deterministic`);
   A.dispose(); B.dispose();
 }
@@ -70,7 +78,7 @@ for (const id of ['lakeside-park', 'marina-quay']) {
   const T = buildTrack(circ.layout, circ);
   const scene = new THREE.Scene();
   const events = [];
-  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, onEvent: (e) => events.push(e) });
+  const A = new Arcade(scene, T, { spinOut, hop, effects: stubFx, tickFx: !fxTicks, onEvent: (e) => events.push(e), vrng: mulberry32(VSEED) });
   const skills = Array.from({ length: GRID_SLOTS }, (_, k) => +(0.97 - 0.01 * k).toFixed(2));   // full 12-car grid
   const cars = skills.map((skill, k) => {
     const g = gridSlot(T, k);
