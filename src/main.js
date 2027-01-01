@@ -33,6 +33,7 @@ import { createPodium } from './podium.js';
 import { Recorder, ghostKey, loadGhost, saveGhostIfBest, sampleGhost, ghostTimeAt, ghostify, ghostBytes } from './ghost.js';
 import { newSeason, applyResult, standings, saveSeason, loadSeason, seasonDone, nextCircuit, pointsTable } from './championship.js';
 import { Commentary, CommentaryUI } from './commentary.js';
+import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
@@ -154,11 +155,13 @@ function loadCircuit(id) {
   circuit = CIRCUITS.find((c) => c.id === id) || CIRCUITS[0];
   theme = THEMES[circuit.theme];
   arcade?.dispose(); arcade = null;
+  assist?.clear();   // ASSIST: its line, chevrons and apex dot are disposed with the old circuit
   scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); }); });
   scene = new THREE.Scene();
   T = buildTrack(circuit.layout, circuit);
   world = buildWorld(scene, T, circuit, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   fx = new Effects(scene, theme);
+  assist = createAssist(scene, T, { hud: $('aid') }); assist.setLevel(assistLevel());   // ASSIST
   fx.attachBarriers(world.feel);   // FEEL: tyre-wall squash, barrier types, gravel
   people = buildTrackPeople(scene, T, theme, { teamColors: DRIVERS.map((d) => d.livery.main) });
   skids = createSkids(scene, { low: 1500, medium: 3000, high: 5000 }[quality().level] || 3000);
@@ -221,6 +224,15 @@ let state = 'menu';
 let cars = [], meshes = [], player = null;
 let totalLaps = 3, countdownT = 0, lightsOutAt = 0, raceT = 0, finishOrder = [], doneT = 0;
 let camMode = 'chase', paused = false, difficulty = 0.96;
+// ---- ASSIST: driving aids setting (menu "Driving aids", ?assist=, saved like the other settings) ----
+let assist = null;
+const assistSel = document.getElementById('assist');
+{
+  const want = parseAssist(params.get('assist')) || (() => { try { return parseAssist(localStorage.getItem('apex-line-assist')); } catch { return null; } })();
+  if (want && assistSel) assistSel.value = want;
+  assistSel?.addEventListener('change', () => { try { localStorage.setItem('apex-line-assist', assistSel.value); } catch {} assist?.setLevel(assistLevel()); });
+}
+const assistLevel = () => levelFor(assistSel?.value || 'auto', el.diffSel?.value);
 
 // Free the GPU resources of the previous race's vehicle meshes that the new ones don't reuse (each mesh bakes
 // its own geometry and livery textures). Shared materials / textures still in use are kept; any shared one
@@ -281,6 +293,7 @@ function startCountdown() {
   champPrepare();   // championship: picks the round's circuit, vehicle and laps (no-op in other modes)
   totalLaps = +el.lapsSel.value || 3;
   difficulty = +el.diffSel.value || 0.96;
+  assist.setLevel(assistLevel());   // ASSIST: Auto follows Rivals (championship rounds use the season's)
   timeMode = el.timeSel.value;
   const wantArcade = el.modeSel.value === 'arcade';
   if (wantArcade !== arcadeOn) { arcadeOn = wantArcade; makeArcade(); }
@@ -360,7 +373,7 @@ function update(dt) {
   const human = readInput(dt);
   for (const c of cars) {
     let inp;
-    if (c.player && !AUTO && !c.finished) inp = human;
+    if (c.player && !AUTO && !c.finished) inp = assist.assistInput(c, human);   // ASSIST: Full only, a little brake when far too fast
     else {
       const drv = c.player ? { skill: 0.93, lane: 0 } : c.drv;
       const lane = drv.lane + (arcade ? aiHazardOffset(c, T, arcade, drv.lane) : 0);
@@ -1228,6 +1241,9 @@ function frame(now) {
     if (podium) podiumFrame(real);
   }
   if (state === 'menu') menuPreviewTick(real);
+  // ASSIST: only while you race (never in the menu, replay, podium or results, never for the ghost or the AI)
+  assist.update(player, cars, real, { active: state === 'race' && !paused && !feel.crashCam.active && !el.hud.classList.contains('hidden'),
+    arcade: !!arcade, raceT, touch: document.body.classList.contains('touch') });
   ghostFrame();
   if (!paused) { applyTime(real * TIME_SCALE); fx.update(real * TIME_SCALE * feel.fxScale); }
   {
@@ -1316,6 +1332,8 @@ window.__apex = {
   get lod() { return lodStats(meshes); },
   get weather() { return weather; },
   get post() { return post; }, get scene() { return scene; }, get renderer() { return renderer; },
+  get assist() { return assist?.info(); },   // ASSIST
+  setAssist: (v) => { if (assistSel) assistSel.value = v; assist?.setLevel(assistLevel()); },   // ASSIST
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
   // replay + podium
   get replay() { return replay && { t: replay.t, t0: replay.t0, t1: replay.t1, playing: replay.playing, speed: replay.speed, follow: replay.follow, shot: replay.shot?.type }; },

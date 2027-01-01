@@ -267,6 +267,19 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 
+  /* ---------------- driving aids hint (src/assist.js): one compact line, upper centre, clear of captions and touch pads ---------------- */
+  #aid { position: fixed; left: 50%; top: 23%; transform: translateX(-50%); display: none; align-items: center; gap: 8px; pointer-events: none;
+    padding: 5px 14px 4px 12px; background: var(--panel); border-radius: 3px; box-shadow: inset 3px 0 var(--chalk);
+    font-family: var(--display); font-size: 22px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; color: var(--chalk);
+    font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  #aid.on { display: flex; }
+  #aid.amber { box-shadow: inset 3px 0 var(--amber); color: #ffd27a; }
+  #aid.red { box-shadow: inset 3px 0 var(--bad); color: #ff8a7a; }
+  #aid.green { box-shadow: inset 3px 0 #4be08a; color: #9af0bb; }
+  #aid.blue { box-shadow: inset 3px 0 var(--rain); color: #bfe4ff; }
+  #aid.fire { box-shadow: inset 3px 0 var(--amber); color: #ffe2a3; }
+  @media (max-height: 520px) { #aid { top: 19%; font-size: 17px; padding: 3px 10px 2px 9px; } }
+
   /* ---------------- ghost delta, championship (src/ghost.js, src/championship.js) ---------------- */
   #gdelta { font-family: var(--num); font-variant-numeric: tabular-nums; }
   #gdelta.ahead { color: #4be08a; } #gdelta.behind { color: var(--bad); }
@@ -376,6 +389,7 @@
   <div id="damage"></div>
   <div class="box" id="dmgmap" aria-hidden="true"></div>
   <div id="wx"></div>
+  <div id="aid"></div>
   <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, R resets, P pauses, M toggles sound, V toggles captions</div>
   <div id="touch" aria-hidden="true">
     <div id="stick"><div class="ring"></div><div id="knob"></div><small>Drag to steer</small></div>
@@ -443,6 +457,7 @@
         <label>Commentary <select id="commentary"><option value="voice">Captions + voice</option><option value="captions" selected>Captions only</option><option value="off">Off</option></select></label>
         <label>Camera shake <select id="shake"><option value="full" selected>Full</option><option value="calm">Reduced</option><option value="off">Off</option></select></label>
         <label>Ghost <select id="ghost"><option value="best" selected>Best lap</option><option value="off">Off</option></select></label>
+        <label title="Auto: Full on Easy, Light on Medium and time trial, Off on Hard">Driving aids <select id="assist"><option value="auto" selected>Auto</option><option value="full">Full</option><option value="light">Light</option><option value="off">Off</option></select></label>
       </div>
       <div class="go">
         <button id="start">Start race</button>
