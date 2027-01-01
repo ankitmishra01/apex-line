@@ -22,7 +22,7 @@ import * as THREE from '../vendor/three.module.js';
 import { poseTyres } from './tyres.js';   // TYRES: deflated / shredded tyres
 import { useSkyEnv } from './sky.js';
 import { quality } from './quality.js';
-import { RAIN, rainPulse, addGrime, addZoneDamage, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos } from './carMesh.js';
+import { RAIN, rainPulse, addGrime, addZoneDamage, setRainLights, BLUR_V0, BLUR_V1, bake, mergeGeos, carbonWeave } from './carMesh.js';
 import { BodyMotion, Spring, slideAlong, slideTime, RIDER_MU, G as GRAV } from './springs.js';
 // Rain lights are one switch for cars and bikes; re-exported here for convenience.
 export { setRainLights };
@@ -393,7 +393,7 @@ function sharedMats() {
     // vertex-coloured materials for the baked (merged) meshes
     vmatte: mat(0xffffff, 0.65, 0.1, { vertexColors: true }),
     vmetal: shiny(mat(0xffffff, 0.3, 0.85, { vertexColors: true })),
-    vcarbon: paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12 }, 0.45, 0.35, 0.5),
+    vcarbon: paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12, map: carbonWeave()[0], roughnessMap: carbonWeave()[1] }, 0.9, 0.35, 0.5),   // VFX: twill weave
   };
   return SM;
 }

@@ -59,7 +59,21 @@ const SMOKE_FRAG = `
     float shade = 0.84 + 0.3 * (0.5 - q.y) + 0.12 * (n - 0.5);   // gl_PointCoord y runs down the screen
     gl_FragColor = vec4(vC * uLight * shade, clamp(vA * dens * 1.15, 0.0, 1.0));
   }`;
-// VFX: sparks and flames stretched along their motion relative to the camera (a ~1/28 s shutter), so a spark
+// VFX: exhaust flame. A soft, flickering teardrop of burning fuel: blue-white at the core, the tint (orange or
+// blue) toward the edge, broken up by noise so a pop reads as a lick of flame rather than a disc.
+const FLAME_FRAG = `
+  varying float vA; varying vec3 vC; varying vec2 vX;
+  void main() {
+    vec2 q = gl_PointCoord - 0.5;
+    float d = length(q);
+    if (d > 0.5) discard;
+    float a = atan(q.y, q.x);
+    float edge = 0.38 + 0.1 * sin(a * 5.0 + vX.x * 40.0 + vX.y * 20.0) + 0.05 * sin(a * 11.0 - vX.x * 17.0);
+    float k = smoothstep(edge, edge * 0.2, d);
+    vec3 col = mix(vC, vec3(1.0, 0.95, 0.85), smoothstep(0.35, 0.95, k));
+    gl_FragColor = vec4(col * (0.6 + 0.9 * k), vA * k);
+  }`;
+// VFX: sparks stretched along their motion relative to the camera (a ~1/28 s shutter), so a spark
 // reads as a bright streak rather than a dot; hot white at the head, cooling to orange and red with age.
 // uVp: drawing-buffer size in pixels, uCamV: camera velocity (world m/s, from onBeforeRender).
 const STREAK_VERT = `
@@ -366,6 +380,7 @@ export class Effects {
     // VFX: streaked sparks everywhere (cheap: same point count); billowing noise smoke on Medium / High
     const rich = quality().level !== 'low';
     this.sparks = new Pool(scene, L.sparks, true, FRAG, { streak: true });
+    this.flames = new Pool(scene, L.sparks >= 400 ? 96 : 48, true, FLAME_FRAG);   // VFX: exhaust pops (additive, round licks)
     this.smoke = new Pool(scene, L.smoke, false, rich ? SMOKE_FRAG : FRAG, { drag: 0.7, fadeIn: 0.1 });
     this.dirt = theme.ground.startsWith('#c') || theme.ground.startsWith('#b') ? DUST : GRASS;
     // debris: shards (carbon chips, endplates) and big parts (wing, wheel); one shared material
@@ -634,10 +649,13 @@ export class Effects {
       const n = 3 + Math.floor(Math.random() * 4);
       for (let k = 0; k < n; k++) {
         const out = 2 + Math.random() * 5;
-        this.sparks.emit(ex, ey, ezw, fx * (v - out) + (Math.random() - 0.5) * 1.5, (Math.random() - 0.3) * 1.2, fz * (v - out) + (Math.random() - 0.5) * 1.5,
-          0.05 + Math.random() * 0.08, bike ? 0.16 : 0.22, 0.25, 0, Math.random() < 0.7 ? FLAME : FLAME2, 0.9);
+        this.flames.emit(ex, ey, ezw, fx * (v - out) + (Math.random() - 0.5) * 1.5, (Math.random() - 0.3) * 1.2, fz * (v - out) + (Math.random() - 0.5) * 1.5,
+          0.05 + Math.random() * 0.08, bike ? 0.2 : 0.3, 0.3, 0, Math.random() < 0.7 ? FLAME : FLAME2, 0.9);
       }
-      this.sparks.emit(ex - fx * 0.1, ey, ezw - fz * 0.1, fx * v, 0, fz * v, 0.06, bike ? 0.35 : 0.5, 0.2, 0, FLAME, 0.8);
+      this.flames.emit(ex - fx * 0.1, ey, ezw - fz * 0.1, fx * v, 0, fz * v, 0.07, bike ? 0.4 : 0.6, 0.2, 0, FLAME, 0.8);
+      // a few glowing carbon flecks spat out with the pop
+      for (let k = 0; k < 2; k++) this.sparks.emit(ex, ey, ezw, fx * (v - 6 - Math.random() * 6) + (Math.random() - 0.5) * 2, Math.random() * 1.5,
+        fz * (v - 6 - Math.random() * 6) + (Math.random() - 0.5) * 2, 0.15 + Math.random() * 0.15, 0.1, 0, 4, SPARK, 0.9);
     }
     st.gear = gear; st.thr = thr;
     // ---- spray: a rooster tail off each rear tyre and a mist cloud that hangs behind ----
@@ -683,7 +701,7 @@ export class Effects {
     this.smoke.uniforms.uTime.value = this.time;
     this.spray.uniforms.uLight.value = 0.7 + 0.3 * light;   // water droplets catch what light there is
     if (this.haze) this.haze.uniforms.uTime.value = this.time;
-    this.sparks.update(dt); this.smoke.update(dt); this.spray.update(dt);
+    this.sparks.update(dt); this.flames.update(dt); this.smoke.update(dt); this.spray.update(dt);
     if (this.haze) this.haze.update(dt);
     for (const k in this.debris) this.debris[k].update(dt);
     this.tyreWall?.update(dt);

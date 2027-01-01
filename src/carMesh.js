@@ -256,8 +256,8 @@ export function addGrime(material, u, y0 = 0.12, y1 = 0.42, dmg = null, dmgBox =
           float scr = step(1.0 - 0.2 * vDmgW, rnd) * dash * smoothstep(0.5, 0.2, abs(fr - 0.5)) * smoothstep(0.08, 0.45, vDmgW);
           // rubber and road scuffs: soft blotchy patches
           float n = dN(dp.xz * vec2(7.0, 9.0) + dp.y * 6.0) * 0.65 + dN(dp.xz * 23.0 - dp.y * 11.0) * 0.35;
-          float scuff = smoothstep(0.62 - 0.22 * vDmgW, 0.85, n) * smoothstep(0.0, 0.3, vDmgW);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.03), scuff * 0.7);
+          float scuff = smoothstep(0.7 - 0.14 * vDmgW, 0.9, n) * smoothstep(0.12, 0.6, vDmgW);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.03), scuff * 0.6);
           diffuseColor.rgb = mix(diffuseColor.rgb, rnd > 0.985 ? vec3(0.05) : vec3(0.66, 0.66, 0.64), scr * 0.75);
           roughnessFactor = mix(roughnessFactor, 0.8, clamp(scr + scuff * 0.6, 0.0, 1.0));
         }`);
@@ -436,6 +436,26 @@ function wheelBlurTexture() {
   x.fillStyle = '#d23a2a'; x.beginPath(); x.arc(C, C, 9, 0, Math.PI * 2); x.fill();
   BLUR_TEX = tex(c);
   return BLUR_TEX;
+}
+// VFX: carbon-fibre weave (2x2 twill) for every carbon part: [colour map, roughness map]. Each tow is a lit
+// strip whose sheen runs along it, the two directions alternating in the twill's stepped diagonal, so the clear
+// coat picks out the weave as the light moves. Repeats 6 times per UV unit. Shared; null in Node.
+let WEAVE = null;
+export function carbonWeave() {
+  if (typeof document === 'undefined') return [null, null];
+  if (WEAVE) return WEAVE;
+  const N = 128, T = 16;                                   // 8 x 8 tows
+  const [c, x] = canvas(N, N), [r, y] = canvas(N, N);
+  for (let i = 0; i < N / T; i++) for (let j = 0; j < N / T; j++) {
+    const horiz = ((i + j) >> 1) % 2 === 0;                // 2/2 twill: runs of two, stepped by one each row
+    const g = horiz ? x.createLinearGradient(0, j * T, 0, j * T + T) : x.createLinearGradient(i * T, 0, i * T + T, 0);
+    g.addColorStop(0, '#7d7f84'); g.addColorStop(0.5, horiz ? '#f0f1f4' : '#c2c4c9'); g.addColorStop(1, '#7d7f84');
+    x.fillStyle = g; x.fillRect(i * T, j * T, T, T);
+    y.fillStyle = horiz ? 'rgb(0,110,0)' : 'rgb(0,165,0)'; y.fillRect(i * T, j * T, T, T);   // roughness 0.43 / 0.65
+  }
+  WEAVE = [tex(c), tex(r, false)];
+  for (const t of WEAVE) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 6); }
+  return WEAVE;
 }
 // Carbon brake disc seen through the spokes: dark ring with rows of cooling holes on a carrier bell.
 // The emissive map is the friction ring only, hottest at the outer edge, so the glow sits where it should.
@@ -765,7 +785,8 @@ function sharedMats() {
   };
   M.face.alphaTest = 0.5;
   // vertex-coloured materials that the baked (merged) meshes use for plain-colour parts
-  M.vcarbon = paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12 }, 0.45, 0.35, 0.45);
+  const [wv, wr] = carbonWeave();
+  M.vcarbon = paint(0xffffff, { vertexColors: true, clearcoat: 0.7, clearcoatRoughness: 0.12, map: wv, roughnessMap: wr }, 0.9, 0.35, 0.45);
   M.vmatte = mat(0xffffff, 0.82, 0.05, { vertexColors: true });
   M.susp = mat(0x15161a, 0.8, 0.1);                   // uprights and ducts (folded into vmatte)
   return M;
