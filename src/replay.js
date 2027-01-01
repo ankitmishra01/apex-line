@@ -15,13 +15,13 @@ const F = {
   x: 0, z: 1, h: 2, airY: 3, steer: 4, wheelRot: 5, v: 6, brake: 7, throttle: 8, yawRate: 9,
   damage: 10, wingDamage: 11, laps: 12, lean: 13, wheelie: 14, stoppie: 15, tuck: 16, fallen: 17,
   fallSide: 18, rx: 19, ry: 20, rz: 21, rrot: 22, rvx: 23, rvz: 24, prog: 25, ammo: 26, s: 27,
-  crash: 28, parts: 29,   // IMPACT: crash type (0 none, 1 lowside, 2 highside), broken-parts bitmask
+  crash: 28, parts: 29,   // IMPACT: crash type (0 none, 1 lowside, 2 highside), broken-parts bitmask;
+                          // PITS: the pit state rides in the parts field too (mask + 16384 x pitCode in 1/64 steps; 14 part bits, max ~5.2M stays exact in float32), so 12 cars fit 5 min
   fallenT: 30,            // bike crash animation clock (s since the crash)
   bendFR: 31, bendFL: 32, bendRR: 33, bendRL: 34,   // car wheel bend 0..1 per corner (camber / wobble)
   roll: 35, pitch: 36,   // race trucks: body roll / pitch (the truck mesh's userData.pose)
   tyres: 37,   // TYRES: wear / flat spot / puncture of every wheel in one exact integer (tyres.js packTyres);
                // the locked wheel rides in the brake field (brake + 2 x (wheel + 1)), so 12 cars still fit 5 min
-  pit: 38,               // PITS: pit state (pits.js pitCode: 0 racing, 1 lane, 2 box, 3 + frac service, 4 release)
 };
 export const NF = Math.max(...Object.values(F)) + 1;
 export { F as REPLAY_FIELDS };
@@ -60,8 +60,7 @@ export class ReplayRecorder {
       b[p + F.prog] = c.finished ? 4e6 - fin.indexOf(c) : (c.laps || 0) * (trackLen || 1) + (c.s || 0);
       b[p + F.ammo] = c.ammo ?? -1; b[p + F.s] = c.s || 0;
       b[p + F.roll] = c.roll || 0; b[p + F.pitch] = c.pitch || 0;
-      b[p + F.pit] = pitCode(c);   // PITS
-      b[p + F.crash] = Math.max(0, CRASH_TYPES.indexOf(c.crashType ?? null)); b[p + F.parts] = partsMask(c.partsLost);
+      b[p + F.crash] = Math.max(0, CRASH_TYPES.indexOf(c.crashType ?? null)); b[p + F.parts] = partsMask(c.partsLost) + 16384 * Math.round(pitCode(c) * 64);   // PITS: packed with the parts mask
       b[p + F.fallenT] = c.fallen > 0 ? c.fallenT || 0 : 0;
       const wb = c.wheelBend;
       b[p + F.bendFR] = wb ? wb[0] : 0; b[p + F.bendFL] = wb ? wb[1] : 0; b[p + F.bendRR] = wb ? wb[2] : 0; b[p + F.bendRL] = wb ? wb[3] : 0;
@@ -186,9 +185,9 @@ export class ReplayPlayer {
         Object.assign(c.rider, { x: L(F.rx), y: L(F.ry), z: L(F.rz), rot: L(F.rrot), vx: b[pa + F.rvx], vz: b[pa + F.rvz] });
       } else c.rider = null;
       c.prog = b[pa + F.prog]; c.ammo = b[pa + F.ammo]; c.s = b[pa + F.s];
-      c.crashType = CRASH_TYPES[b[pa + F.crash]] ?? null; c.partsLost = partsFromMask(b[pa + F.parts], c.partsLost || {});
+      c.crashType = CRASH_TYPES[b[pa + F.crash]] ?? null; const pq = Math.floor(b[pa + F.parts] / 16384); c.partsLost = partsFromMask(b[pa + F.parts] - 16384 * pq, c.partsLost || {});
       c.fallenT = c.fallen > 0 ? L(F.fallenT) : 0;
-      c.pitCode = b[pa + F.pit];   // PITS: the crew works on the car in its box; a bike stands on its rear stand
+      c.pitCode = pq / 64;   // PITS: the crew works on the car in its box; a bike stands on its rear stand
       if (c.pitCode >= 3 && c.pitCode < 4 && c.kind === 'bike') { c.stoppie = 0.12; c.lean = 0; }
       c.wheelBend = c.wheelBend || [0, 0, 0, 0];
       if (c.tyres) {   // TYRES: tyre state for the meshes (deflated / shredded) and the replay particles
