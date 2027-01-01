@@ -457,6 +457,21 @@ export function carbonWeave() {
   for (const t of WEAVE) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 6); }
   return WEAVE;
 }
+// VFX: heat-tinted titanium for the tailpipe: blued and purple where it runs hottest (toward the engine), gold
+// and straw further back, bare metal near the tip, with a sooty lip. uv v runs along the pipe (1 = the exit).
+let HEAT_TINT = null;
+function heatTintTexture() {
+  if (typeof document === 'undefined') return null;
+  if (HEAT_TINT) return HEAT_TINT;
+  const [c, x] = canvas(4, 128);
+  const g = x.createLinearGradient(0, 0, 0, 128);          // row 0 = v 1 (the exit)
+  g.addColorStop(0, '#2a2624'); g.addColorStop(0.07, '#5a544c'); g.addColorStop(0.12, '#c9c3b8');
+  g.addColorStop(0.35, '#d8c28a'); g.addColorStop(0.55, '#b98a3e'); g.addColorStop(0.72, '#5b4a8c');
+  g.addColorStop(0.88, '#3b5d9c'); g.addColorStop(1, '#6f7fa8');
+  x.fillStyle = g; x.fillRect(0, 0, 4, 128);
+  HEAT_TINT = tex(c);
+  return HEAT_TINT;
+}
 // Carbon brake disc seen through the spokes: dark ring with rows of cooling holes on a carrier bell.
 // The emissive map is the friction ring only, hottest at the outer edge, so the glow sits where it should.
 let DISC_TEX = null, DISC_HEAT = null;
@@ -782,6 +797,7 @@ function sharedMats() {
     glove: mat(0x1e2024, 0.75, 0.05),
     screen: shiny(new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x2aff7a, emissiveIntensity: 0.6, roughness: 0.05, metalness: 0.6 })),
     caliper: shiny(mat(0x2c2f35, 0.35, 0.7)), titanium: shiny(mat(0x9a8f86, 0.3, 0.85)),
+    pipe: shiny(mat(0xffffff, 0.32, 0.85, { map: heatTintTexture() })),   // VFX: heat-tinted tailpipe
   };
   M.face.alphaTest = 0.5;
   // vertex-coloured materials that the baked (merged) meshes use for plain-colour parts
@@ -885,7 +901,7 @@ export function buildCarMesh(livery) {
   add(g, G.rwBeam, M.carbon, -2.44, 0.5, 0);
   for (const s of [-1, 1]) { add(rw, G.rwPlate, main, 0, 0, s * 0.5, true); add(rw, G.rwPlateStripe, accent, 0, 0, s * 0.5); }
   add(g, G.rwPylon, M.carbon, 0, 0, 0);
-  const pipe = add(g, G.exhaust, M.titanium, -2.33, 0.6, 0); pipe.scale.x = 1.6;
+  const pipe = add(g, G.exhaust, M.pipe, -2.33, 0.6, 0); pipe.scale.x = 1.6;
   add(g, G.exhaustBore, M.hole, -2.455, 0.6, 0);
   const lightMat = new THREE.MeshStandardMaterial({ color: 0x551010, emissive: 0xff1a1a, emissiveIntensity: 0.6 });
   add(g, new THREE.BoxGeometry(0.03, 0.07, 0.14), lightMat, -2.38, 0.42, 0);
