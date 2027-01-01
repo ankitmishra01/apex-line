@@ -341,9 +341,10 @@ export function aiInput(c, T, drv, cars) {
   }
   if (throttle > 0 && sa > 0.05 && !gun) throttle *= clamp(1 - (sa - 0.05) * 10, 0.15, 1);
   // FEEL: brakes by feel too: braking moves the weight forward and shares the rear tyres' grip, so when the rear
-  // starts to step out under braking the driver gives some pedal back (unless a planned lock-up is playing out)
+  // starts to step out under braking the driver gives some pedal back (unless a planned lock-up is playing out);
+  // only at speed: after a spin the slip angle is huge and the brakes are needed to gather the car up
   const saK = sa / (S.ALPHA_PEAK_R || 0.07);
-  if (brake > 0 && saK > 0.6 && st.lockPlan !== 2 && st.mistake !== 'lock') brake *= clamp(1 - (saK - 0.6) * 1.5, 0.25, 1);
+  if (brake > 0 && v > 15 && saK > 0.6 && st.lockPlan !== 2 && st.mistake !== 'lock') brake *= clamp(1 - (saK - 0.6) * 1.5, 0, 1);
   if (c.onGrass) throttle = Math.min(throttle, 0.6);
   if (c.onGrass && gF < 1 && v < 8 && !brake) throttle = Math.max(throttle, 0.4);   // low gravity: keep driving back to the track
   st.off = off; st.target = target;
