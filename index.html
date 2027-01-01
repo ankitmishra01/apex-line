@@ -37,6 +37,15 @@
   #tl #pos { color: var(--chalk); }
   #tl #pos::before { content: "P"; color: var(--amber); }
   #tl small { font-size: 20px; color: var(--graphite); font-weight: 600; }
+  /* places gained / lost: a short arrow tag by the position (arrow + number, not colour alone) */
+  #tl .posw { position: relative; }
+  #posd { position: absolute; right: -4px; top: 0; font-family: var(--num); font-size: 12px; font-weight: 700; padding: 1px 4px; border-radius: 2px; opacity: 0; transition: opacity .3s; }
+  #posd.up { opacity: 1; color: #0c1a10; background: #4be08a; }
+  #posd.down { opacity: 1; color: #1a0c0c; background: #ff8a7a; }
+  #wrong { position: fixed; left: 50%; top: 42%; transform: translateX(-50%); padding: 6px 18px 3px; font-family: var(--display); font-size: 34px; font-weight: 700;
+    letter-spacing: .06em; text-transform: uppercase; color: #fff; background: rgba(200, 30, 24, .88); clip-path: var(--notch); pointer-events: none;
+    animation: wrongblink 1s steps(2, jump-none) infinite; }
+  @keyframes wrongblink { 50% { opacity: .55; } }
   /* running order */
   #tower { top: 92px; left: 14px; width: 214px; margin: 0; padding: 4px 0; list-style: none; font-family: var(--num); font-variant-numeric: tabular-nums; }
   #tower li { display: grid; grid-template-columns: 24px 4px 1fr auto; align-items: center; gap: 7px; height: 22px; padding: 0 10px 0 6px; font-size: 14px; }
@@ -51,13 +60,35 @@
   #tower li.gap { height: 10px; justify-content: center; }
   #tower li.gap::after { content: ""; grid-column: 1 / -1; height: 1px; background: var(--rule); }
 
-  #tr { top: 14px; right: 14px; min-width: 196px; padding: 8px 14px; }
+  /* right column: timing, gaps to the cars either side, sector/lap splits, weather, circuit */
+  #rcol { position: fixed; top: 14px; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+  #hud #rcol .box { position: relative; }
+  #tr { min-width: 196px; padding: 8px 14px; }
   #tr .row { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; line-height: 1.45; }
   #tr .row span:first-child { color: var(--graphite); font-size: 13px; }
   #tr .row span:last-child { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 19px; }
   #tr .row.cur span:last-child { font-size: 22px; }
-  #place { position: fixed; top: 112px; right: 16px; color: rgba(238,241,244,.8); font-size: 13px; text-align: right; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
-  #wx { position: fixed; top: 132px; right: 14px; font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 99px; background: var(--panel); color: var(--chalk); }
+  #place { color: rgba(238,241,244,.8); font-size: 13px; text-align: right; text-shadow: 0 1px 3px rgba(0,0,0,.8); padding-right: 2px; }
+  #wx { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 99px; background: var(--panel); color: var(--chalk); }
+  /* gaps to the car ahead (▲) and behind (▼): live interval timing */
+  #rel { min-width: 196px; padding: 5px 14px 5px 10px; font-size: 14px; }
+  .rel-r { display: grid; grid-template-columns: 12px 4px 1fr auto; align-items: center; gap: 7px; height: 21px; }
+  .rel-r.hidden { display: none; }
+  .rel-r .rel-k { font-size: 9px; color: var(--graphite); }
+  .rel-r .c { height: 13px; }
+  .rel-r .n { font-family: var(--display); font-size: 17px; padding-top: 2px; white-space: nowrap; overflow: hidden; }
+  .rel-r .g { font-family: var(--num); font-variant-numeric: tabular-nums; }
+  .rel-r.close .g { color: var(--amber); }
+  /* sector and lap splits: pops in for a few seconds at each sector line; text says PB / slower, colour only helps */
+  #split { min-width: 196px; display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 10px; padding: 5px 12px 4px;
+    background: var(--panel); clip-path: var(--notch); box-shadow: inset 3px 0 var(--graphite); animation: splitin .25s ease-out both; }
+  #split b { font-family: var(--display); font-size: 17px; letter-spacing: .04em; color: var(--graphite); }
+  #split .t { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 17px; text-align: right; }
+  #split .d { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 700; min-width: 56px; text-align: right; }
+  #split.pb { box-shadow: inset 3px 0 #4be08a; } #split.pb .d, #split.pb b { color: #7ff0a8; }
+  #split.slower { box-shadow: inset 3px 0 var(--amber); } #split.slower .d { color: #ffd27a; }
+  #split.lap .t { font-size: 20px; font-weight: 700; }
+  @keyframes splitin { from { opacity: 0; transform: translateY(-4px); } }
   #wx:empty { display: none; }
   #wx.wet { color: var(--rain); box-shadow: inset 0 0 0 1px rgba(143, 208, 255, .45); }
 
@@ -98,6 +129,10 @@
   #map { display: block; }
   #keys { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); font-size: 12px; color: var(--graphite); white-space: nowrap;
     background: var(--panel); padding: 5px 12px; border-radius: 99px; }
+  #keys b { color: var(--chalk); font-weight: 600; }
+  #hud:not(.arcade) #keys .ak { display: none; }
+  #keys { transition: opacity .8s ease; }
+  #hud.keys-off #keys { opacity: 0; }
 
   #item { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 2px solid rgba(238,241,244,.2);
     padding: 6px 16px; font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 10px; border-radius: 4px; }
@@ -132,6 +167,9 @@
   #feed { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
   #feed div { background: var(--panel); padding: 3px 12px; border-radius: 3px; font-size: 14px; }
   #feed div.mine { color: var(--you); }
+  #feed div + div { opacity: .75; } #feed div + div + div { opacity: .5; }
+  #item.none { opacity: .6; font-size: 15px; padding: 4px 12px; border-color: rgba(238,241,244,.12); }
+  #item.none .ic { font-size: 20px; }
 
   #lights { position: fixed; top: 18%; left: 50%; transform: translateX(-50%); display: flex; gap: 14px;
     background: #0b1017; padding: 14px 18px; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
@@ -214,6 +252,17 @@
   td:first-child { width: 30px; color: var(--graphite); font-family: var(--num); }
   td:nth-child(n+3) { font-family: var(--num); text-align: right; }
   tr.me td { color: var(--you); font-weight: 700; }
+  .res-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  #res-where { font-size: 13px; color: var(--graphite); text-align: right; }
+  #res-sum { display: flex; gap: 22px; margin: 12px 0 2px; }
+  #res-sum:empty { display: none; }
+  #res-sum div { display: flex; flex-direction: column; gap: 2px; }
+  #res-sum span { font-size: 11px; color: var(--graphite); }
+  #res-sum b { font-family: var(--num); font-variant-numeric: tabular-nums; font-size: 26px; line-height: 1; }
+  #res-sum .pos b { font-family: var(--display); font-size: 40px; color: var(--amber); }
+  #res-sum .rec { color: #7ff0a8; font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+  td .fl { display: inline-block; margin-left: 6px; padding: 1px 5px 0; font-size: 10px; font-family: var(--body); font-weight: 700; letter-spacing: .04em;
+    color: #141006; background: var(--amber); border-radius: 2px; vertical-align: 2px; }
   tr.head td { color: var(--graphite); font-size: 12px; font-family: var(--body); }
   .dot { display: inline-block; width: 4px; height: 14px; margin-right: 8px; vertical-align: -2px; }
   .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -222,6 +271,27 @@
   #pause .card h1 { margin-bottom: 6px; }
   #resume { font-family: var(--display); font-size: 24px; font-weight: 700; padding: 10px 26px 7px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; margin-top: 12px; }
   #pause { background: rgba(10, 15, 22, .55); }
+  #pause .card { width: min(560px, 94vw); }
+  #pause-info { color: var(--chalk); }
+  #pause-keys { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  button.ghost[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
+
+  /* key caps and control lists (src/ui/help.js): the pause screen and the first-race coach card */
+  kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; margin-right: 4px; border-radius: 4px;
+    font-family: var(--num); font-size: 14px; font-weight: 700; color: var(--chalk); background: rgba(238,241,244,.1);
+    border: 1px solid rgba(238,241,244,.28); box-shadow: inset 0 -2px rgba(0,0,0,.35); }
+  kbd.wide { font-family: var(--display); font-size: 14px; letter-spacing: .04em; }
+  kbd.go { border-color: rgba(120,230,140,.75); } kbd.stop { border-color: rgba(255,110,100,.75); }
+  dl.keys { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; margin: 0; font-size: 13px; }
+  dl.keys > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  dl.keys dt { flex: none; display: flex; min-width: 62px; }
+  dl.keys dd { margin: 0; color: rgba(238,241,244,.82); line-height: 1.3; }
+  #coach { position: fixed; left: 50%; top: calc(18% + 92px); transform: translateX(-50%); width: min(460px, 92vw); padding: 12px 16px 14px;
+    background: rgba(14, 20, 28, .88); clip-path: var(--notch); box-shadow: inset 3px 0 var(--amber); pointer-events: none;
+    transition: opacity .5s ease; animation: screenin .4s ease-out both; }
+  #coach.out { opacity: 0; }
+  #coach .coach-h { font-family: var(--display); font-size: 22px; font-weight: 700; color: var(--amber); margin-bottom: 8px; }
+  #coach dl.keys { grid-template-columns: 1fr; gap: 6px; font-size: 14px; }
 
   #podium-cap { position: fixed; left: 4vw; bottom: 7vh; pointer-events: none; text-shadow: 0 2px 16px rgba(0,0,0,.7); }
   #podium-cap .who { font-family: var(--display); font-size: 58px; font-weight: 700; line-height: .9; }
@@ -251,11 +321,14 @@
     #tower { top: 58px; left: 8px; width: 170px; }
     #tower li { height: 17px; font-size: 12px; grid-template-columns: 20px 3px 1fr auto; gap: 5px; padding: 0 7px 0 4px; }
     #tower li .n { font-size: 14px; } #tower li .g { font-size: 11px; } #tower li .c { height: 11px; }
-    #tr { top: 8px; right: 8px; min-width: 150px; padding: 4px 10px; }
+    #rcol { top: 8px; right: 8px; gap: 4px; }
+    #tr, #rel, #split { min-width: 150px; } #tr { padding: 4px 10px; }
+    #rel { padding: 3px 10px 3px 8px; font-size: 12px; } .rel-r { height: 17px; gap: 5px; grid-template-columns: 9px 3px 1fr auto; } .rel-r .n { font-size: 14px; } .rel-r .c { height: 11px; }
+    #split { padding: 3px 10px 2px; gap: 8px; } #split b, #split .t { font-size: 14px; } #split .d { font-size: 13px; min-width: 44px; } #split.lap .t { font-size: 16px; }
     #tr .row { line-height: 1.3; } #tr .row span:last-child { font-size: 15px; } #tr .row.cur span:last-child { font-size: 17px; }
     #tr .row span:first-child { font-size: 11px; }
     #place { display: none; }
-    #wx { top: 82px; right: 8px; font-size: 11px; }
+    #wx { font-size: 11px; }
     #br { right: 8px; bottom: 8px; width: 176px; padding: 7px 10px; }
     #revs { height: 6px; margin-bottom: 5px; gap: 2px; }
     #gear { font-size: 40px; padding: 4px 6px 1px; } #speed { font-size: 38px; }
@@ -282,6 +355,9 @@
     .conds { gap: 5px; } select { padding: 3px 6px; font-size: 13px; }
     #start { font-size: 21px; padding: 8px 22px 6px; }
     .foot, details.help { display: none; }
+    /* Start stays on screen while the setup scrolls */
+    .go { position: sticky; bottom: 0; z-index: 2; margin: 0 -8px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+      background: linear-gradient(rgba(10,15,22,0), rgba(10,15,22,.92) 30%); }
     #c-name { font-size: 38px; } .blurb { display: none; } .cstats dd { font-size: 16px; } .cstats { margin-top: 4px; }
     #c-thumbs button { width: 40px; height: 30px; } .cpick > button { width: 28px; height: 28px; }
     .card { padding: 12px 16px; } .card h1 { font-size: 34px; }
@@ -290,10 +366,33 @@
     #replay-ui .rp-bar { bottom: 6px; padding: 5px 6px; gap: 5px; } .rp-bar button { padding: 4px 7px; font-size: 12px; }
     .rp-tag { font-size: 18px; } #replay-ui .rp-top { top: 8px; left: 8px; font-size: 12px; }
   }
+  @media (max-width: 640px) and (max-height: 520px) {
+    .menu-grid { grid-template-columns: minmax(0, 1fr) 150px; padding: 10px 12px; gap: 10px; }
+    #c-name { font-size: 28px; } .cstats { gap: 10px; } .cstats div:last-child { display: none; }
+    .seg button b, .vcards button b { font-size: 15px; } h1.wordmark { font-size: 36px; }
+  }
+  @media (max-height: 360px) { #coach { top: 76px; width: min(420px, 86vw); padding: 8px 12px 10px; } #coach dl.keys { font-size: 12px; } #coach .coach-h { font-size: 18px; margin-bottom: 5px; } }
   @media (max-width: 720px) and (min-height: 521px) {
     .menu-grid { grid-template-columns: 1fr; }
     .preview { min-height: 340px; position: static; height: auto; }
   }
+  /* loading screen: up until the first frame is drawn (main.js adds .gone) */
+  #boot { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #0d131b; transition: opacity .45s ease, visibility .45s; }
+  #boot.gone { opacity: 0; visibility: hidden; pointer-events: none; }
+  .boot-in { width: min(320px, 80vw); }
+  .boot-mark { font-family: var(--display); font-size: 48px; font-weight: 700; line-height: .9; }
+  .boot-bar { position: relative; height: 3px; margin: 14px 0 10px; background: rgba(238,241,244,.12); overflow: hidden; }
+  .boot-bar i { position: absolute; top: 0; bottom: 0; width: 34%; background: var(--amber); animation: bootrun 1.1s cubic-bezier(.5,0,.5,1) infinite; }
+  @keyframes bootrun { from { left: -34%; } to { left: 100%; } }
+  #boot p { margin: 0; font-size: 13px; color: var(--graphite); }
+  #boot.fail .boot-bar i { animation: none; left: 0; width: 100%; background: var(--bad); }
+  #boot.fail p { color: var(--chalk); line-height: 1.45; }
+
+  /* screens fade in; the HUD eases in at the start */
+  .screen:not(.hidden) { animation: screenin .28s ease-out both; }
+  #menu:not(.hidden) { animation-duration: .4s; }
+  @keyframes screenin { from { opacity: 0; } }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
@@ -314,8 +413,6 @@
   /* ---------------- ghost delta, championship (src/ghost.js, src/championship.js) ---------------- */
   #gdelta { font-family: var(--num); font-variant-numeric: tabular-nums; }
   #gdelta.ahead { color: #4be08a; } #gdelta.behind { color: var(--bad); }
-  #hud:has(#gd-row:not(.hidden)) #place { top: 140px; }
-  #hud:has(#gd-row:not(.hidden)) #wx { top: 160px; }
   #champ { padding: 10px 12px; background: rgba(26, 36, 49, .7); border: 1px solid var(--rule); border-radius: 3px; font-size: 13px; color: rgba(238,241,244,.86); line-height: 1.4; }
   #champ .actions { margin-top: 8px; gap: 8px; }
   #champ label { display: flex; align-items: center; gap: 6px; color: var(--graphite); font-size: 12px; }
@@ -375,16 +472,43 @@
   body.touch #damage { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 124px; white-space: nowrap; }
   body.touch #bl { left: auto; right: calc(10px + env(safe-area-inset-right)); top: 146px; bottom: auto; padding: 3px; }
   body.touch #map { width: 132px; height: auto; }
-  body.touch #wx { top: 256px; right: 12px; }
   body.touch #tr .row { line-height: 1.15; }
-  body.touch #item small { display: none; }
+  /* touch: Cam / Reset / Pause sit top centre; the held item shows on the ITEM button itself, so the top-centre pill goes */
+  body.touch #t-small { right: auto; left: 50%; top: 8px; transform: translateX(-50%); }
+  body.touch #item { display: none; }
+  #t-item .ic { font-size: 26px; line-height: 1; font-family: var(--body); }
+  #t-item .ic small { font-size: 12px; font-family: var(--display); margin-left: 1px; }
+  body.touch #feed { top: 60px; } body.touch #pit { top: 60px; }
+  body.touch #bl { right: auto; left: calc(10px + env(safe-area-inset-left)); top: auto; bottom: 250px; }
   @media (max-height: 520px) {
     body.touch #tower { display: none; }
-    body.touch #bl { right: auto; left: calc(8px + env(safe-area-inset-left)); top: 58px; }
+    body.touch #bl { left: calc(8px + env(safe-area-inset-left)); top: 58px; bottom: auto; }
     body.touch #map { width: 124px; }
-    body.touch #wx { top: 160px; left: 10px; right: auto; }
+    body.touch #wx { position: fixed; top: 160px; left: calc(10px + env(safe-area-inset-left)); }   /* under the map, clear of Fire */
     body.touch #tr { padding: 3px 10px; }
     body.touch #tr .row { line-height: 1.1; }
+  }
+  /* very short screens (small phones sideways): the timing box keeps Current (and Ghost); the splits show each lap time */
+  @media (max-height: 360px) {
+    body.touch #tr .row:not(.cur):not(#gd-row) { display: none; }
+    body.touch #rcol { gap: 3px; }
+  }
+  /* narrow phones: the speed box shifts left into the gap between the steering area and Brake */
+  @media (max-width: 640px) {
+    body.touch #br { width: 146px; left: calc(50% - 40px); padding: 6px 8px; }
+    body.touch #gear { font-size: 34px; } body.touch #speed { font-size: 32px; }
+    body.touch #dmgmap { left: calc(50% - 150px); }
+  }
+  @media (orientation: portrait) {
+    body.touch #t-small { left: auto; transform: none; right: calc(8px + env(safe-area-inset-right)); }
+    body.touch #rcol { top: 62px; }
+  }
+  /* phones held upright: no room for the running order beside the timing; the gaps box shows the cars either side */
+  @media (orientation: portrait) and (max-width: 520px) {
+    body.touch #tower { display: none; }
+    body.touch #bl { top: 76px; bottom: auto; }
+    body.touch #rcol, body.touch #tr, body.touch #rel, body.touch #split { min-width: 0; }
+    body.touch #tr { width: 180px; } body.touch #rel { width: 180px; }
   }
   @media (orientation: portrait) {
     body.touch #br { bottom: 214px; }
@@ -405,31 +529,39 @@
 
 <div id="hud" class="hidden">
   <div class="box" id="tl">
-    <div><span class="label">Position</span><div class="big" id="pos">6</div></div>
+    <div class="posw"><span class="label">Position</span><div class="big" id="pos">6</div><span id="posd" aria-hidden="true"></span></div>
     <div><span class="label">Lap</span><div class="big" id="lap">1</div></div>
   </div>
   <ol class="box" id="tower" aria-label="Running order"></ol>
-  <div class="box" id="tr">
-    <div class="row cur"><span>Current</span><span id="cur">--:--.---</span></div>
-    <div class="row"><span>Last</span><span id="last">--:--.---</span></div>
-    <div class="row"><span>Best</span><span id="best">--:--.---</span></div>
-    <div class="row hidden" id="gd-row"><span>Ghost</span><span id="gdelta"></span></div>
+  <div id="rcol">
+    <div class="box" id="tr">
+      <div class="row cur"><span>Current</span><span id="cur">--:--.---</span></div>
+      <div class="row"><span>Last</span><span id="last">--:--.---</span></div>
+      <div class="row"><span>Best</span><span id="best">--:--.---</span></div>
+      <div class="row hidden" id="gd-row"><span>Ghost</span><span id="gdelta"></span></div>
+    </div>
+    <div class="box hidden" id="rel" aria-label="Gaps to the cars either side">
+      <div class="rel-r" id="rel-a"><span class="rel-k" aria-hidden="true">▲</span><span class="c"></span><span class="n"></span><span class="g"></span></div>
+      <div class="rel-r" id="rel-b"><span class="rel-k" aria-hidden="true">▼</span><span class="c"></span><span class="n"></span><span class="g"></span></div>
+    </div>
+    <div id="split" class="hidden" role="status"></div>
+    <div id="wx"></div>
+    <div id="place"></div>
   </div>
   <div class="box" id="br">
     <div id="revs" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div id="gearbox"><span id="gear" aria-label="Gear">1</span><div id="speedbox"><div id="speed">0</div><span class="label">km/h</span></div></div>
   </div>
   <div class="box" id="bl"><canvas id="map" width="220" height="170"></canvas></div>
-  <div id="place"></div>
   <div id="item" class="hidden"></div>
   <div id="ammo" class="hidden"></div>
   <div id="feed"></div>
   <div id="damage"></div>
   <div id="pit" class="hidden" aria-live="polite"></div>
   <div class="box" id="dmgmap" aria-hidden="true"></div>
-  <div id="wx"></div>
   <div id="aid"></div>
-  <div id="keys">Arrows / WASD drive, Space brakes, F fires, X uses your item, C switches camera, B boxes for repairs, R resets, P pauses, M toggles sound, V toggles captions</div>
+  <div id="wrong" class="hidden" role="alert">Wrong way</div>
+  <div id="keys"><b>Arrows / WASD</b> drive · <b>Space</b> brake<span class="ak"> · <b>F</b> fire · <b>X</b> item</span> · <b>B</b> box · <b>C</b> camera · <b>R</b> reset · <b>P</b> pause and all controls</div>
   <div id="touch" aria-hidden="true">
     <div id="stick"><div class="ring"></div><div id="knob"></div><small>Drag to steer</small></div>
     <div class="tb" id="t-gas" data-hold="throttle">GAS</div>
@@ -518,7 +650,7 @@
           <b>Touch</b><span>Drag on the left half to steer; Gas and Brake on the right. Arcade adds Fire and Item. Cam, Reset and Pause sit top right</span>
         </div>
       </details>
-      <p class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. <span class="kb-only">Press Enter to start.</span></p>
+      <p class="foot">Brake before the corners: grip rises with speed, so fast bends can be taken flat but hairpins can't. <span class="kb-only">← → change the circuit, Enter starts.</span></p>
     </section>
 
     <section class="preview" aria-label="Circuit">
@@ -545,9 +677,10 @@
 
 <div id="podium-cap" class="hidden"></div>
 
-<div id="results" class="screen hidden">
+<div id="results" class="screen hidden" role="dialog" aria-labelledby="res-h">
   <div class="card">
-    <h1>Results</h1>
+    <div class="res-head"><h1 id="res-h">Results</h1><div id="res-where"></div></div>
+    <div id="res-sum"></div>
     <table><tbody id="results-body"></tbody></table>
     <div id="champ-results"></div>
     <div class="actions"><button id="champ-next" class="hidden">Next race</button><button id="again">Race again</button><button class="ghost" id="watch-replay">Watch replay</button><button class="ghost" id="to-menu">Menu</button></div>
@@ -567,11 +700,31 @@
   </div>
 </div>
 
-<div id="pause" class="screen hidden">
-  <div class="card"><h1>Paused</h1><p class="sub"><span class="kb-only">Press P to carry on.</span><span class="touch-only">Tap Resume to carry on.</span></p>
-    <div class="actions"><button id="resume">Resume</button><button class="ghost" id="sound">Sound on/off</button><button class="ghost" id="quit">Menu</button></div></div>
+<div id="pause" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="pause-h">
+  <div class="card"><h1 id="pause-h">Paused</h1><p class="sub"><span id="pause-info"></span> <span class="kb-only">Press P to carry on.</span><span class="touch-only">Tap Resume to carry on.</span></p>
+    <div class="actions"><button id="resume">Resume</button><button class="ghost" id="restart">Restart</button><button class="ghost" id="sound" aria-pressed="false">Sound</button><button class="ghost" id="quit">Menu</button></div>
+    <div id="pause-keys"></div></div>
 </div>
 
+<div id="coach" class="hidden" aria-live="polite"><div class="coach-h">How to drive</div><div id="coach-keys"></div></div>
+
+<div id="boot" role="status" aria-live="polite">
+  <div class="boot-in">
+    <div class="boot-mark">Apex Line</div>
+    <div class="boot-bar" aria-hidden="true"><i></i></div>
+    <p id="boot-msg">Building the circuit…</p>
+  </div>
+</div>
+<script>
+  // a script or WebGL failure leaves the loading screen up: say what went wrong instead of spinning forever
+  addEventListener('error', function (e) {
+    var b = document.getElementById('boot'), m = document.getElementById('boot-msg');
+    if (!b || b.classList.contains('gone') || !m) return;
+    var gl = /webgl|context/i.test(String(e && (e.message || e.error)));
+    m.textContent = gl ? 'This browser could not start 3D graphics. Try turning on hardware acceleration, or another browser.' : 'Something went wrong while loading. Reload the page to try again.';
+    b.classList.add('fail');
+  });
+</script>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>
