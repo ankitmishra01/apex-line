@@ -707,7 +707,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     return { map: texOf(col, true), normal: texOf(normalFromHeight(hc, 2.5), false) };
   });
   const kerbTex = kerbMaps.map;
-  const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, normalMap: lo ? null : kerbMaps.normal, normalScale: new THREE.Vector2(1, 1), roughness: 0.55 });
+  const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, normalMap: lo ? null : kerbMaps.normal, normalScale: new THREE.Vector2(0.75, 0.75), roughness: 0.55 });
   wetMats.push([kerbMat, 0.55, 0.2]);
   {
     const KH = 0.085;
