@@ -145,7 +145,7 @@ function southAsia(scene, T, circuit, ctx, upd) {
   }
   scene.add(pens);
   // marigold garlands draped along the pit-straight barrier
-  const mari = new THREE.InstancedMesh(new THREE.SphereGeometry(0.16, 6, 4), std(0xff9f1c, { roughness: 0.7 }), 900);
+  const mari = new THREE.InstancedMesh(LVL() ? new THREE.SphereGeometry(0.16, 6, 4) : new THREE.OctahedronGeometry(0.17, 0), std(0xff9f1c, { roughness: 0.7 }), 900);   // PERF: 8-triangle flowers on Low (900 of them face the grid)
   n = 0;
   for (let sAlong = -220; sAlong < 160 && n < 900; sAlong += 0.45) {
     const i = (Math.round((((sAlong % T.L) + T.L) % T.L) / T.ds)) % T.n;

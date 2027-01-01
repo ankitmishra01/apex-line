@@ -1281,14 +1281,15 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const tr = theme.trees;
   const N = tr.count;
   const trunkH = tr.kind === 'palm' ? 8 : tr.kind === 'eucalypt' || tr.kind === 'umbrella' ? 7 : tr.kind === 'banyan' ? 3.5 : 3;
-  const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6);
+  const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6, 1, lo);   // PERF: open-ended on Low (ends hidden in the ground and the crown)
   let leafGeo, leafY;
   if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
   else if (tr.kind === 'palm') { leafGeo = palmFronds(lo ? 3 : 6); leafY = trunkH; }   // PERF: half the frond triangles on Low
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
-  else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
+  else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1);   // PERF: 20-triangle crown on Low
+    leafGeo.scale(2, 0.75, 2); leafY = trunkH + 2.2; }
   else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
-  else { leafGeo = new THREE.IcosahedronGeometry(3.4, 1); leafY = trunkH + 2.6; }
+  else { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1); leafY = trunkH + 2.6; }   // PERF: 20-triangle crown on Low
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
   const leaves = new THREE.InstancedMesh(leafGeo, windSway(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }),
     tr.kind === 'palm' ? { amp: 0.35, ref: 3, base: -0.5, freq: 1.3, flutter: 0.08 } : { amp: 0.22, ref: 4, base: -3, freq: 0.9 }), N);
