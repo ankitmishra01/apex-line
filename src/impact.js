@@ -59,13 +59,14 @@ export const IMPACT_CLASS = {
   car: {
     kind: 'car', e: 0.25, mu: 0.25, yawCap: 7,
     parts: { frontEndplate: 10, frontWing: 20, wheel: 24, rearWing: 20, sidepod: 15 },
+    bend: 12,                  // DAMAGE: a corner hit from this speed bends the wheel (c.wheelDamage), below the break speed
     kick: 0.5, head: 0.6,
     // rear-quarter tap: from v0 m/s with a sideways share >= lat, the rear lets go for t0 + tk * vn s
     tapSpin: { v0: 3, lat: 0.25, t0: 0.3, tk: 0.08 },
   },
   bike: {
     kind: 'bike', e: 0.25, mu: 0.3, yawCap: 3,
-    parts: { fairing: 14 },
+    parts: { fairing: 14, fork: 13 },   // DAMAGE: a front hit bends the fork
     kick: 0.7, head: 0.8,
     highsideImpactV: 22,       // a vehicle hit this hard launches the rider (thrown, highside-like)
     pHighside: 0.19,           // ambiguous cause: ~75 / 18 / 7 lowside / highside / other, other -> lowside
@@ -154,7 +155,7 @@ export function barrierAt(T, i, sgn) {
 
 // ---- parts ------------------------------------------------------------------------------------
 export const PART_KEYS = ['frontEndplate', 'frontWing', 'rearWing', 'wheelFL', 'wheelFR', 'wheelRL', 'wheelRR',
-  'sidepodL', 'sidepodR', 'fairing', 'bumper', 'panelL', 'panelR'];
+  'sidepodL', 'sidepodR', 'fairing', 'bumper', 'panelL', 'panelR', 'fork'];   // DAMAGE: 'fork' appended
 export const CRASH_TYPES = [null, 'lowside', 'highside'];
 // partsLost <-> bitmask (replay storage)
 export function partsMask(lost) {
@@ -190,6 +191,7 @@ export function breakParts(c, cls, part, vn, crash = false) {
     else if (part === 'sidepodL' || part === 'sidepodR') brk(part, P.sidepod);
   } else if (cls.kind === 'bike') {
     if (crash || vn >= P.fairing) brk('fairing', crash ? 0 : P.fairing);
+    if (part === 'front') brk('fork', P.fork);   // DAMAGE
   } else if (cls.kind === 'truck') {
     if (part === 'nose') brk('bumper', P.bumper);
     else if (part === 'sideL') brk('panelL', P.panel);
@@ -198,13 +200,37 @@ export function breakParts(c, cls, part, vn, crash = false) {
   if (n) c.partsFx = partEffects(c);
   return n;
 }
+// DAMAGE: a heavy hit on a car's wheel bends that corner (below the break speed the wheel stays on, bent).
+const CORNER = { wheelFR: 0, wheelFL: 1, wheelRR: 2, wheelRL: 3 };
+export function bendWheel(c, cls, part, vn) {
+  const k = CORNER[part];
+  if (cls.kind !== 'car' || k === undefined || !(vn >= cls.bend)) return false;
+  const wd = Array.isArray(c.wheelDamage) ? c.wheelDamage : (c.wheelDamage = [0, 0, 0, 0]);
+  const b = clamp(((vn - cls.bend) / 12) * 0.65 + 0.35, 0, 1);
+  if (b <= wd[k]) return false;
+  wd[k] = b;
+  c.partsFx = partEffects(c);
+  return true;
+}
 
 // Handling effects of the parts lost so far (physics reads c.partsFx).
 //   front: extra front grip lost, rear: rear grip lost, df: downforce lost, pull: steering pull (rad,
-//   + = to the right), eng: top-speed / power lost, drag: drag change (fraction).
+//   + = to the right), eng: top-speed / power lost, drag: drag change (fraction), wobble: rad of steering
+//   shimmy (bent wheel / fork).
+// DAMAGE: c.wheelDamage [FR, FL, RR, RL] 0..1 is a bent (not lost) wheel: a pull to its side, scrub drag and
+// a wobble; carMesh cambers the same corner. Bikes: a bent fork pulls and wobbles, a lost fairing adds drag.
+const BEND = [['FR', 1], ['FL', -1], ['RR', 1], ['RL', -1]];
 export function partEffects(c) {
   const L = c.partsLost || {};
-  const fx = { front: 0, rear: 0, df: 0, pull: 0, eng: 0, drag: 0 };
+  const fx = { front: 0, rear: 0, df: 0, pull: 0, eng: 0, drag: 0, wobble: 0 };
+  const wd = Array.isArray(c.wheelDamage) ? c.wheelDamage : null;
+  if (wd) for (let k = 0; k < 4; k++) {
+    const b = clamp(wd[k] || 0, 0, 1);
+    if (!b || L['wheel' + BEND[k][0]]) continue;
+    fx.pull += BEND[k][1] * 0.012 * b; fx.eng += 0.06 * b; fx.drag += 0.2 * b; fx.wobble += 0.004 * b;
+    if (k < 2) fx.front += 0.06 * b; else fx.rear += 0.06 * b;
+  }
+  if (L.fork) { fx.pull += 0.006 * (c.pullDir || 1); fx.front += 0.08; fx.drag += 0.08; fx.wobble += 0.003; }
   if (L.rearWing) { fx.rear += 0.12; fx.drag -= 0.08; }
   if (L.sidepodL || L.sidepodR) fx.df += 0.06 * ((L.sidepodL ? 1 : 0) + (L.sidepodR ? 1 : 0));
   for (const [k, s] of [['wheelFL', -1], ['wheelFR', 1], ['wheelRL', -1], ['wheelRR', 1]]) {
@@ -212,8 +238,9 @@ export function partEffects(c) {
     fx.pull += s * 0.03; fx.eng += 0.06;
     if (k[5] === 'F') fx.front += 0.08; else fx.rear += 0.08;
   }
-  if (L.fairing) fx.drag += 0.03;
-  if (L.bumper) fx.drag += 0.02;
+  if (L.fairing) { fx.drag += 0.4; fx.front += 0.05; }   // DAMAGE: no screen to tuck behind
+  if (L.bumper) fx.drag += 0.04;
+  if (L.panelL || L.panelR) fx.drag += 0.03 * ((L.panelL ? 1 : 0) + (L.panelR ? 1 : 0));   // DAMAGE
   return fx;
 }
 
@@ -376,6 +403,7 @@ export function applyImpact(car, hit, cls = classOf(car)) {
   const fresh = !(car.hitCool > 0) || vn > (car.lastHit || 0) + 3;
   if (!fresh) return report(car, vn, hit, part, sev, band);
   breakParts(car, cls, part, vn);
+  bendWheel(car, cls, part, vn);   // DAMAGE
   // A rear-quarter tap from another car with a sideways push knocks the rear tyres past their peak:
   // a classic spin. Not from walls, not from side-by-side wheel contact, not while already spinning.
   const T = cls.tapSpin;

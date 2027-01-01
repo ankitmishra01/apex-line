@@ -230,6 +230,19 @@ The game is silent until you press **M** (or Sound on the pause screen); nothing
 
 Cars slide when pushed past the grip limit, and grip rises with downforce. Following another car gives you a slipstream on the straights, but dirty air costs grip in corners. Hitting walls or cars damages you: a hard hit can knock off the front wing, which makes the car understeer.
 
+## Damage
+
+Damage works the same for every driver, you and the computer alike: the physics slows the damaged car, the AI
+only drives it within its real limits (earlier braking, lower corner speeds). At 30% damage a lap costs about
+2-3%, at 60% about 5-7% with a clear drop in top speed and a twitchy car, and from about 85% the car limps
+(12-20% slower) and smokes. A lost front wing means understeer and 3-5% a lap; a wheel bent by a 12+ m/s
+corner hit pulls to its side, wobbles and costs 3-6%. On a superbike a bent fork and a lost fairing work the
+same way; trucks are built tougher and lose about half as much. A badly damaged AI car runs wide more often,
+stops defending and moves off the line on a straight to let faster cars through. Damaged cars smoke from 60%
+(darker from 85%) and a dragging part throws sparks, within a per-frame particle budget for each graphics
+level, and the commentators call it: who is slowing, who has lost a wing, who is smoking badly.
+`node tests/damage-measure.mjs` prints the numbers for car, bike and truck.
+
 ## Crashes and barriers
 
 Every contact is graded by its closing speed into the same bands the game uses everywhere: Touch (1.5-4 m/s),
@@ -330,6 +343,7 @@ node tests/feel.mjs         # impact feedback: trauma decay, hit-stop caps, redu
 node tests/commentary-ui.mjs # commentary UI with stubs: never speaks muted or in captions/off mode, cancel, duck (also run by commentary.mjs)
 node tests/audio.mjs       # engine orders, per-class profiles, gearbox sweep/ratios/hysteresis/downshift chains, silent by default
 node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone rates, voice ranking, node and one-shot budgets, ducking
+node tests/damage.mjs       # damage: lap-time bands per state (car, bike, truck), same physics for player and AI, overtaking a damaged car, smoke budget, booth, determinism
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every Earth circuit vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M

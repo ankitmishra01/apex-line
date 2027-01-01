@@ -1067,6 +1067,12 @@ export function updateCarMesh(mesh, c) {
   for (let k = 0; k < 4; k++) if (d.lost[PART_NAMES[2 + k]]) { sagP += WHEEL_FRONT[k] * 0.035; sagR += WHEEL_SIDE[k] * 0.045; }
   sprung.rotation.z = clamp(mo.pitch, -0.06, 0.06) - sagP;
   sprung.rotation.x = clamp(mo.roll, -0.06, 0.06) + sagR;
+  // DAMAGE: a badly damaged car (40%+) or a bent corner shimmies on its springs at speed, AI cars included
+  const shim = Math.max(0, (c.damage || 0) - 0.4) * 0.03 + (wb[0] + wb[1] + wb[2] + wb[3]) * 0.006;
+  if (shim > 0 && sp > 5) {
+    const k = shim * clamp(sp / 30, 0, 1);
+    sprung.rotation.x += k * Math.sin(t * 13.7 + (c.pullDir || 1)); sprung.rotation.z += k * 0.5 * Math.sin(t * 9.1);
+  }
   sprung.position.y = clamp(mo.heave, -0.05, 0.05) - 0.012 * clamp(sp / 80, 0, 1);   // aero load pulls the car down at speed
   if (c.kerb && sp > 8) sprung.position.y += 0.012 * Math.sin(t * 94) * clamp(sp / 30, 0, 1);   // kerb chatter ~15 Hz
   // driver head: offset on its spring (4 Hz) and tilted with it; looks into the corner

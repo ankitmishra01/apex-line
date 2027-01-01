@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildTrack } from './track.js';
 import { makeCar, stepCar, collideCars, spinOut, hop, remount, crashBike } from './physics.js';
-import { fixParts } from './impact.js';   // IMPACT
+import { fixParts, partEffects } from './impact.js';   // IMPACT
 import { buildBikeMesh, updateBikeMesh, emitBikeFx } from './bikeMesh.js';
 import { buildTruckMesh, updateTruckMesh, emitTruckFx, truckEye } from './truckMesh.js';   // TRUCK
 import { Post } from './post.js';
@@ -388,6 +388,7 @@ function update(dt) {
   for (const c of cars) {
     if (c.impact) { const im = c.impact; c.impact = null; feelImpact(c, im); sfx.impact(c, im, player); }   // FEEL: effects, shake, hit-stop, crash cam; AUDIO HOOK
     feelParts(c);                                                                // FEEL: parts off -> debris
+    fx.damage(c);                                                                // DAMAGE: smoke / sparks, every driver
     if (c.kind === 'bike') {
       emitBikeFx(fx, c);
       if (c.player && c.fallen > 0 && !c.crashFlashed) { c.crashFlashed = true; flash('Crash! Remounting...', 2); }
@@ -607,7 +608,7 @@ function feelPartOff(c, seen, P, name) {
   if (seen.has(name)) return;
   seen.add(name);
   // car wings and wheels come from the mesh's own part-lost hook (with the real pose); the rest spawn here
-  if (!(c.kind === 'car' && MESH_PARTS.includes(name)) && !c._partSeen?.has(name)) fx.partLost(c, name, null);
+  if (!(c.kind === 'car' && MESH_PARTS.includes(name)) && !c._partSeen?.has(name) && name !== 'fork') fx.partLost(c, name, null);   // DAMAGE: a bent fork stays on
   if (P && !/endplate/i.test(name)) P['lost:' + partKey(c.kind, name, 0, 0)] = 1;
 }
 const _partM = new THREE.Matrix4();
@@ -1341,6 +1342,11 @@ window.__apex = {
   setFeel: (m) => { feel.setMode(m); if (shakeSel) shakeSel.value = feel.mode; },
   impact: (o = {}) => { const c = o.car != null ? cars[o.car] : player; if (!c) return null; c.impact = { strength: (o.vn ?? 20) / 30, x: c.x + Math.cos(c.h) * 2.2, z: c.z + Math.sin(c.h) * 2.2, kind: o.kind || 'wall', ...o }; return c.impact; },
   partLost: (part) => player && onPartLost(player, part || 'front wing', null),
+  // DAMAGE debug: set car k's damage state { damage, wing, parts: [...], bend: [FR, FL, RR, RL] } (physics applies it)
+  setDamage: (k, o = {}) => { const c = cars[k]; if (!c) return null; if (o.damage != null) c.damage = o.damage;
+    c.partsLost = c.partsLost || {}; if (o.wing) { c.partsLost.frontWing = c.partsLost.frontEndplate = true; c.wingDamage = 1; }
+    for (const p of o.parts || []) c.partsLost[p] = true; if (o.bend) c.wheelDamage = o.bend.slice();
+    c.partsFx = partEffects(c); return { damage: c.damage, wing: c.wingDamage, fx: { ...c.partsFx } }; },
   // FEEL debug: a hard hit from another vehicle throws the player's bike rider off (physics classifies lowside/highside)
   crashBike: (vn = 30) => { if (!player || player.kind !== 'bike') return null; const ok = crashBike(player, vn); player.impact = { strength: vn / 30, vn, kind: 'car', barrier: null, x: player.x, z: player.z }; return ok && player.crashType; },
   tyreSpots: () => (world.feel?.tyres?.spots || []).map((s) => s.slice()),

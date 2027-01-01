@@ -331,6 +331,37 @@ const B = {
     'Without the front wing the car just will not turn in. Every hairpin is a struggle now.',
     'Losing that much downforce at the front costs seconds a lap.',
   ],
+  // DAMAGE: any driver, once per state (debounced across the field)
+  dmg_slow: [
+    '{A} is slowing with damage. That car is not right.',
+    '{A} is losing time now, the damage is starting to tell.',
+    'Trouble for {A}. Down on speed with that damage.',
+  ],
+  dmg_slow_you: [
+    'You are losing speed with that damage. Keep it on the road.',
+    'The damage is costing you on the straights now.',
+  ],
+  dmg_smoke: [
+    '{A} is smoking badly!',
+    'Look at the smoke from {A}. That car is limping.',
+    '{A} is in real trouble, smoke pouring out of the back.',
+  ],
+  dmg_smoke_you: [
+    'You are smoking badly! Nurse it home.',
+    'There is smoke coming off your car. It is limping now.',
+  ],
+  dmg_wheel: [
+    '{A} has a bent wheel, you can see it wobbling.',
+    '{A} is pulling to one side. Something is bent on that car.',
+  ],
+  dmg_wheel_you: [
+    'That wheel is bent. The car will pull to one side.',
+  ],
+  c_dmg: [
+    'Once a car is damaged like that, everyone behind smells blood.',
+    'The damage costs a little everywhere: on the straights, under braking, in every corner.',
+    'That car will be a sitting duck on the next straight.',
+  ],
   c_wing_arcade: [
     'In Arcade the crew patches it at the line. Survive until then.',
     'They will bolt a new wing on as they cross the line. Just get there.',
@@ -741,7 +772,7 @@ export class Commentary {
     this.lapTimes = []; this.fastest = Infinity; this.fastestBy = null;
     this.leaderLap = 0; this.finalSaid = false; this.finished = []; this.podiumSaid = false;
     this.wx = { rain: false, deep: false, clearing: false, dryLine: false, dry: true, clouds: false, everWet: (weather?.wet || 0) > 0.08 };
-    this.arcBuf = []; this.startChecked = false; this.lap1Checked = false;
+    this.arcBuf = []; this.startChecked = false; this.lap1Checked = false; this.dmgCool = 0;
     this.night = night;
     this.player = cars.find((c) => c.player) || null;
     this.ready = true;
@@ -1020,6 +1051,7 @@ export class Commentary {
         this._say(c.player ? 'wing_you' : 'wing', { pri: 7, ttl: 5, vars: { A: c }, follow: this.arcade ? 'c_wing_arcade' : 'c_wing', fp: 0.6 });
       }
       if ((c.wingDamage || 0) < 0.5) I.wingSaid = false;
+      this._watchDamage(c, I);   // DAMAGE
       // contact and barrier hits
       const im = I.imp; I.imp = null;
       if (im && I.contactCool <= 0 && this.raceT > 7 && (im.kind === 'car' || im.kind === 'wall') && (im.strength || 0) > (im.kind === 'car' ? 0.4 : 0.5)) {
@@ -1034,6 +1066,24 @@ export class Commentary {
         } else this._say((im.band ?? ((im.vn ?? (im.strength || 0) * 30) >= 25 ? 4 : 0)) >= 4 ? (c.player ? 'wall_big_you' : 'wall_big') : c.player ? 'wall_you' : 'wall', { pri: c.player ? 6 : 4, ttl: 2.5, vars: { A: c, where: placeName(this.map, c.s, this.T.L) } });
       }
     }
+  }
+
+  // DAMAGE: slowing, smoking and bent-wheel lines for any driver. Each is said once per car (re-armed after a
+  // repair), a few seconds after the damage arrives (so the hit itself is called first), and the whole field
+  // shares one cooldown so a pile-up does not turn into a list.
+  _watchDamage(c, I) {
+    const d = c.damage || 0, wd = c.wheelDamage, bent = (Array.isArray(wd) && Math.max(wd[0] || 0, wd[1] || 0, wd[2] || 0, wd[3] || 0) >= 0.5) || !!c.partsLost?.fork;
+    if (d < 0.4) { I.dmgSlowSaid = false; I.dmgSmokeSaid = false; }
+    if (!bent) I.dmgWheelSaid = false;
+    if (this.raceT < 5 || this.raceT < (this.dmgCool || 0)) return;
+    const recent = this.raceT - (I.trouble ?? -99) < 3;
+    const say = (bank, pri) => {
+      I.trouble = this.raceT; this.dmgCool = this.raceT + 7;
+      this._say(c.player ? bank + '_you' : bank, { pri: c.player ? pri + 1 : pri, ttl: 8, vars: { A: c }, follow: c.player ? null : 'c_dmg', fp: 0.3 });
+    };
+    if (d >= 0.85 && !I.dmgSmokeSaid) { if (!recent) { I.dmgSmokeSaid = I.dmgSlowSaid = true; say('dmg_smoke', 6); } return; }
+    if (d >= 0.5 && !I.dmgSlowSaid) { if (!recent) { I.dmgSlowSaid = true; say('dmg_slow', 5); } return; }
+    if (bent && !I.dmgWheelSaid && !recent) { I.dmgWheelSaid = true; say('dmg_wheel', 4); }
   }
 
   _watchArcade() {
