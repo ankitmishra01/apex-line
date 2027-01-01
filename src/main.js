@@ -949,7 +949,7 @@ function splitHud() {
 const relUi = { box: $('rel'), a: $('rel-a'), b: $('rel-b'), key: '' };
 function relHud(order) {
   if (!relUi.box) return;
-  const live = (state === 'race' || state === 'done') && player && !player.finished && order.length > 1 && raceT > 2;
+  const live = (state === 'race' || state === 'done') && player && !player.finished && player.laps >= 0 && order.length > 1 && raceT > 2;
   const nb = live ? neighbours(order, player, (c) => (c._gap == null || c.laps < 0 ? NaN : c._gap)) : null;
   const row = (r, x) => {
     if (!x) return 'h';
@@ -1394,8 +1394,26 @@ function setPaused(on) {
     $('pause-info').textContent = `${circuit.name} · lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))} of ${totalLaps} · P${order.indexOf(c) + 1} of ${cars.length}.`;
   }
   $('pause-keys').innerHTML = controlsHtml({ touch: isTouchUi(), arcade: !!arcade, full: true });
+  pauseSettings();
   syncSoundBtn();
   $('resume').focus({ preventScroll: true });
+}
+// Settings you may want mid-race, on the pause screen: each mirrors the menu's own select (same options, same
+// saving), so changing one here is exactly like changing it in the menu.
+const PAUSE_SETS = [['commentary', 'Commentary'], ['shake', 'Camera shake'], ['assist', 'Driving aids'], ['ghost', 'Ghost']];
+function pauseSettings() {
+  const box = $('pause-set'); if (!box) return;
+  if (!box.childElementCount) {
+    for (const [id, label] of PAUSE_SETS) {
+      const src = $(id); if (!src) continue;
+      const lab = document.createElement('label');
+      const sel = document.createElement('select');
+      sel.id = `p-${id}`; sel.innerHTML = src.innerHTML;
+      sel.addEventListener('change', () => { src.value = sel.value; src.dispatchEvent(new Event('change')); });
+      lab.append(label, sel); box.append(lab);
+    }
+  }
+  for (const [id] of PAUSE_SETS) { const src = $(id), sel = $(`p-${id}`); if (src && sel) sel.value = src.value; }
 }
 // The first race in this browser: a small "How to drive" card under the start lights, gone at the green light.
 // ?coach shows it every time (screenshots).
