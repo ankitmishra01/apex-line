@@ -275,13 +275,22 @@ function resetRace() {
   const oldMeshes = meshes;
   cars = []; meshes = []; finishOrder = [];
   const timeTrial = el.diffSel?.value === 'tt' && el.modeSel?.value !== 'championship';   // Rivals: None
+  // DYNAMIC START: a fresh seed every race (or ?seed=N to replay one), so the AI's choices, reactions at the
+  // lights, launches and first-corner lines differ from race to race instead of repeating the same opening
+  const raceSeed = (params.get('seed') ? +params.get('seed') : Math.floor(Math.random() * 2 ** 32)) >>> 0;
+  let rs = raceSeed || 1;
+  const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
   DRIVERS.forEach((d, k) => {
     if (timeTrial && !d.player) return;
     const g = gridSlot(T, k);   // grid slot k: the player is last in DRIVERS, so starts from the back
     const kind = vehicleKind(el.vehicleSel?.value);   // trucks race only trucks
     const c = makeCar(T, g.i, g.lat, kind);
     Object.assign(c, {
-      drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 }, name: d.name, team: d.team, player: !!d.player,
+      drv: { skill: (d.skill || 0.9) * difficulty, lane: (k % 3 - 1) * 0.6 + (rnd() - 0.5) * 0.7, seed: Math.floor(rnd() * 2 ** 31) },
+      // reaction to the lights (0.12-0.5 s, sharper for the stronger drivers) and how cleanly the car gets off the line
+      launch: { react: 0.12 + rnd() * 0.3 + (1 - (d.skill || 0.9)) * 0.8, grip: 0.72 + rnd() * 0.28,
+        calm: 6 + rnd() * 6 },   // ARCADE: rivals keep attack items for 6-12 s after the start, not all at once into the first corner
+      name: d.name, team: d.team, player: !!d.player,
       box: k,   // PITS: this team's garage box (the same team index people.js uses for the crews)
       laps: -1, check: true, prevS: c.s, lapStart: 0, lastLap: NaN, best: Infinity,
       finished: false, finishTime: 0, livery: d.livery,
@@ -309,6 +318,7 @@ function resetRace() {
   T.wet = weather.wet; T.lineDry = weather.lineDry;
   cars.forEach((c, k) => seedTyres(c, (weather.seed ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0));   // TYRES: puncture odds seeded per race
   tyreCapT = -99;
+  if (arcade) arcade.raceSeed = raceSeed;   // DYNAMIC START: item draws differ race to race
   arcade?.reset(cars);
   el.feed && (el.feed.innerHTML = '');
   raceT = 0;
@@ -413,6 +423,10 @@ function update(dt) {
       const drv = c.player ? { skill: 0.93, lane: 0 } : c.drv;
       const lane = drv.lane + (arcade ? aiHazardOffset(c, T, arcade, drv.lane) : 0);
       inp = aiInput(c, T, c.finished ? { skill: drv.skill * 0.75, lane } : { ...drv, lane }, cars);
+      // DYNAMIC START: rivals hold on the brake until they react to the lights, then some bog down or spin up
+      if (!c.player && c.launch && state === 'race' && raceT < c.launch.react + 1.6) {
+        inp = raceT < c.launch.react ? { ...inp, throttle: 0, brake: 1 } : { ...inp, throttle: inp.throttle * c.launch.grip };
+      }
     }
     inp = pits.limit(c, inp);   // PITS: pit-lane speed limiter
     c.input = inp;
@@ -427,10 +441,10 @@ function update(dt) {
   ghostRecord();
   if (arcade && state === 'race') {
     arcade.update(dt, cars, raceT);
-    for (const c of cars) if ((!c.player || AUTO) && !c.finished && aiItemDecision(c, cars, T, arcade)) arcade.use(c);
+    for (const c of cars) if ((!c.player || AUTO) && !c.finished && (c.item === 'nitro' || c.item === 'shield' || raceT > (c.launch?.calm ?? 0)) && aiItemDecision(c, cars, T, arcade)) arcade.use(c);
     for (const c of cars) {
       if (c.finished) continue;
-      const pull = c.player && !AUTO ? !paused && human.fire : aiShootDecision(c, cars, arcade);
+      const pull = c.player && !AUTO ? !paused && human.fire : raceT > (c.launch?.calm ?? 0) - 2 && aiShootDecision(c, cars, arcade);
       if (pull) arcade.shoot(c);
     }
   }

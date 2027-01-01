@@ -403,7 +403,7 @@ export class Arcade {
     for (const b of this.bubbles.values()) b.visible = false;
     this.leaderLap = -Infinity;
     this.t = 0;
-    this.rng = mulberry32(this.seed ^ 0x9e3779b9);
+    this.rng = mulberry32((this.seed ^ 0x9e3779b9 ^ (this.raceSeed || 0)) >>> 0);   // raceSeed: set per race by main.js
     this.state = new Map();
     for (const c of cars) {
       c.item = null; c.itemCount = 0; c.ammo = GUN.ammo;

@@ -24,12 +24,13 @@ function rng(st) {
 function brain(c, drv) {
   if (!c.ai) {
     c.ai = {
-      seed: (Math.round((drv.skill || 0.9) * 1e4) * 7919 + (c.idx || 0) * 104729) >>> 0,
+      // drv.seed (set per race by main.js) makes each race play out differently; without it (tests) races repeat
+      seed: (Math.round((drv.skill || 0.9) * 1e4) * 7919 + (c.idx || 0) * 104729 + (drv.seed || 0)) >>> 0,
       zone: false, bv: 0, mistake: null, mistakeT: 0, wideSide: 0,
       defend: 0, defendT: 0, attack: 0, attackT: 0,
       slowT: 0, reverseT: 0, revSteer: 0, lastT: c.t || 0,
       // TYRES: a separate generator for over-braking, so the rest of the AI's choices stay as they were
-      tseed: (Math.round((drv.skill || 0.9) * 1e4) * 31337 + (c.idx || 0) * 7919 + 0x5bd1e995) >>> 0, lockPlan: 0, lockT: 0,
+      tseed: (Math.round((drv.skill || 0.9) * 1e4) * 31337 + (c.idx || 0) * 7919 + 0x5bd1e995 + Math.imul(drv.seed || 0, 3)) >>> 0, lockPlan: 0, lockT: 0,
     };
   }
   return c.ai;
