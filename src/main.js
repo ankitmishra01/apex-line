@@ -12,7 +12,7 @@ import { createSkids } from './skids.js';
 import { buildTrackPeople } from './people.js';
 import { setCrowdRain } from './crowd.js';
 import { setQuality, quality, detail, autoTick } from './quality.js';
-import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision } from './items.js';
+import { Arcade, aiItemDecision, aiHazardOffset, aiShootDecision, launchGrade, CELL } from './items.js';
 import { aiInput, autoRecover } from './ai.js';
 import { buildCarMesh, updateCarMesh, setRainLights } from './carMesh.js';
 import { forceCrash } from './forceCrash.js';   // WP-B hook: test-only crash trigger
@@ -226,6 +226,14 @@ function makeArcade() {
       if (e.by?.player) flash(`Hit ${e.target.name}!`, 1.2);
       else if (e.target?.player) flash(`${itemOf(e.item)?.name || 'Hit'} from ${e.by?.name || 'a hazard'}!`, 1.4);
     } else if (e.type === 'blocked') feed(`${e.target?.name || ''} shield blocked ${itemOf(e.item)?.name || ''}`, e.target?.player);
+    // ARCADE BOOST: captions for your own boosts, and the two sounds (silent unless sound is on)
+    else if (e.by?.player && (e.type === 'boost' || e.type === 'bog' || e.type === 'haul' || e.type === 'cell')) {
+      if (e.type === 'boost' && e.item === 'launch') flash('Launch Boost!', 1.2);
+      else if (e.type === 'bog') flash('Too early: bogged down', 1.4);
+      else if (e.type === 'boost' && e.item === 'slide2') flash('Big Slide Boost!', 1);
+      else if (e.type === 'haul') flash(`${CELL.max} Charge Cells: top speed up`, 1.4);
+      sfx.arcade?.(e.type === 'cell' || e.type === 'haul' ? 'cell' : e.type === 'bog' ? 'bog' : 'boost', e.by, player);
+    }
   } });
 }
 function feed(html, mine) {
@@ -249,6 +257,7 @@ function applyTime(dt) {
 // ---------- race state ----------
 let state = 'menu';
 let cars = [], meshes = [], player = null;
+let launchPressT = NaN;   // ARCADE BOOST: when the player's throttle went down during the countdown
 let totalLaps = 3, countdownT = 0, lightsOutAt = 0, raceT = 0, finishOrder = [], doneT = 0;
 let camMode = 'chase', paused = false, difficulty = 0.96;
 // ---- ASSIST: driving aids setting (menu "Driving aids", ?assist=, saved like the other settings) ----
@@ -404,7 +413,13 @@ function update(dt) {
     const on = Math.min(5, Math.floor(countdownT));
     world.lights.forEach((m, k) => setLight(k < on && countdownT < lightsOutAt)(m));
     el.lights.forEach((l, k) => l.classList.toggle('on', k < on && countdownT < lightsOutAt));
+    if (arcade && player && !AUTO) {   // ARCADE BOOST: Launch Boost: on the throttle after the fifth light, not before
+      const down = readInput(dt, 0).throttle > 0.5;
+      if (!down) launchPressT = NaN; else if (!Number.isFinite(launchPressT)) launchPressT = countdownT;
+    }
     if (countdownT >= lightsOutAt) {
+      if (arcade && player && !AUTO) arcade.launch(player, launchGrade(launchPressT, 5));
+      launchPressT = NaN;
       state = 'race'; raceT = 0;
       cars.forEach((c) => (c.lapStart = 0));
       flash('GO!', 1);
@@ -591,10 +606,13 @@ function updateHud() {
   if (keysOff !== el.hud.classList.contains('keys-off')) el.hud.classList.toggle('keys-off', keysOff);
   el.ammo.classList.toggle('hidden', !arcade);
   if (arcade) {
-    const n = c.ammo ?? Arcade.GUN.ammo, max = Arcade.GUN.ammo;
+    const n = c.ammo ?? Arcade.GUN.ammo, max = Math.max(Arcade.GUN.ammo, n);   // ARCADE BOOST: cells top it up past 20
     const cold = state === 'race' && raceT < Arcade.GUN.safe;
-    el.ammo.innerHTML = `<span class="bars">${'<i class="on"></i>'.repeat(n)}${'<i></i>'.repeat(Math.max(0, max - n))}</span>` +
-      `<b>${n}</b><small>${cold ? `guns live in ${Math.ceil(Arcade.GUN.safe - raceT)}` : n ? 'F / Ctrl to fire' : 'reloads next lap'}</small>`;
+    const cells = c.cells || 0, tier = c.slideTier || 0;
+    const h = `<span class="bars">${'<i class="on"></i>'.repeat(Math.min(n, Arcade.GUN.ammo))}${'<i class="on x"></i>'.repeat(Math.max(0, n - Arcade.GUN.ammo))}${'<i></i>'.repeat(Math.max(0, max - n))}</span>` +
+      `<b>${n}</b><span class="cells${cells >= CELL.max ? ' full' : ''}${tier ? ' t' + tier : ''}" title="${CELL.name}: ammo and top speed">${CELL.icon} ${cells}</span>` +
+      `<small>${cold ? `guns live in ${Math.ceil(Arcade.GUN.safe - raceT)}` : n ? 'F / Ctrl to fire' : 'reloads next lap'}</small>`;
+    if (h !== el.ammo._h) { el.ammo._h = h; el.ammo.innerHTML = h; }   // UI: rebuilt only on change
     el.ammo.classList.toggle('empty', n === 0);
   }
   const dmg = Math.round((c.damage || 0) * 100);

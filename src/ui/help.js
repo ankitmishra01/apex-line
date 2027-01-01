@@ -10,6 +10,7 @@ export function controlsList({ touch = false, arcade = false, full = false } = {
       ['<kbd class="wide go">GAS</kbd><kbd class="wide stop">BRAKE</kbd>', 'Right side: hold. Hold Brake when stopped to reverse'],
     ];
     if (arcade) rows.push(['<kbd class="wide">FIRE</kbd><kbd class="wide">ITEM</kbd>', 'Guns and the item from a glowing drone']);
+    if (arcade && full) rows.push(['<kbd class="wide go">GAS</kbd>', 'After the fifth light: Launch Boost. Hold a slide to charge a boost; amber cells add ammo and speed']);
     if (full) rows.push(['<kbd class="wide">CAM</kbd><kbd class="wide">RESET</kbd><kbd>II</kbd>', 'Camera, back to the track, pause']);
     return rows;
   }
@@ -19,6 +20,7 @@ export function controlsList({ touch = false, arcade = false, full = false } = {
     [K('←', '→'), 'Steer (A and D too)'],
   ];
   if (arcade) rows.push([K('F') + K('X'), 'Fire your guns, use your item']);
+  if (arcade && full) rows.push([K('↑'), 'Arcade: throttle after the fifth light for a Launch Boost; hold a slide to charge a boost; amber Charge Cells add ammo and speed']);
   if (full) {
     rows.push([K('B'), 'Box this lap for repairs (again to change the plan)']);
     rows.push([K('C') + K('R'), 'Camera, back onto the track']);

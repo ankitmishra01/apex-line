@@ -3,9 +3,18 @@
 // meshes; no DOM, so it runs in Node tests too.
 //
 // Physics hooks are injected (opts.spinOut, opts.hop) so this module never imports physics.js.
-// Timers live on c.fx (seconds; physics counts them down): spin, slick, nitro, boost, emp, shield.
+// Timers live on c.fx (seconds; physics counts them down): spin, slick, nitro, boost, emp, shield,
+// and (ARCADE BOOST) surge, bog, overdrive. Arcade also sets c.vK (top-speed multiplier), c.vCap (the
+// ceiling every boost together may reach) and c.surgeA (surge push, m/s^2); physics reads them.
+//
+// ARCADE BOOST: Charge Cells (small amber cells in lines and arcs along the track: ammo + a little top
+// speed each, partly lost when hit), the Slide Charge (hold a slide through a corner, two tiers shown by
+// the spark colour at the rear wheels, a surge on release), the Launch Boost (throttle after the fifth
+// light, not before), and three more item outcomes: Nitro Pack (three nitro charges), Overdrive (a few
+// seconds untouchable, faster, barging rivals aside) and Ammo Crate. Item odds follow race position.
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
+import { detail } from './quality.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrapS = (T, s) => ((s % T.L) + T.L) % T.L;
@@ -64,19 +73,70 @@ const ITEMS = {
   nitro: { name: 'Nitro', icon: '»', color: '#33e1ff', shots: 1 },
   shield: { name: 'Shield', icon: '⬡', color: '#4dffb8', shots: 1 },
   emp: { name: 'EMP', icon: 'ϟ', color: '#5b8cff', shots: 1 },
+  // ARCADE BOOST
+  nitro3: { name: 'Nitro Pack', icon: '⋙', color: '#33e1ff', shots: 3 },
+  overdrive: { name: 'Overdrive', icon: '⇮', color: '#ffb21f', shots: 1 },
+  ammo: { name: 'Ammo Crate', icon: '▦', color: '#ffe9a8', shots: 1 },
 };
 // Built-in twin guns: every car carries them, with a magazine that refills each time it starts a lap.
 export const GUN = { name: 'Twin Guns', icon: '⁞', color: '#ffe9a8', ammo: 20, rof: 0.09, speed: 260, life: 0.55,
+  max: 30,        // ARCADE BOOST: Charge Cells and the Ammo Crate top the magazine up past 20, to this
   safe: 4,        // seconds after the start before anyone may fire (no grid massacre)
   knock: 6,       // hits in quick succession (each fades in ~0.5 s) that spin a car
   spread: 0.014 }; // aim wobble, radians
-// Pick weights [leader, back of the pack]; interpolated by race position.
-const WEIGHTS = {
-  cannon: [3, 1.6], seeker: [0.3, 3], oil: [3, 0.7], mine: [3, 0.7],
-  nitro: [0.5, 3], shield: [3, 0.8], emp: [0.2, 2.4],
+// Pick weights [leader, middle, back of the pack]; interpolated by race position (0 = leader, 1 = last).
+// The leader draws defensive items (Shield, Oil, Mine); the back of the field draws the catch-up ones
+// (Seeker, EMP, Nitro Pack, Overdrive).
+export const WEIGHTS = {
+  cannon: [3, 2.3, 1.6], seeker: [0.3, 1.65, 3], oil: [3, 1.85, 0.7], mine: [3, 1.85, 0.7],
+  nitro: [0.5, 1.75, 2], shield: [3, 1.9, 0.8], emp: [0.2, 1.3, 2.4],
+  nitro3: [0, 0.5, 2], overdrive: [0, 0.15, 1.6], ammo: [1.2, 1.2, 0.6],
 };
+export function itemWeights(f) {
+  const w = {};
+  const u = clamp(f, 0, 1) * 2, k = Math.min(1, Math.floor(u)), t = u - k;
+  for (const id in WEIGHTS) { const a = WEIGHTS[id]; w[id] = a[k] + (a[k + 1] - a[k]) * t; }
+  return w;
+}
+
+// ARCADE BOOST: Charge Cells. Each cell: +ammo (up to GUN.max) and +vPer top speed, up to max cells;
+// an item hit costs `lose` cells. They come back `respawn` s after someone takes them.
+export const CELL = { name: 'Charge Cells', icon: '◆', color: '#ffb21f', max: 10, ammo: 1, vPer: 0.0035, lose: 3, respawn: 10, r: 1.5 };
+// ARCADE BOOST: how boosts stack. vCap: most the top-speed multiplier may add (cells + surge + Overdrive);
+// cap: the speed ceiling over the vehicle's own flat-out speed that nitro, pads and surges together may reach.
+export const BOOST = {
+  vCap: 0.14, cap: 0.2,
+  // slide charge: x = rear slip / peak slip; charge rate 0 at x = on, 1/s at x = full (up to 1.6/s)
+  slide: { on: 0.5, full: 0.9, tiers: [0.7, 1.6], dur: [0.55, 1.05], accel: [4.5, 6.5], vk: [0.03, 0.05], minV: 14, release: 0.18,
+    ai: 0.85, aiOn: 0.68, aiRest: 7 },   // rivals: a later start (they corner near the limit all the time), 0.85 x skill, 7 s between boosts
+  launch: { dur: 1.0, accel: 4.5, vk: 0.04, bog: 0.8 },
+  overdrive: { t: 6, vk: 0.07, surge: 1.2, accel: 5, knock: 3.6 },
+  nitro3: 1.6,   // seconds of nitro per charge
+};
+// Flat-out speed of a vehicle spec (engine = drag + rolling), capped by a limiter. Cached per spec.
+const _tops = new WeakMap();
+export function naturalTop(S) {
+  if (!S || !S.ENG0) return 90;
+  let v = _tops.get(S);
+  if (v) return v;
+  v = 0;
+  while (v < 200 && S.ENG0 * Math.max(0, 1 - (S.ENGK * v) / S.VTOP) > S.DRAG * v * v + (S.ROLL || 0)) v += 0.05;
+  if (S.LIMIT) v = Math.min(v, S.LIMIT);
+  _tops.set(S, v);
+  return v;
+}
+// Launch Boost grade for a start. pressT: when the throttle went down and stayed down (NaN if not held at
+// the green light); litT: when the last red light came on. 'boost' = pressed after the fifth light,
+// 'bog' = held since before it, null = not on the throttle at the green.
+export function launchGrade(pressT, litT) {
+  if (!Number.isFinite(pressT)) return null;
+  return pressT >= litT ? 'boost' : 'bog';
+}
 
 const col = (h) => new THREE.Color(h);
+const newStats = () => ({ pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0, shots: 0, gunHits: 0, reloads: 0,
+  cells: 0, cellsLost: 0, slide: [0, 0, 0], launch: { boost: 0, bog: 0 }, knocks: 0, capped: 0 });
+const C_SLIDE1 = col(0x2affd5), C_SLIDE2 = col(0xff3fd2), C_CELL = col(0xffc23a), C_OD = col(0xffb21f);
 const C_BOLT = col(0xffe066), C_BOLT2 = col(0xfff6c8), C_SEEK = col(0xff7a3c), C_SMOKE = col(0x9a9ea4),
   C_DARK = col(0x1a1420), C_EMP = col(0x6fa0ff), C_SHIELD = col(0x6dffc8), C_FIRE = col(0xff9a2e);
 
@@ -110,7 +170,7 @@ export class Arcade {
     this.group.name = 'arcade';
     scene.add(this.group);
     this.t = 0; this.raceT = 0;
-    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0, shots: 0, gunHits: 0, reloads: 0 };
+    this.stats = newStats();
     this._geos = []; this._mats = [];
     this._place();
     this._buildMeshes();
@@ -249,6 +309,54 @@ export class Arcade {
       claim(s - 4, s + 4);
       this.pads.push({ x: p.x, z: p.z, s, lat, ang: p.ang, len: 6, halfW: 1.6 });
     }
+
+    this._placeCells(rng, apexes, free, latOk);
+  }
+
+  // ARCADE BOOST: Charge Cells. Lines of five on the racing line down the straights, arcs over the inside
+  // kerb through corners (the greedy line), and short runs brushing past the oil and the cone chicanes.
+  _placeCells(rng, apexes, free, latOk) {
+    const T = this.T, cells = (this.cells = []);
+    const lim = T.hw - 1.2;
+    const near = (x, z, r) => this.pickups.some((p) => Math.hypot(p.x - x, p.z - z) < r) ||
+      this.pads.some((p) => Math.hypot(p.x - x, p.z - z) < r + 3) ||
+      this.oils.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 0.9) ||
+      this.props.some((o) => Math.hypot(o.hx - x, o.hz - z) < o.r + 1.4);
+    const add = (s, lat, kind) => {
+      s = wrapS(T, s);
+      if (s < 60 || s > T.L - 30) return false;
+      lat = clamp(lat, -lim, lim);
+      const p = posAtS(T, s, lat);
+      if (near(p.x, p.z, 3) || cells.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 2.2)) return false;
+      cells.push({ x: p.x, z: p.z, s, lat, kind, active: true, respawn: 0, phase: rng() * 6.28 });
+      return true;
+    };
+    // lines on the racing line (the drivers' own lanes wander ~1 m either side of it)
+    const nLines = T.L > 3600 ? 6 : 5;
+    for (let k = 0; k < nLines; k++) {
+      const s0 = T.L * ((k + 0.35 + (rng() - 0.5) * 0.4) / nLines);
+      const lane = (rng() - 0.5) * 1.6;
+      for (let q = 0; q < 5; q++) { const sq = s0 + q * 5; add(sq, T.line[idxAtS(T, sq)] + lane, 'line'); }
+    }
+    // arcs over the inside of corners, tighter than the racing line: quicker if you dare
+    const tight = apexes.filter((i) => Math.abs(T.curvS[i]) > 0.006).slice(0, T.L > 3600 ? 4 : 3);
+    for (const ap of tight) {
+      const inSide = Math.sign(T.line[ap]) || (rng() < 0.5 ? -1 : 1);
+      for (let q = -2; q <= 2; q++) {
+        const sq = T.s[ap] + q * 6, i = idxAtS(T, sq);
+        add(sq, inSide * (T.hw - 1.4) * (1 - 0.15 * Math.abs(q)) + T.line[i] * 0.15 * Math.abs(q), 'arc');
+      }
+    }
+    // brushing past hazards: beside each oil patch, and through the gap at the tip of each chicane
+    for (const o of this.oils) {
+      const side = o.lat > 0 ? -1 : 1;
+      for (let q = -1; q <= 1; q++) add(o.s + q * 4, o.lat + side * (o.r + 1.3), 'risk');
+    }
+    for (const cl of this.clusters) {
+      if (!cl.objs.length) continue;
+      const tip = cl.objs.reduce((m, o) => (Math.abs(o.lat) < Math.abs(m.lat) ? o : m), cl.objs[0]);
+      for (let q = 0; q < 3; q++) add(tip.s + 8 + q * 4, tip.lat - cl.side * 1.6, 'risk');
+    }
   }
 
   // =====================================================================================
@@ -338,6 +446,51 @@ export class Arcade {
     this.bubbles = new Map();
     this.ringGeo = this._g(new THREE.RingGeometry(0.9, 1, 48)); this.ringGeo.rotateX(-Math.PI / 2);
     this.ringPool = [];
+
+    this._buildCellMeshes();
+  }
+
+  // ARCADE BOOST: Charge Cells, one instanced mesh (unlit, no shadows). Low: an 8-triangle crystal that does
+  // not animate (matrices written only when a cell is taken or comes back). Medium: a small capsule that
+  // bobs and turns. High: plus an additive halo (a second instanced draw).
+  _buildCellMeshes() {
+    const d = detail() || {};
+    this.sparkle = d.sparkle ?? 1;
+    const n = Math.max(1, this.cells.length);
+    const low = this.sparkle < 0.5;
+    const geo = low ? new THREE.OctahedronGeometry(0.36, 0) : new THREE.CapsuleGeometry(0.17, 0.42, 2, 8);
+    if (low) geo.scale(0.75, 1.35, 0.75);
+    const mat = this._m(new THREE.MeshBasicMaterial({ color: 0xffc23a }));
+    this.cellMesh = new THREE.InstancedMesh(this._g(geo), mat, n);
+    this.cellMesh.frustumCulled = false; this.cellMesh.name = 'charge-cells';
+    this.group.add(this.cellMesh);
+    this.cellHalo = null;
+    if (this.sparkle >= 1) {
+      const hm = this._m(new THREE.MeshBasicMaterial({ color: 0xff9a1f, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false }));
+      this.cellHalo = new THREE.InstancedMesh(this._g(new THREE.SphereGeometry(0.55, 8, 6)), hm, n);
+      this.cellHalo.frustumCulled = false;
+      this.group.add(this.cellHalo);
+    }
+    if (!this.cells.length) { this.cellMesh.count = 0; if (this.cellHalo) this.cellHalo.count = 0; }
+    this._cellsDirty = true;
+    this._syncCells();
+  }
+
+  _syncCells() {
+    const low = this.sparkle < 0.5;
+    if (low && !this._cellsDirty) return;
+    this._cellsDirty = false;
+    const d = this._dummy, t = this.t;
+    this.cells.forEach((q, k) => {
+      const sc = q.active ? 1 : 0.0001;
+      if (low) { d.position.set(q.x, 0.9, q.z); d.rotation.set(0, q.phase, 0); }
+      else { d.position.set(q.x, 0.9 + Math.sin(t * 3 + q.phase) * 0.12, q.z); d.rotation.set(0.5, t * 2.4 + q.phase, 0.3); }
+      d.scale.setScalar(sc); d.updateMatrix();
+      this.cellMesh.setMatrixAt(k, d.matrix);
+      if (this.cellHalo) { d.rotation.set(0, 0, 0); d.scale.setScalar(sc * (1 + 0.12 * Math.sin(t * 6 + q.phase))); d.updateMatrix(); this.cellHalo.setMatrixAt(k, d.matrix); }
+    });
+    this.cellMesh.instanceMatrix.needsUpdate = true;
+    if (this.cellHalo) this.cellHalo.instanceMatrix.needsUpdate = true;
   }
 
   _propMatrix(o) {
@@ -407,18 +560,26 @@ export class Arcade {
     this.state = new Map();
     for (const c of cars) {
       c.item = null; c.itemCount = 0; c.ammo = GUN.ammo;
-      const f = fxOf(c); f.shield = 0;
+      const f = fxOf(c); f.shield = 0; f.surge = 0; f.bog = 0; f.overdrive = 0;
+      c.cells = 0; c.vK = 1; c.vCap = naturalTop(c.spec) * (1 + BOOST.cap); c.surgeA = 0; c.slideTier = 0;
       const st = this._st(c); st.ammoLap = c.laps ?? 0;
     }
     this.raceT = 0;
-    this.stats = { pickups: 0, uses: {}, hits: {}, blocked: 0, hazardHits: 0, boosts: 0, shots: 0, gunHits: 0, reloads: 0 };
+    this.stats = newStats();
     this._syncPickups(0);
+    for (const q of this.cells) { q.active = true; q.respawn = 0; }
+    this._cellsDirty = true;
+    this._syncCells();
   }
 
   _st(c) {
     if (!this.state) this.state = new Map();
     let s = this.state.get(c);
-    if (!s) { s = { cool: 0, held: 0, inOil: new Set(), onPad: false, gunCool: 0, pepper: 0, barrel: 1, ammoLap: c.laps ?? 0 }; this.state.set(c, s); }
+    if (!s) {
+      s = { cool: 0, held: 0, inOil: new Set(), onPad: false, gunCool: 0, pepper: 0, barrel: 1, ammoLap: c.laps ?? 0,
+        slideC: 0, slideOff: 0, surgeVk: 0, launched: false, odRing: 0, knockCool: new Map() };   // ARCADE BOOST
+      this.state.set(c, s);
+    }
     return s;
   }
 
@@ -445,9 +606,9 @@ export class Arcade {
     const ord = this._order || this.order(cars);
     const rank = Math.max(0, ord.indexOf(c));
     const f = ord.length > 1 ? rank / (ord.length - 1) : 0;
+    const w = itemWeights(f);
     let sum = 0;
-    const w = {};
-    for (const id in WEIGHTS) { w[id] = WEIGHTS[id][0] + (WEIGHTS[id][1] - WEIGHTS[id][0]) * f; sum += w[id]; }
+    for (const id in w) sum += w[id];
     let r = this.rng() * sum;
     for (const id in w) { r -= w[id]; if (r <= 0) return id; }
     return 'cannon';
@@ -499,6 +660,16 @@ export class Arcade {
         break;
       }
       case 'nitro': f.nitro = Math.max(f.nitro || 0, 3); this._burst(car, C_EMP, 10); break;
+      case 'nitro3': f.nitro = Math.max(f.nitro || 0, BOOST.nitro3); this._burst(car, C_EMP, 8); st.cool = 0.5; break;
+      case 'overdrive': {
+        const O = BOOST.overdrive;
+        f.overdrive = Math.max(f.overdrive || 0, O.t);
+        this.surge(car, O.surge, O.accel, 0);
+        this._ring(car.x, car.z, 0xffb21f, 7, 0.5);
+        this._burst(car, C_OD, 16);
+        break;
+      }
+      case 'ammo': car.ammo = GUN.max; this._spray(car, C_CELL, 10, 4); this._emit('reload', car, null, 'gun'); break;
       case 'shield': f.shield = Math.max(f.shield || 0, 8); break;
       case 'emp': {
         this._ring(car.x, car.z, 0x6fa0ff, 40, 0.6);
@@ -600,6 +771,11 @@ export class Arcade {
   // Shield: absorbs one hit of anything, then pops. Returns true if the hit was blocked.
   _absorb(target, by, item) {
     const f = fxOf(target);
+    if (f.overdrive > 0) {   // ARCADE BOOST: Overdrive shrugs off everything and keeps going
+      this._spray(target, C_OD, 10, 5);
+      this._emit('shrug', by, target, item);
+      return true;
+    }
     if (!(f.shield > 0)) return false;
     f.shield = 0;
     this._ring(target.x, target.z, 0x6dffc8, 6, 0.45);
@@ -611,6 +787,10 @@ export class Arcade {
 
   _hit(target, by, item) {
     this.stats.hits[item] = (this.stats.hits[item] || 0) + 1;
+    // ARCADE BOOST: a hit shakes some Charge Cells loose (and the Slide Charge with them)
+    const lose = Math.min(target.cells || 0, CELL.lose);
+    if (lose > 0) { target.cells -= lose; this.stats.cellsLost += lose; this._spray(target, C_CELL, 4 * lose, 6); }
+    const st = this._st(target); st.slideC = 0; target.slideTier = 0;
     this._emit('hit', by, target, item);
   }
 
@@ -690,6 +870,8 @@ export class Arcade {
     this.leaderLap = lead;
 
     this._updatePickups(dt, cars);
+    this._updateCells(dt, cars);
+    this._updateBoosts(dt, cars);
     this._updateProjectiles(dt, cars);
     this._updateDropped(dt, cars);
     this._updateProps(dt, cars, newLap);
@@ -716,6 +898,141 @@ export class Arcade {
       }
     }
     this._syncPickups(dt);
+  }
+
+  // =====================================================================================
+  // ARCADE BOOST
+  // =====================================================================================
+  // A surge: extra push for dur seconds (accel m/s^2, up to the speed ceiling) and vk more top speed.
+  // Surges do not add up: a new one extends the timer and takes the stronger push.
+  surge(car, dur, accel, vk = 0) {
+    const f = fxOf(car), st = this._st(car);
+    const on = f.surge > 0;
+    car.surgeA = on ? Math.max(car.surgeA || 0, accel) : accel;
+    st.surgeVk = on ? Math.max(st.surgeVk || 0, vk) : vk;
+    f.surge = Math.max(f.surge || 0, dur);
+    f.bog = 0;
+  }
+
+  // Launch Boost at the green light: grade 'boost' (a surge) or 'bog' (the drive cut for a moment).
+  launch(car, grade) {
+    if (!car || !grade) return false;
+    const st = this._st(car);
+    if (st.launched) return false;
+    st.launched = true;
+    const L = BOOST.launch;
+    if (grade === 'boost') { this.surge(car, L.dur, L.accel, L.vk); this._burst(car, C_SLIDE1, 12); this.stats.launch.boost++; }
+    else if (grade === 'bog') { fxOf(car).bog = L.bog; this.stats.launch.bog++; }
+    else return false;
+    this._emit(grade === 'boost' ? 'boost' : 'bog', car, null, 'launch');
+    return true;
+  }
+
+  _updateCells(dt, cars) {
+    for (const q of this.cells) {
+      if (!q.active) { q.respawn -= dt; if (q.respawn <= 0) { q.active = true; this._cellsDirty = true; } continue; }
+      for (const c of cars) {
+        if (c.finished || (c.airY || 0) > 1.4 || (c.fallen || 0) > 0) continue;
+        if (Math.abs(c.x - q.x) > 4 || Math.abs(c.z - q.z) > 4) continue;
+        if (carPointDist(c, q.x, q.z) > CELL.r) continue;
+        q.active = false; q.respawn = CELL.respawn; this._cellsDirty = true;
+        const had = c.cells || 0;
+        c.cells = Math.min(CELL.max, had + 1);
+        c.ammo = Math.min(GUN.max, (c.ammo ?? GUN.ammo) + CELL.ammo);
+        this.stats.cells++;
+        if (this.sparkle >= 0.5 || c.player) this._spray({ x: q.x, z: q.z }, C_CELL, c.player ? 6 : 3, 3);
+        this._emit('cell', c, null, 'cell');
+        if (had < CELL.max && c.cells === CELL.max) this._emit('haul', c, null, 'cell');
+        break;
+      }
+    }
+    this._syncCells();
+  }
+
+  _updateBoosts(dt, cars) {
+    const O = BOOST.overdrive;
+    for (const c of cars) {
+      const f = fxOf(c), st = this._st(c);
+      // rivals' launches: the sharpest starters nail it, the ones who spin up bog down (main.js sets c.launch)
+      if (!c.player && c.launch && !st.launched && this.raceT >= c.launch.react && this.raceT < c.launch.react + 1) {
+        const g = c.launch.grip;
+        this.launch(c, g >= 0.88 ? 'boost' : g < 0.76 ? 'bog' : null);
+        st.launched = true;
+      }
+      this._slide(c, st, f, dt);
+      // top speed: cells + surge + Overdrive, capped; the absolute ceiling for every boost together
+      let k = 1 + Math.min(CELL.max, c.cells || 0) * CELL.vPer;
+      if (f.surge > 0) k += st.surgeVk || 0; else c.surgeA = 0;
+      if (f.overdrive > 0) k += O.vk;
+      c.vK = Math.min(1 + BOOST.vCap, k);
+      c.vCap = naturalTop(c.spec) * (1 + BOOST.cap);
+      if (Math.abs(c.v) > c.vCap + 0.5) this.stats.capped += dt;
+      if (f.overdrive > 0) this._overdrive(c, st, cars, dt);
+      for (const [o, t] of st.knockCool) { if (t - dt <= 0) st.knockCool.delete(o); else st.knockCool.set(o, t - dt); }
+    }
+  }
+
+  // Slide Charge: hold the rear past ~half its peak slip at speed and the charge builds (two tiers). When the
+  // slide ends the charge fires as a surge. A spin, the grass, a crash or a hit lose it.
+  _slide(c, st, f, dt) {
+    const B = BOOST.slide;
+    if (f.spin > 0 || c.onGrass || (c.fallen || 0) > 0 || c.finished || f.emp > 0) { st.slideC = 0; st.slideOff = 0; c.slideTier = 0; return; }
+    if ((c.air || 0) > 0) return;
+    const S = c.spec || {};
+    const x = Math.abs(c.slipAngle || 0) / (S.ALPHA_PEAK_R || 0.08);
+    let rate = 0;
+    if (c.player) rate = c.v > B.minV ? clamp((x - B.on) / (B.full - B.on), 0, 1.6) : 0;
+    else if (c.v > B.minV && this.raceT - (st.slideT ?? -99) > B.aiRest) rate = clamp((x - B.aiOn) / (B.full - B.on), 0, 1.6) * B.ai * (c.drv?.skill ?? 0.9);   // rivals: moderate
+    if (rate > 0.05) { st.slideC += rate * dt; st.slideOff = 0; }
+    else if (st.slideC > 0) {
+      st.slideOff += dt;
+      if (st.slideOff > B.release) {
+        const tier = st.slideC >= B.tiers[1] ? 2 : st.slideC >= B.tiers[0] ? 1 : 0;
+        st.slideC = 0; st.slideOff = 0;
+        if (tier && c.v > B.minV * 0.7) {
+          this.surge(c, B.dur[tier - 1], B.accel[tier - 1], B.vk[tier - 1]);
+          this.stats.slide[tier]++; st.slideT = this.raceT;
+          this._burst(c, tier === 2 ? C_SLIDE2 : C_SLIDE1, c.player ? 12 : Math.round(8 * this.sparkle));
+          this._emit('boost', c, null, tier === 2 ? 'slide2' : 'slide1');
+        }
+      }
+    }
+    c.slideTier = st.slideC >= B.tiers[1] ? 2 : st.slideC >= B.tiers[0] ? 1 : 0;
+    // sparks at the rear wheels show the tier: teal, then magenta (fewer on Low, fewer for distant rivals)
+    const pool = this.fx && this.fx.sparks;
+    if (c.slideTier && pool && typeof pool.emit === 'function' && this.vrng() < (c.player ? 1 : 0.5) * this.sparkle) {
+      const ch = Math.cos(c.h), sh = Math.sin(c.h), colr = c.slideTier === 2 ? C_SLIDE2 : C_SLIDE1;
+      for (const side of [-1, 1]) {
+        pool.emit(c.x - ch * 1.6 - sh * side * 0.8, 0.2, c.z - sh * 1.6 + ch * side * 0.8,
+          -ch * 4 + (this.vrng() - 0.5) * 3, 1 + this.vrng() * 2, -sh * 4 + (this.vrng() - 0.5) * 3, 0.18 + this.vrng() * 0.12, 0.16, -0.3, 6, colr, 1);
+      }
+    }
+  }
+
+  // Overdrive: rivals it touches are barged aside (a shove, a wobble, some speed gone). Shields still work.
+  _overdrive(c, st, cars, dt) {
+    const O = BOOST.overdrive;
+    st.odRing -= dt;
+    if (st.odRing <= 0) { st.odRing = this.sparkle >= 0.5 ? 0.45 : 0.9; this._ring(c.x, c.z, 0xffb21f, 4, 0.35); }
+    if (this.sparkle >= 0.5 && this.vrng() < this.sparkle) this._burst(c, C_OD, 1);
+    for (const o of cars) {
+      if (o === c || o.finished || st.knockCool.has(o)) continue;
+      if (Math.abs(o.x - c.x) > 6 || Math.abs(o.z - c.z) > 6) continue;
+      if (Math.hypot(o.x - c.x, o.z - c.z) > O.knock) continue;
+      if (fxOf(o).overdrive > 0) continue;
+      st.knockCool.set(o, 1.2);
+      if (this._absorb(o, c, 'overdrive')) continue;
+      const dx = o.x - c.x, dz = o.z - c.z, d = Math.hypot(dx, dz) || 1;
+      const ch = Math.cos(o.h), sh = Math.sin(o.h);
+      let wx = ch * o.v - sh * (o.vy || 0), wz = sh * o.v + ch * (o.vy || 0);
+      wx += (dx / d) * 5; wz += (dz / d) * 5;
+      o.v = wx * ch + wz * sh; o.vy = -wx * sh + wz * ch;
+      o.v *= 0.9;
+      this.spinOut(o, 0.35);
+      this._impact(o, 0.3, (o.x + c.x) / 2, (o.z + c.z) / 2, 'overdrive');
+      this.stats.knocks++;
+      this._hit(o, c, 'overdrive');
+    }
   }
 
   _syncPickups() {
@@ -785,7 +1102,7 @@ export class Arcade {
           if (carSegDist(c, x0, z0, p.x, p.z) > HIT_R) continue;
           dead = true;
           if (p.kind === 'round') {
-            if (fxOf(c).shield > 0) this._spray({ x: p.x, z: p.z }, C_SHIELD, 4, 4);   // shields shrug off bullets
+            if (fxOf(c).shield > 0 || fxOf(c).overdrive > 0) this._spray({ x: p.x, z: p.z }, C_SHIELD, 4, 4);   // shields (and Overdrive) shrug off bullets
             else this._bullet(c, p);
             break;
           }
@@ -890,7 +1207,7 @@ export class Arcade {
         const on = (c.airY || 0) < 0.4 && carPointDist(c, o.x, o.z) < o.r;
         if (!on) { o.inside.delete(c); continue; }
         const f = fxOf(c);
-        if (f.shield > 0) continue;                       // shielded cars ride over track oil
+        if (f.shield > 0 || f.overdrive > 0) continue;    // shielded (or Overdrive) cars ride over track oil
         f.slick = Math.max(f.slick || 0, 1.5);
         if (!o.inside.has(c)) { o.inside.add(c); this._oilSpray(c); this.stats.hazardHits++; }
       }
@@ -933,7 +1250,7 @@ export class Arcade {
           o.vy = 3 + sp * (o.kind === 'cone' ? 0.09 : 0.05) + this.vrng() * 2;
           o.wx = (this.vrng() - 0.5) * 18; o.wz = (this.vrng() - 0.5) * 18;
           o.state = 'fly'; o.knockT = this.t; o.knockLap = this.leaderLap;
-          c.v *= o.kind === 'cone' ? 0.975 : 0.93;
+          if (!(fxOf(c).overdrive > 0)) c.v *= o.kind === 'cone' ? 0.975 : 0.93;   // Overdrive ploughs through
           if (o.kind === 'tyres') this._impact(c, 0.22, o.x, o.z, 'tyres');
           this.stats.hazardHits++;
           break;
@@ -1057,7 +1374,15 @@ export function aiItemDecision(car, cars, T, arcade) {
       }
       return held > 15;
     }
-    case 'nitro': {
+    case 'ammo': return (car.ammo ?? GUN.ammo) <= 8 || held > 10;
+    case 'overdrive': {
+      // barge through: a rival close ahead, something incoming, or a straight to use it on
+      if (arcade && arcade.seekersOn(car)) return true;
+      for (const o of others) { const r = relTo(car, o); if (r.fwd > 2 && r.fwd < 30 && Math.abs(r.side) < 4) return true; }
+      if (held > 4 && !car.onGrass && (car.v || 0) > 20) return true;
+      return false;
+    }
+    case 'nitro': case 'nitro3': {
       if (car.onGrass || (car.v || 0) < 15) return false;
       const steps = Math.round(150 / T.ds);
       for (let k = 0; k <= steps; k += 2) if (Math.abs(T.curvS[((car.idx || 0) + k) % T.n]) >= 0.002) return held > 12 && k * T.ds > 90;
@@ -1099,6 +1424,24 @@ export function aiShootDecision(car, cars, arcade) {
   return false;
 }
 
+// ARCADE BOOST: a small lateral nudge (m) toward a Charge Cell 10-45 m ahead that sits close to the car's own
+// lane (within ~2 m for the best drivers), so rivals collect the cells on their line; 0 if none or already full.
+export function aiCellOffset(car, T, arcade, lane = 0) {
+  if (!arcade || !arcade.cells || (car.cells || 0) >= CELL.max || car.finished) return 0;
+  const reach = 1.2 + 1.0 * (car.drv?.skill ?? 0.9);
+  let best = null, bestA = Infinity;
+  for (const q of arcade.cells) {
+    if (!q.active) continue;
+    const ahead = dS(T, car.s || 0, q.s);
+    if (ahead < 10 || ahead > 45 || ahead > bestA) continue;
+    const want = T.line[idxAtS(T, q.s)] + lane;
+    const dl = q.lat - want;
+    if (Math.abs(dl) > reach) continue;
+    best = dl; bestA = ahead;
+  }
+  return best === null ? 0 : clamp(best, -reach, reach);
+}
+
 // Lateral offset (m) to add to an AI car's lane to steer around a hazard within 50 m ahead, or 0.
 export function aiHazardOffset(car, T, arcade, lane = 0) {
   if (!arcade) return 0;
@@ -1111,7 +1454,7 @@ export function aiHazardOffset(car, T, arcade, lane = 0) {
     ivs.push([o.lat - o.r - 1.7, o.lat + o.r + 1.7]);
     if (refLat === null) refLat = T.line[idxAtS(T, o.s)] + lane;
   }
-  if (!ivs.length) return 0;
+  if (!ivs.length) return aiCellOffset(car, T, arcade, lane);
   const lim = T.hw - 1.6;
   const base = clamp(refLat, -lim, lim);
   const blocked = (x) => ivs.some(([a, b]) => x > a && x < b);

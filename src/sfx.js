@@ -411,6 +411,18 @@ export class Sfx {
     return false;
   }
 
+  // ARCADE BOOST: your own Arcade moments, through the master gate and the one-shot budget (silent until M).
+  //   'cell': a short bright blip as a Charge Cell is taken; 'boost': a rising air rush; 'bog': a low stumble.
+  arcade(type, c, listener) {
+    const e = this.engine;
+    if (!e.ctx || !this.built || e.masterTarget <= 0 || !c || !c.player) return false;
+    const t = e.ctx.currentTime;
+    if (type === 'cell') { e.tone({ t, dur: 0.06, f: 1320, f1: 1760, type: 'triangle', gain: dbToGain(-28), decay: 0.03 }); return true; }
+    if (type === 'boost') { return !!e.burst({ t, dur: 0.45, type: 'bandpass', f: 500, f1: 1600, q: 1.2, gain: dbToGain(-20), decay: 0.2 }); }
+    if (type === 'bog') { e.tone({ t, dur: 0.25, f: 60, f1: 42, gain: dbToGain(-18) }); return true; }
+    return false;
+  }
+
   // Contact sound from c.impact. Tolerates {strength, x, z, kind} and {vn, vt, nx, nz, part, barrier, sev, band}.
   impact(c, im, listener) {
     const e = this.engine;

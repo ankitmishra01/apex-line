@@ -3,9 +3,9 @@
 export const LEVELS = ['low', 'medium', 'high'];
 const DETAIL = {
   low: { pixelRatio: 1, shadow: 1024, terrainSeg: 100,   // PERF: terrainSeg 120 -> 100
-    tufts: 0.35, post: 'low' },
-  medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 200, tufts: 0.7, post: 'medium' },
-  high: { pixelRatio: 2, shadow: 4096, terrainSeg: 300, tufts: 1, post: 'high' },
+    tufts: 0.35, post: 'low', sparkle: 0.35 },   // sparkle: Arcade boost visuals (cells, slide sparks, Overdrive trail)
+  medium: { pixelRatio: 1.5, shadow: 2048, terrainSeg: 200, tufts: 0.7, post: 'medium', sparkle: 0.7 },
+  high: { pixelRatio: 2, shadow: 4096, terrainSeg: 300, tufts: 1, post: 'high', sparkle: 1 },
 };
 // PERF: triangles per frame (main view + shadow pass) at the race start, the busiest view. tests/budget.mjs checks
 // every Earth circuit against these; Low aims for 500k so there is margin under the cap.
