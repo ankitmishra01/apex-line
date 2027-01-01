@@ -1,10 +1,14 @@
 // Post-race podium: three steps in the pit lane (or beside the start straight), the top three on them,
 // a confetti burst in the drivers' colours and a slow camera swing. Cheap: a handful of boxes, one
 // InstancedMesh of paper bits (fewer on Low) and canvas-texture numbers.
-//   const pod = createPodium(scene, world.podium, { colors, count })
+// The drivers stand beside their cars, helmets off, and celebrate (celebrate.js); the camera cuts between a
+// wide shot and close-ups of each driver's face.
+//   const pod = createPodium(scene, world.podium, { colors, count, drivers, calm })
+//     drivers: [{ livery, player, name, kind }] in finishing order (optional: no figures without it)
 //   pod.poses(top3)  -> [{x, z, h, airY}] where to put each car (P1, P2, P3)
-//   pod.update(dt, camera, t)   pod.dispose()
+//   pod.update(dt, figDt)   pod.camera(camera, t, reduced)   pod.celebration   pod.dispose()
 import * as THREE from '../vendor/three.module.js';
+import { createCelebration } from './celebrate.js';
 
 const STEP_H = [1.5, 1.05, 0.7];           // P1, P2, P3
 const STEP_W = 5.2, STEP_D = 6.4;
@@ -18,7 +22,7 @@ function numberTex(txt, bg, fg) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } = {}) {
+export function createPodium(scene, spot, { colors = [0xff6a13], count = 400, drivers = null, calm = false } = {}) {
   const g = new THREE.Group();
   const { x, z, tx, tz, nx, nz, o } = spot;
   // f: direction the podium faces (toward the track); along: the steps line up along the track
@@ -64,7 +68,7 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
   const P = new Float32Array(N * 7);   // x y z vy phase spin speed
   const rnd = (a, b) => a + Math.random() * (b - a);
   const respawn = (i, first) => {
-    P[i * 7] = rnd(-STEP_D, STEP_D); P[i * 7 + 1] = first ? rnd(2, 16) : rnd(11, 16); P[i * 7 + 2] = rnd(-STEP_W * 2, STEP_W * 2);
+    P[i * 7] = rnd(-STEP_D, STEP_D * 0.5);   // not in front of the close-up camera P[i * 7 + 1] = first ? rnd(2, 16) : rnd(11, 16); P[i * 7 + 2] = rnd(-STEP_W * 2, STEP_W * 2);
     P[i * 7 + 3] = rnd(0.7, 1.5); P[i * 7 + 4] = rnd(0, 6.28); P[i * 7 + 5] = rnd(2, 7); P[i * 7 + 6] = rnd(0.6, 1.6);
   };
   const tmpC = new THREE.Color();
@@ -82,6 +86,40 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
     const c = Math.cos(g.rotation.y), s = Math.sin(g.rotation.y);
     return new THREE.Vector3(x + lx * c + lz * s, ly, z - lx * s + lz * c);
   };
+  const lzW = toWorld(0, 0, 1).sub(toWorld(0, 0, 0));          // world direction of local +z
+
+  // the drivers: beside their cars on the side toward the winner's step (P1 toward P2), a little ahead of the
+  // car's middle; the helmet sits on the step on the far side of their feet
+  let cel = null;
+  const standAt = [];
+  if (drivers && drivers.length) {
+    const sideOf = [1, -1, 1];
+    const halfW = (d) => (d.kind === 'bike' ? 0.45 : d.kind === 'truck' ? 1.3 : 1.05);
+    const list = drivers.slice(0, 3).map((d, k) => {
+      const off = Math.min(STEP_W / 2 - 0.36, halfW(d) + 0.55);
+      const p = { ...d, x: 0.9, y: 0.18 + STEP_H[k], z: slotZ[k] + sideOf[k] * off, side: sideOf[k] };
+      standAt.push(p);
+      return p;
+    });
+    for (const p of list) p.winnerAt = [list[0].x, list[0].z];
+    cel = createCelebration(g, list, { calm });
+  }
+  // shot list after the opening wide shot: close-ups (who = finishing position) and wide shots (-1).
+  // The player's driver comes first when on the podium; second place early enough to catch the rueful moment.
+  const n = standAt.length;
+  const you = drivers ? drivers.slice(0, 3).findIndex((d) => d.player) : -1;
+  const order = you > 0 ? [you, 0, ...[1, 2].filter((k) => k !== you)] : [0, 1, 2];
+  const shots = [{ who: -1, d: 2.2 }];
+  for (const k of order) if (k < n) shots.push({ who: k, d: k === 0 ? 4.2 : 3.4 });
+  shots.push({ who: -1, d: 4.5 });
+  if (n) shots.push({ who: you >= 0 ? you : 0, d: 3.6 }, { who: -1, d: 3.5 });
+  const loopFrom = 1;
+  const shotAt = (t) => {
+    let a = 0, i = 0;
+    while (t >= a + shots[i].d) { a += shots[i].d; i++; if (i >= shots.length) i = loopFrom; }
+    return { ...shots[i], i, start: a };
+  };
+  const _b = new THREE.Vector3();
   return {
     group: g,
     // where each finisher stands, facing the track
@@ -98,6 +136,21 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
     along: new THREE.Vector3(ax, 0, az),
     // camera: starts wide from the track, swings slowly in an arc in front of the podium
     camera(camera, t, reduced) {
+      if (cel && !reduced) {
+        const sh = shotAt(t);
+        if (sh.who >= 0 && cel.figures[sh.who]) {
+          // close-up: a three-quarter view from the driver's open side, framing feet to raised fists; a slow push in
+          const f = cel.figures[sh.who], st = standAt[sh.who], u = Math.min(1, (t - sh.start) / sh.d);
+          f.root.parent.localToWorld(_b.set(st.x, st.y, st.z));
+          const side = st.side * (sh.i % 2 ? 1 : 0.6);
+          const dist = 4.3 - 0.7 * u;
+          const air = f.root.position.y - st.y;
+          camera.position.set(_b.x + fx * dist + lzW.x * side * 1.3, _b.y + 1.65 + air * 0.4, _b.z + fz * dist + lzW.z * side * 1.3);
+          camera.lookAt(_b.x, _b.y + 1.42 + air * 0.75, _b.z);
+          camera.fov = 36; camera.updateProjectionMatrix();
+          return;
+        }
+      }
       const ctr = toWorld(0, 1.7, 0);
       const swing = reduced ? 0.3 : Math.sin(t * 0.2) * 0.6;
       const r = reduced ? 23 : 32 - Math.min(9, t * 1.2);
@@ -107,7 +160,8 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
       camera.lookAt(ctr.x, 1.7, ctr.z);
       camera.fov = 36; camera.updateProjectionMatrix();
     },
-    update(dt) {
+    update(dt, figDt = dt) {
+      cel?.update(figDt);
       if (!(dt > 0) && drawn) return;         // frozen (reduced motion): keep the first frame's confetti
       drawn = true;
       time += dt; burst = Math.max(0.15, burst - dt * 0.08);
@@ -125,8 +179,10 @@ export function createPodium(scene, spot, { colors = [0xff6a13], count = 400 } =
       }
       conf.instanceMatrix.needsUpdate = true;
     },
+    get celebration() { return cel; },
     setVisible(v) { g.visible = v; },
     dispose() {
+      cel?.dispose();
       scene.remove(g);
       conf.dispose();
       g.traverse((m) => m.geometry?.dispose());

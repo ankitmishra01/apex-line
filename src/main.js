@@ -1119,7 +1119,7 @@ const syncMenuCards = setupMenuCards();
 
 // ======================= REPLAY + PODIUM =======================
 let replayRec = null, replay = null, proxies = null;
-let podium = null, podiumT = 0, podiumOrder = [], podiumProxies = [];
+let podium = null, podiumT = 0, podiumOrder = [], podiumProxies = [], podiumSeated = [];
 let replayFollow = 'leader', rpUiT = 0, replayFocus = null;
 const rp = {
   ui: $('replay-ui'), play: $('rp-play'), track: $('rp-track'), fill: $('rp-fill'), time: $('rp-time'), speed: $('rp-speed'),
@@ -1145,7 +1145,11 @@ function podiumStart(order) {
   podium = createPodium(scene, world.podium, {
     colors: podiumOrder.map((c) => c.livery.main),
     count: { low: 160, medium: 380, high: 650 }[quality().level] || 380,
+    drivers: podiumOrder.map((c) => ({ livery: c.livery, player: !!c.player, name: c.name, kind: c.kind })),
+    calm: reducedMotion,
   });
+  // the drivers have climbed out (podium.js stands them beside their cars): hide the seated ones
+  podiumSeated = podiumOrder.map((c) => { const d = meshes[cars.indexOf(c)]?.userData || {}; return d.rider || d.driver || d.helmet?.parent || null; }).filter(Boolean);
   const poses = podium.poses(podiumOrder.length);
   podiumProxies = makeProxies(podiumOrder).map((p, k) => Object.assign(p, poses[k], { laps: podiumOrder[k].laps, damage: podiumOrder[k].damage || 0, t: 0 }));
   podiumT = 0;
@@ -1156,14 +1160,16 @@ function podiumStart(order) {
 }
 function podiumStop() {
   if (podium) { podium.dispose(); podium = null; }
-  podiumOrder = []; podiumProxies = [];
+  for (const o of podiumSeated) o.visible = true;
+  podiumOrder = []; podiumProxies = []; podiumSeated = [];
   camera.clearViewOffset();
   rp.cap.classList.add('hidden');
   el.results.classList.remove('podium');
 }
 function podiumFrame(real) {
   podiumOrder.forEach((c, k) => { podiumProxies[k].t += real; c.updMesh(meshes[cars.indexOf(c)], podiumProxies[k]); });
-  podium.update(reducedMotion ? 0 : real);   // reduced motion: the confetti hangs still
+  for (const o of podiumSeated) o.visible = false;   // (a bike's update shows its rider again)
+  podium.update(reducedMotion ? 0 : real, real);   // reduced motion: the confetti hangs still; the drivers celebrate calmly
   podiumT += real;
   podium.camera(camera, podiumT, reducedMotion);
   // push the podium into the left part of the screen, clear of the results card
@@ -1707,6 +1713,15 @@ window.__apex = {
   replaySeek: (f) => replay && replay.seek(replay.t0 + (replay.t1 - replay.t0) * f),
   replayShot: (type) => { if (replay) { replay.shot = null; replay.forceShot = type || null; } },   // debug: hold a shot type (null = director)
   get podium() { return !!podium; },
+  // podium celebration: per driver { name, player, role, air, maxAir, beat, beats, face, y, finite }
+  get podiumCel() { return podium?.celebration?.stats() || null; },
+  get podiumT() { return podium ? podiumT : null; },
+  // debug: show the podium now with the player in position pos (0-2; -1 = off the podium)
+  podiumDemo: (pos = 0) => {
+    const order = cars.filter((c) => c !== player);
+    if (player) order.splice(pos >= 0 ? pos : 3, 0, player);
+    state = 'done'; cmtUI.stop(); el.menu.classList.add('hidden'); podiumStart(order);
+  },
   // UI: lap timing (sectors this lap, best sectors, best lap) and the split banner's text
   get timing() { return lapTiming && { sector: lapTiming.sector, cur: [...lapTiming.cur], best: [...lapTiming.best], bestLap: lapTiming.bestLap, split: splitUi.el?.textContent || '', rel: relUi.box?.classList.contains('hidden') ? '' : relUi.box?.textContent.replace(/\s+/g, ' ').trim() }; },
   // ghost + championship
