@@ -1,6 +1,6 @@
 # Apex Line
 
-**A 3D racing game that runs in the browser. Race single-seaters, superbikes or race trucks against eleven computer drivers on <!-- circuits:count -->twelve<!-- /circuits:count --> original circuits, in a one-off race or a full championship.**
+**A 3D racing game that runs in the browser. Race single-seaters, superbikes or race trucks against eleven computer drivers on <!-- circuits:count -->eighteen<!-- /circuits:count --> original circuits on Earth and in space, in a one-off race or a full championship.**
 
 **[Play it now](https://ankitmishra01.github.io/apex-line/)**: no install, no sign-up and no tracking. It works on phones too, and stays silent until you press M.
 
@@ -10,14 +10,10 @@
 
 Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code), directing Claude and several AI agents working in parallel in plain English. See [How it was built](#how-it-was-built).
 
-<!-- TODO(space): if the space circuits land, change the first line to "<n> original circuits on Earth and in space" (the count comes from tools/readme-circuits.mjs). -->
-
 ## Features
 
-- **<!-- circuits:num -->12<!-- /circuits:num --> circuits** on six continents, each with its own scenery, terrain and light. You race past an Alpine lake, a floodlit desert, a harbour street circuit, the Caribbean coast, a New England forest, the Australian outback, a Rajasthan palace ring, the Cape Town coast, a Norwegian fjord under the aurora, the Patagonian Andes, the East African savanna and an Aegean hill town.
-<!-- TODO(space): if the space circuits merge, add this bullet (with the planet count and gravity from src/circuits.js):
-- **Space circuits** on other planets, each with its own gravity and alien spectators.
--->
+- **<!-- earth:num -->12<!-- /earth:num --> Earth circuits** on six continents, each with its own scenery, terrain and light. You race past an Alpine lake, a floodlit desert, a harbour street circuit, the Caribbean coast, a New England forest, the Australian outback, a Rajasthan palace ring, the Cape Town coast, a Norwegian fjord under the aurora, the Patagonian Andes, the East African savanna and an Aegean hill town.
+- **<!-- space:num -->6<!-- /space:num --> space circuits** on invented worlds, from 0.25 g on an ice moon to 1.2 g on a volcanic planet. Gravity changes grip, braking and airtime for every driver, and each world has its own sky and its own alien spectators. The championship stays on Earth.
 - **Three vehicle classes.** Single-seaters with downforce, slipstream and dirty air. Superbikes that lean up to about 57°, wheelie, stoppie and crash as a lowside or highside. 5,300 kg race trucks with a 160 km/h limiter, brake fade and body roll.
 - **A full field of 12**, made-up drivers and teams with their own numbers and liveries. You start from the back of a painted two-column grid.
 - **Championship** across the circuits on Earth (full season or a short one of four races), with points, standings and a save that survives a reload.
@@ -30,9 +26,12 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 - **Crashes with consequences.** Every hit is graded by speed against the barrier that is really there (concrete, guardrail, tyre wall or energy blocks). Wings, wheels and sidepods break off at their own impact speeds and change the handling. Bikes throw their riders.
 - **Crash feel.** Camera shake, a brief hit-stop, a slow-motion trackside cut for big crashes and a damage diagram on the HUD. All of it can be reduced or switched off.
 - **Sound engine.** Every sound is synthesised from the physics, with no recordings: a V6, an inline-4 or a turbodiesel, gear changes, tyres, kerbs, Doppler pass-bys and the crowd. **It stays silent until you press M.**
+- **Damage for every driver.** The same physics slows you and the computer drivers: lower top speed, less grip, a bent wheel that pulls, and a car that limps and smokes near the end. A wounded rival is a real chance to pass.
+- **Tyres that wear and puncture.** Each wheel wears, locks up and flat-spots under heavy braking, and a hard hit or a long lock-up can cause a puncture, for you and the computer drivers alike.
+- **Pit stops.** Press B (or BOX on touch) to come in for new tyres, a new front wing and body repairs. The computer drivers box too, and a stop costs about 20 seconds.
+- **Driving aids by difficulty.** Easy shows a colour-coded racing line, brake markers and overtaking and firing tips; Medium shows less; Hard shows none.
 - **Plays anywhere.** Keyboard, gamepad or on-screen touch controls. Graphics run at Low, Medium or High, and Auto picks one for your device.
 
-**Coming next:** driver assists by difficulty, tyre wear and punctures, heavier damage for every driver, and pit stops.
 
 ## Screenshots
 
@@ -47,7 +46,7 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 
 ## How it was built
 
-Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. Release 1 shipped on 31 December after more than 100 commits.
+Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. Release 1 shipped on 31 December after more than 100 commits, and Release 2 (damage, tyres, pit stops, driver aids and the space circuits) followed the same night.
 
 **Parallel agents.** The work was split across several Claude Code agents, each on its own git worktree and branch, working at the same time on separate parts of the game. The first round covered the track, the vehicles, the people and scenery, and the weather. Later rounds covered the new circuits, race trucks, commentary, touch controls, the ghost car, the championship, replays and the podium, the menu and HUD, the 12-car grid, crash physics, crash feel, the sound engine, graphics and crowd realism. An orchestrating Claude Code session handed out the work, merged each branch into an integration branch, settled conflicts, and ran the checks below before anything reached `main`.
 
@@ -81,7 +80,7 @@ The Node suites need no browser. On top of them:
 - **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when the average frame takes over 22 ms, and phones start on Low. On Low, only the 4 vehicles nearest the camera cast shadows.
 - **Repeatable images.** The pictures above are made by [`tools/capture.mjs`](tools/capture.mjs), which drives the game's clock frame by frame in headless Chrome.
 
-**Size at release 1:** 38 JavaScript modules in `src/` (18,764 lines), 19 test files (3,549 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step.
+**Size at release 2:** 44 JavaScript modules in `src/` (22,997 lines), 24 test files (4,662 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step.
 
 ## Circuits
 
@@ -104,13 +103,36 @@ The Node suites need no browser. On top of them:
 
 The table is generated from `src/circuits.js` by `node tools/readme-circuits.mjs`.
 
-<!-- TODO(space): if the space circuits merge, add a "Space circuits" table (planet, gravity, spectators) generated the same way; extend tools/readme-circuits.mjs to read the gravity field. -->
-
 Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
 The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
 
-<!-- TODO(space): if the space circuits merge, add a "## Space circuits" section here from src/circuits.js: planets, the gravity on each and what it changes, the alien spectators, and that the championship stays on Earth. -->
+## Space circuits
+
+Six invented worlds, grouped under **Space** in the circuit menu. Each has its own sky (starfields, planets,
+moons, rings, nebulae and suns drawn in one dome shader), its own scenery and its own alien spectators.
+
+| Circuit | World | Length | Gravity | Weather | Character |
+|---|---|---|---|---|---|
+| Ochre Mesa | Red desert planet Ruvane | 3.05 km | 0.38 g | Dust storms | Rust dunes and mesas below a vast shield volcano, a butterscotch sky with a small sun and two tiny moons, dust devils |
+| Rimefall | Ice moon Nivra | 4.12 km | 0.25 g | None (airless) | A ringed gas giant fills a third of the black sky; a frozen sea with glowing fissures, geysers, polished-ice sectors with less grip |
+| Cinder Reach | Volcanic world Pyrrhos | 3.16 km | 1.2 g | Ash storms | Night on black basalt between lava lakes and rivers, distant eruptions, falling ash and embers |
+| Prism Grove | Crystal forest world Lumora | 3.39 km | 0.7 g | Rain | Giant translucent crystal spires, glowing plants and floating rocks under a gold sun and a teal sun |
+| Meridian Station | Orbital ring habitat above Calder | 3.03 km | 1.0 g (spin) | None | Metal deck bands around the track with neon strips and tunnels; habitat modules, solar arrays and docking arms off the edges, the planet showing through the gaps, and the lit ring curving up into the sky at both ends |
+| Driftstone | Asteroid belt of the Hesper system | 3.23 km | 0.6 g | None (airless) | Cratered regolith, kicker ramps that throw the cars into long low-gravity jumps, asteroids drifting across a bright nebula |
+
+**Gravity.** A circuit may set `gravity` (a fraction of Earth's, default 1, so the Earth circuits drive exactly as
+before). It scales the tyre load from weight (not downforce), engine traction, braking and how fast an airborne
+car falls, and the computer drivers plan their speeds and braking with it, so low gravity means less grip, longer
+braking and longer airtime. `surface` lowers grip on parts of a lap (polished ice) and `crests` mark jumps.
+Bikes lean against the local gravity. Spectators on these circuits are aliens, one species per world: tall
+long-necked dune striders, squat plated frost hobs with glowing blue spots, rock-skinned magma kin with glowing
+cracks, translucent jellyfish-like drift bells floating over the stands, small many-eyed rock skitters clinging
+to boulders, and a mix of all of them on the station. They wave, bob, jump and hold up glowing signs.
+
+Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
+
+The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
 
 ## The field
 
@@ -243,6 +265,38 @@ stops defending and moves off the line on a straight to let faster cars through.
 level, and the commentators call it: who is slowing, who has lost a wing, who is smoking badly.
 `node tests/damage-measure.mjs` prints the numbers for car, bike and truck.
 
+## Tyres
+
+Every driver's tyres wear, the computer drivers' included, on cars, bikes and trucks alike. Each wheel (four on a car or truck, two on a bike) tracks its tread wear, any flat spot, a little heat, and whether it is punctured. Tread wears from sliding past the tyre's grip limit, wheelspin, lock-ups, kerbs and distance. A tidy lap costs about 1-2% and a sawing, sliding lap about 10%. Worn rubber grips up to 12% less.
+
+**Braking too hard can cause a puncture.** Stand on the brakes while the wheel is turned and a front tyre locks: hold it for more than a tenth of a second and it grinds a flat spot (the inside front on a car or truck, the front on a bike when you grab the front brake at lean). The faster and harder the lock-up, the deeper the spot, and trucks flat-spot about twice as fast. A flat spot shakes the car once per wheel turn and brakes a little worse. Deep flat spots that keep being braked on, big lock-ups over kerbs, tread worn past about 70%, and heavy hits on a wheel can puncture the tyre. The odds come from each car's own seeded dice, so a race with the same seed plays out the same way. A punctured car loses most of that wheel's grip, pulls toward the punctured side and tops out at about 120 km/h (a truck at about 85). The tyre squashes flat, the rubber shreds off after a few seconds, and then the rim throws sparks. A bike's front puncture makes the steering weave; a rear puncture lets the rear slide. Abuse a punctured bike and it lowsides, but it is usually rideable at a moderate pace.
+
+The computer drivers use the same physics. Now and then they over-brake into a turn and lock up: about one braking zone in seven for Easy rivals and one in twenty for Hard. On worn or flat-spotted tyres they brake a little earlier, and with a puncture they slow down and keep off the racing line. Over a normal 3-lap race, about 1 car in 100 picks up a puncture. Your tyres show on the HUD damage diagram: each wheel is outlined green, amber or red by wear, a white bar marks a flat spot, and a punctured wheel flashes red. Captions call "Lock-up! Flat spot front-left" (at most every 4 s) and "Puncture! Rear-right", and the commentators call anyone's puncture. With sound on (M) you also hear a pop and the flat tyre flapping. Replays keep each tyre's state, the lock-up puffs and the rim sparks.
+
+Repairs do not renew tyres: the R reset, the Arcade lap fix and part repairs leave them as they are. Only a pit stop fits new ones (`freshTyres` in `src/tyres.js`, called by the pit-stop code, which lives in its own module). If you stay out, a punctured car limps to the flag. For a driver aid, `tyreState(c)` summarises a car's tyres and `lockupRisk(c, input)` says how close the current braking is to flat-spotting a tyre. Circuits with lower gravity (`T.gF`) or slicker surfaces (`T.mu`) put less load into the rubber and wear it more slowly.
+
+## Pit stops
+
+Every driver can come into the pits for repairs, on circuits that have a pit lane (everywhere a pit building
+stands; with none there is no pit lane and no pit UI). Steer into the pit entry road on the pit side of the start
+straight, or press **B** (touch: **BOX**, shown only when it matters) to arm a stop for your next pass; press B
+again to pick Full repair or Tyres only, or again to cancel. The default repairs what is needed. Past the pit
+line the **PIT LIMITER** holds you to 80 km/h (bikes 70, trucks 60); the pit lane is tarmac, walled off from the
+track, and only opens at the entry and exit roads, so it can never be used as a short cut, and laps and positions
+count normally when the lane crosses the start line. The last metres into your team's garage (the same box its
+crew stands at), the stop and pulling out are automatic; on touch the whole lane is.
+
+The crew fits what is needed, shown in a panel with a countdown: tyres 3 s (trucks 4 s, a bike 2.8 s per wheel),
+a new front wing 4 s (in parallel with the tyres), body repairs 1.5 s per 10% damage, 1.5 s per other lost part,
+bent wheels straightened with the tyres. A stop costs about 18-25 s in a car, lane included (tyres only about 19 s,
+30% damage about 23 s). The car is held in its box while a car passes in the fast lane (no unsafe release), and
+teammates queue short of the box. Computer drivers box at 45% damage, a lost front wing or wheel, a badly bent
+wheel, or (when tyre data exists) a puncture or 80% wear, but not on the last lap unless crippled (75% damage,
+a lost wheel or a puncture). The HUD suggests "Box this lap?" once per problem, shows the time the stop cost,
+and the results table counts stops. Pits are on in normal races, championship, Arcade and 1-lap races; time trial
+has none, and a ghost lap is any lap you drive, a stop included. **R only puts you back on the track: it never
+repairs anything** (and you keep the respawn penalty).
+
 ## Crashes and barriers
 
 Every contact is graded by its closing speed into the same bands the game uses everywhere: Touch (1.5-4 m/s),
@@ -315,13 +369,13 @@ On every setting, water shows animated ripples and reflects the live sky (Fresne
 
 Add these to the address, for example `?circuit=cerro-viento&vehicle=truck&weather=wet`:
 
-- `?circuit=<id>`: <!-- circuits:ids -->`lakeside-park`, `dune-lights`, `marina-quay`, `palm-reef`, `maple-ridge`, `red-gum-downs`, `rani-bagh`, `cape-point`, `ravnfjord-ring`, `cerro-viento`, `nyika-plains`, `porto-lefko`<!-- /circuits:ids -->
+- `?circuit=<id>`: <!-- circuits:ids -->`lakeside-park`, `dune-lights`, `marina-quay`, `palm-reef`, `maple-ridge`, `red-gum-downs`, `rani-bagh`, `cape-point`, `ravnfjord-ring`, `cerro-viento`, `nyika-plains`, `porto-lefko`, `ochre-mesa`, `rimefall`, `cinder-reach`, `prism-grove`, `meridian-station`, `driftstone`<!-- /circuits:ids -->
 - `?vehicle=car|bike|truck`, `?mode=arcade|gp|championship`, `?laps=1|3|5`
 - `?time=circuit|day|sunset|night`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather)
 - `?quality=low|medium|high`, `?cam=cockpit`
 - `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`
 - Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster), `?debug`, `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
-- Test hooks: `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.audioProbe()`, `__apex.view(pos, at, fov)` (free camera)
+- Test hooks: `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.audioProbe()`, `__apex.pits`, `__apex.box(plan)`, `__apex.pitCar(k, plan)`, `__apex.setDamage(k, d, wing)`, `__apex.pitPoint(rel, m)`, `__apex.view(pos, at, fov)` (free camera)
 
 ## Run it yourself
 
@@ -417,6 +471,7 @@ node tools/readme-circuits.mjs                                # refresh the circ
 | `src/audio.js` | Engine voices per vehicle class (`AUDIO_PROFILES`: car, bike, truck), virtual gearbox with shift events, master mute gate |
 | `src/sfx.js` | Tyres, kerbs, surfaces, wind, impacts, nearest-three AI cars with Doppler and air absorption, tunnel/grandstand reverb, crowd, view mix and commentary ducking |
 | `src/pits.js` | Pit stops: the lane (entry and exit roads, limiter, walls with gaps), the autopilot into the team's box, service plan and times, unsafe-release hold, teammate queue, AI decisions, `pitAdvice(c)`, `registerPitService(fn)` / `pitService(c, plan)` hook for tyre models, crew targets |
+| `src/tyres.js` | Tyre condition for every vehicle: per-wheel wear, flat spots from lock-ups, heat and seeded punctures; grip, braking, pull and speed-cap effects (physics `// TYRES` hooks); `tyreState` / `lockupRisk` for driver aids, `freshTyres` / `tyreNeedsPit` for pit stops; HUD marks, lock-up puffs, shredded rubber and rim sparks, deflated meshes, replay packing |
 | `src/commentary.js` | Race commentary: watches positions, gaps, laps, incidents, Arcade events and weather; picks lines from template banks with priority, rate limiting and no repeats; lower-third captions and optional speechSynthesis voices |
 | `tools/capture.mjs` | Makes the README images and GIF in headless Chrome |
 | `tools/readme-circuits.mjs` | Writes the circuit count, ids and table in this README from `src/circuits.js` |
