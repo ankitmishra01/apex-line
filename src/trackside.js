@@ -1,0 +1,176 @@
+// Trackside signs that make the next corner readable at speed, by day and by night:
+//   distance boards (300 / 200 / 100 m) on the approach to every heavy braking zone, on the side the driver lines
+//     up on (the outside of the corner);
+//   chevron boards on the outside barrier of the slow corners, arrows pointing the way the road turns.
+// Both are retroreflective: after dark their own colours glow a little (emissive = map, scaled by night), as real
+// signs do in headlights and floodlights. One merged mesh per kind, one shared canvas atlas, so they cost two
+// draw calls on every quality level.
+import * as THREE from '../vendor/three.module.js';
+
+function atlas() {
+  // cells: 0..2 = 300, 200, 100 boards (128 x 192 each); 3 = chevron panel (256 x 128, lower right)
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#20232a'; x.fillRect(0, 0, 512, 256);
+  ['300', '200', '100'].forEach((t, i) => {
+    const x0 = i * 128;
+    x.fillStyle = '#f4f4f0'; x.fillRect(x0 + 6, 6, 116, 180);
+    x.fillStyle = '#d8202a'; x.fillRect(x0 + 6, 6, 116, 14); x.fillRect(x0 + 6, 172, 116, 14);
+    x.fillStyle = '#111'; x.font = 'bold 50px Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(t, x0 + 64, 96);
+  });
+  // chevron panel: yellow arrows on black, pointing to +u
+  const cx0 = 0, cy0 = 192, CW = 512, CH = 64;
+  x.fillStyle = '#121212'; x.fillRect(cx0, cy0, CW, CH);
+  x.fillStyle = '#ffd21a';
+  for (let a = 0; a < 3; a++) {
+    const ax = cx0 + 60 + a * 150;
+    x.beginPath(); x.moveTo(ax, cy0 + 6); x.lineTo(ax + 50, cy0 + 6); x.lineTo(ax + 100, cy0 + 32); x.lineTo(ax + 50, cy0 + 58);
+    x.lineTo(ax, cy0 + 58); x.lineTo(ax + 50, cy0 + 32); x.closePath(); x.fill();
+  }
+  x.fillStyle = '#f4f4f0'; x.fillRect(cx0, cy0, CW, 3); x.fillRect(cx0, cy0 + CH - 3, CW, 3);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+let ATLAS = null;
+
+// ctx: { runs, barLat(o, k), wallH, lo, clearance(x, z), WALL, avoid(s, o) -> true where a sign must not go (pits) }
+// Returns { mats: [material, ...] } whose emissiveIntensity the caller drives with night.
+export function buildTrackside(scene, T, ctx) {
+  const { runs, barLat, lo, clearance, WALL } = ctx;
+  const n = T.n, m1 = 1 / T.ds, wrapK = (k) => ((k % n) + n) % n;
+  if (!ATLAS) ATLAS = atlas();
+  const mat = new THREE.MeshStandardMaterial({ map: ATLAS, emissive: 0xffffff, emissiveMap: ATLAS, emissiveIntensity: 0, roughness: 0.55, side: THREE.DoubleSide });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x6f757e, metalness: 0.5, roughness: 0.5 });
+  const pos = [], uv = [], idx = [], legs = [];
+  // a vertical panel centred at (x, z), spanning w along (ux, uz) and from y0 to y1, uv rectangle u0..u1, v0..v1
+  const panel = (x, z, ux, uz, w, y0, y1, u0, v0, u1, v1) => {
+    const b = pos.length / 3, h = w / 2;
+    pos.push(x - ux * h, y0, z - uz * h, x + ux * h, y0, z + uz * h, x + ux * h, y1, z + uz * h, x - ux * h, y1, z - uz * h);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  };
+  const straight = (k0, k1) => { for (let k = k0; k <= k1; k++) if (Math.abs(T.curvS[wrapK(k)]) > 0.0045) return false; return true; };
+  let boards = 0, chevrons = 0;
+  for (const r of runs) {
+    if (r.len * T.ds < 8) continue;
+    // approach speed: the fastest point in the 330 m before the corner
+    let vApp = 0;
+    for (let j = 1; j < 330 * m1; j++) vApp = Math.max(vApp, T.vmax[wrapK(r.k0 - j)]);
+    const o = r.out;
+    // distance boards where the braking is heavy and the approach is straight
+    if (vApp - r.minV > 14) {
+      [300, 200, 100].forEach((d, i) => {
+        const kc = wrapK(r.k0 - Math.round(d * m1));
+        if (!straight(r.k0 - Math.round((d + 12) * m1), r.k0 - Math.round((d - 12) * m1))) return;
+        if (T.vmax[kc] < r.minV + 8) return;                      // not in the braking zone any more
+        if (ctx.avoid(T.s[kc], o)) return;
+        const lat = barLat(o, kc) + o * 1.3;
+        const x = T.px[kc] + T.nx[kc] * lat, z = T.pz[kc] + T.nz[kc] * lat;
+        if (clearance(x, z) < WALL + 0.6) return;
+        // faces the oncoming driver: spans across the track direction
+        panel(x, z, T.nx[kc], T.nz[kc], 1.4, 1.2, 3.45, i / 4 + 0.006, 1 - 186 / 256, (i + 1) / 4 - 0.006, 1 - 6 / 256);
+        for (const s of [-0.55, 0.55]) legs.push([x + T.nx[kc] * s - T.tx[kc] * 0.05, z + T.nz[kc] * s - T.tz[kc] * 0.05, 3.4]);
+        boards++;
+      });
+    }
+    // chevrons on the outside barrier through the slow corners
+    if (r.minV < 33) {
+      const count = lo ? 3 : 5, step = Math.max(6, Math.min(12, r.len * T.ds / count));
+      const kStart = wrapK(r.k0 + Math.round(3 * m1));
+      for (let c = 0; c < count; c++) {
+        const k = wrapK(kStart + Math.round(c * step * m1));
+        if (Math.abs(T.curvS[k]) < 0.004) continue;
+        if (ctx.avoid(T.s[k], o)) continue;
+        const kb = wrapK(k - Math.round(30 * m1));               // face the driver coming from ~30 m back
+        const lat = barLat(o, k) + o * 1.6;                    // the inner end stays behind the barrier
+        const x = T.px[k] + T.nx[k] * lat, z = T.pz[k] + T.nz[k] * lat;
+        if (clearance(x, z) < WALL + 0.4) continue;
+        // u grows with the driver's right (+n); arrows point to +u, so flip them for a left-hander
+        const turnRight = -o > 0;                                // the road turns away from the outside
+        const [u0, u1] = turnRight ? [0, 1] : [1, 0];
+        panel(x, z, T.nx[kb], T.nz[kb], 2.6, 1.2, 2.1, u0, 0.004, u1, 64 / 256 - 0.004);
+        for (const s of [-1.1, 1.1]) legs.push([x + T.nx[kb] * s + T.tx[kb] * 0.05, z + T.nz[kb] * s + T.tz[kb] * 0.05, 2.1]);
+        chevrons++;
+      }
+    }
+  }
+  const out = { mats: [mat], boards, chevrons };
+  if (!pos.length) return out;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat); m.castShadow = !lo; m.receiveShadow = true; m.name = 'trackside-signs';
+  scene.add(m);
+  if (legs.length) {
+    const geo = new THREE.BoxGeometry(0.07, 1, 0.07); geo.translate(0, 0.5, 0);
+    const inst = new THREE.InstancedMesh(geo, legMat, legs.length);
+    const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+    legs.forEach(([x, z, h], i) => inst.setMatrixAt(i, m4.compose(p.set(x, 0, z), q, s.set(1, h, 1))));
+    inst.receiveShadow = true; scene.add(inst);
+  }
+  return out;
+}
+
+// Braking marks: dark rubber streaks laid down by locking tyres in the last part of every heavy braking zone,
+// along the racing line, darkest just before turn-in. One transparent mesh, one small canvas; all quality levels.
+let STREAKS = null;
+function streakTex() {
+  const W = 128, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
+  const lanes = [];
+  for (let i = 0; i < 26; i++) lanes.push([Math.random() < 0.5 ? 18 + Math.random() * 30 : 80 + Math.random() * 30, 1 + Math.random() * 3.5, Math.random(), 0.3 + Math.random() * 0.7]);
+  for (let y = 0; y < H; y++) {
+    const v = 1 - y / H;                                     // canvas top is v = 1 (the corner end)
+    const along = Math.min(1, v / 0.8) ** 1.6 * Math.min(1, (1 - v) / 0.12);
+    for (let u = 0; u < W; u++) {
+      let a = 0;
+      for (const [cx, w, start, k] of lanes) {
+        if (v < start * 0.7) continue;
+        const wob = cx + Math.sin(v * 9 + k * 20) * 1.5;
+        a = Math.max(a, k * Math.exp(-(((u - wob) / w) ** 2)));
+      }
+      const o = (y * W + u) * 4;
+      d[o] = d[o + 1] = d[o + 2] = 10; d[o + 3] = Math.min(255, a * along * 200 * (0.8 + Math.random() * 0.2));
+    }
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+// zones from the same test as the distance boards: approach 14 m/s faster than the corner
+export function buildBrakeMarks(scene, T, runs, hw) {
+  const n = T.n, m1 = 1 / T.ds, wrapK = (k) => ((k % n) + n) % n;
+  const pos = [], uv = [], idx = [];
+  for (const r of runs) {
+    if (r.len * T.ds < 8) continue;
+    let vApp = 0;
+    for (let j = 1; j < 330 * m1; j++) vApp = Math.max(vApp, T.vmax[wrapK(r.k0 - j)]);
+    if (vApp - r.minV < 14) continue;
+    // the braking zone ends at turn-in; marks cover its last ~60-110 m (longer for bigger stops)
+    const len = Math.min(110, 30 + (vApp - r.minV) * 2.2), kEnd = wrapK(r.k0 + Math.round(6 * m1)), N = Math.round(len * m1);
+    const hwL = 1.35, lim = hw - 0.4;
+    let base = -1;
+    for (let j = 0; j <= N; j++) {
+      const k = wrapK(kEnd - N + j), c = Math.max(-lim + hwL, Math.min(lim - hwL, T.line[k]));
+      const b = pos.length / 3;
+      pos.push(T.px[k] + T.nx[k] * (c - hwL), 0.0325, T.pz[k] + T.nz[k] * (c - hwL), T.px[k] + T.nx[k] * (c + hwL), 0.0325, T.pz[k] + T.nz[k] * (c + hwL));
+      uv.push(0, j / N, 1, j / N);
+      if (base >= 0) idx.push(b - 2, b, b - 1, b - 1, b, b + 1);
+      base = b;
+    }
+  }
+  if (!pos.length) return null;
+  if (!STREAKS) STREAKS = streakTex();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ map: STREAKS, transparent: true, depthWrite: false, roughness: 0.7, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.renderOrder = 1; m.name = 'brake-marks';
+  scene.add(m);
+  return m;
+}

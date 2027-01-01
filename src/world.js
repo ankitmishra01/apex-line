@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
-import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows } from './materials.js';
+import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows, mowStripes } from './materials.js';
 import { createTrackLights, createTunnelLights } from './lights.js';
 import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
@@ -14,6 +14,7 @@ import { buildSpaceWorld } from './space.js';
 import { buildAliens } from './aliens.js';
 import { GRID_SLOTS, gridSlot } from './grid.js';
 import { pitGeometry } from './pits.js';   // PITS: entry / exit roads and the gaps in the pit wall
+import { buildTrackside, buildBrakeMarks } from './trackside.js';   // distance boards, chevrons, braking marks
 
 // Palm crown: nine long fronds that arch out and droop, each a folded tapering strip.
 function palmFronds(SEG = 6, F = 9) {   // PERF: SEG segments along each of F fronds (3 x 7 on Low)
@@ -332,6 +333,23 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   ground.rotation.x = -Math.PI / 2; ground.position.set((gx0 + gx1) / 2, -0.08, (gz0 + gz1) / 2);
   ground.receiveShadow = true;
   addCloudShadows(ground.material, 0.5);   // moving cloud shade (Medium/High)
+  // mown stripes on lawn regions (theme.mown), strongest near the track (Medium/High)
+  if (theme.mown && detail().tufts >= 0.5) {
+    const W = 512, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
+    const sx = (gx1 - gx0) / W, sz = (gz1 - gz0) / H, pad = 200;
+    const i0 = Math.max(0, Math.floor((minX - pad - gx0) / sx)), i1 = Math.min(W - 1, Math.ceil((maxX + pad - gx0) / sx));
+    const j0 = Math.max(0, Math.floor((minZ - pad - gz0) / sz)), j1 = Math.min(H - 1, Math.ceil((maxZ + pad - gz0) / sz));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const wx = gx0 + (i + 0.5) * sx, wz = gz0 + (j + 0.5) * sz;
+      let best = Infinity;
+      for (let k = 0; k < T.n; k += 4) { const dd = (wx - T.px[k]) ** 2 + (wz - T.pz[k]) ** 2; if (dd < best) best = dd; }
+      const dist = Math.sqrt(best), v = Math.max(0, Math.min(1, (WALL + 170 - dist) / 110));
+      d[(j * W + i) * 4] = v * 255; d[(j * W + i) * 4 + 3] = 255;
+    }
+    x.putImageData(img, 0, 0);
+    mowStripes(ground.material, c, { tile: 20, width: 7, amount: 0.17 });
+  }
   scene.add(ground);
 
   // Sea or lake beyond one edge of the circuit
@@ -478,6 +496,20 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       scene.add(new THREE.Mesh(ribbon(T, Math.min(h0, h1), Math.max(h0, h1), 0.034, 14), haloM));
     }
   }
+  // Earth circuits after dark: the painted edge lines catch the floodlights and headlights like retroreflective
+  // paint (glass beads), so the edges stay readable between the lamps. Invisible by day; faded in with night.
+  let nightEdgeMat = null;
+  if (!theme.edgeGlow) {
+    nightEdgeMat = new THREE.MeshBasicMaterial({ color: 0xdfe6ee, transparent: true, opacity: 0, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const w = 9 / 512 * TRACK_WIDTH, acc = new Acc();
+    for (const sgn of [-1, 1]) {
+      const a = sgn * hw, b = sgn * (hw - w);
+      acc.add(ribbon(T, Math.min(a, b), Math.max(a, b), 0.035, 14));
+    }
+    var nightEdges = new THREE.Mesh(acc.geo(), nightEdgeMat);
+    nightEdges.visible = false; nightEdges.renderOrder = 2; scene.add(nightEdges);
+  }
   // run-off: asphalt on street circuits, gravel-tinted verge elsewhere
   if (street) {
     const verge = new THREE.Mesh(ribbon(T, -WALL, WALL, 0.01, 14),
@@ -529,6 +561,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     marbles.renderOrder = 1; marbles.receiveShadow = true;
     scene.add(marbles);
   }
+
+  // Braking marks: rubber streaks in the last part of each heavy braking zone (trackside.js)
+  const brakeMarks = buildBrakeMarks(scene, T, runs, hw);
+  if (brakeMarks) wetMats.push([brakeMarks.material, 0.7, 0.2]);
 
   // Puddles for the wet: dark, glassy decals on the road, faded in by setWet (hidden when dry).
   const puddleTex = cached('puddle', () => {
@@ -901,7 +937,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     corners.push(i);
   }
   corners.slice(0, 3).forEach((i) => standPlan.push([i, -Math.sign(T.curvS[i]) || 1, 44]));
-  const tmp = new THREE.Vector3();
+  const tmp = new THREE.Vector3(), standAcc = new Acc(), seatAcc = new Acc(), roofAcc = new Acc();
   for (const [i, side, len] of standPlan) {
     const lat = side * (WALL + 5);
     const px = T.px[i] + T.nx[i] * lat, pz = T.pz[i] + T.nz[i] * lat;
@@ -912,25 +948,26 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
       if (clearance(T, x, z) < WALL + 3) ok = false;
     }
     if (!ok) continue;
-    const stand = new THREE.Group();
-    for (let r = 0; r < 5; r++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(len, 1.3, 2.4), standMat);
-      step.position.set(0, 0.65 + r * 1.3, r * 2.4); step.castShadow = true; step.receiveShadow = true; stand.add(step);
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.3), seatMat);
-      lip.position.set(0, 1.36 + r * 1.3, r * 2.4 - 1.05); stand.add(lip);
-    }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.4, 14), roofMat);
-    roof.position.set(0, 9.5, 4.8); roof.castShadow = true; stand.add(roof);
-    for (const x of [-len / 2, len / 2]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9.5, 0.4), roofMat);
-      post.position.set(x, 4.75, 11); stand.add(post);
-    }
+    // merged per material across every stand (three draw calls in all): stepped concrete terraces closed by a back
+    // wall and side walls, coloured seat rows, a roof on posts every ~11 m with a painted fascia along its edge
+    const stand = new THREE.Object3D();
     stand.position.set(px, 0, pz);
     const yaw = -T.ang[i] + (side > 0 ? 0 : Math.PI);
     stand.rotation.y = yaw;
-    scene.add(stand);
-    placedStands.push({ i, side, len });
     stand.updateMatrixWorld(true);
+    const M = stand.matrixWorld, bx = (acc, w, h, d, x, y, z) => acc.add(new THREE.BoxGeometry(w, h, d).translate(x, y, z), M);
+    for (let r = 0; r < 5; r++) {
+      bx(standAcc, len, 1.3, 2.4, 0, 0.65 + r * 1.3, r * 2.4);
+      bx(seatAcc, len, 0.12, 0.3, 0, 1.36 + r * 1.3, r * 2.4 - 1.05);           // painted step nose
+      bx(seatAcc, len, 0.45, 0.1, 0, 1.52 + r * 1.3, r * 2.4 + 0.5);            // seat backs behind the fans
+    }
+    bx(standAcc, len, 9.3, 0.3, 0, 4.65, 11.0);                                  // back wall
+    for (const x of [-len / 2 - 0.15, len / 2 + 0.15]) bx(standAcc, 0.3, 7.2, 12.4, x, 3.6, 4.9);   // side walls
+    bx(roofAcc, len + 2, 0.4, 14, 0, 9.5, 4.8);
+    bx(seatAcc, len + 2.1, 1.0, 0.2, 0, 9.35, -2.25);                           // fascia
+    const posts = Math.max(2, Math.round(len / 11) + 1);
+    for (let p = 0; p < posts; p++) bx(roofAcc, 0.35, 9.3, 0.35, -len / 2 + p * len / (posts - 1), 4.65, 10.7);
+    placedStands.push({ i, side, len });
     for (let r = 0; r < 5; r++) {
       for (let x = -len / 2 + 0.8; x < len / 2 - 0.6; x += rnd(0.75, 1.1)) {
         if (Math.random() < 0.12) continue;                       // a few empty seats
@@ -938,6 +975,9 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
         fanSpots.push({ x: tmp.x, y: tmp.y, z: tmp.z, yaw });
       }
     }
+  }
+  for (const [acc, m] of [[standAcc, standMat], [seatAcc, seatMat], [roofAcc, roofMat]]) if (acc.count) {
+    const mesh = new THREE.Mesh(acc.geo(), m); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
   }
   // Fans standing along the fence at more corners
   for (const i of corners) {
@@ -1240,6 +1280,13 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     }
   }
 
+  // Distance boards before the heavy braking zones and chevrons round the slow corners (trackside.js), kept out of the pits
+  {
+    const avoid = (s0, o) => !!pit && o === pit.o && (() => { const d = Math.abs(s0 - T.s[pit.c.k]); return Math.min(d, T.L - d) < PL / 2 + 55; })();
+    const signs = buildTrackside(scene, T, { runs, barLat, lo, WALL, clearance: (x, z) => clearance(T, x, z), avoid });
+    for (const m of signs.mats) lampMatsExtra.push([m, 0, 0.45]);
+  }
+
   // Steel posts (armco, catch fences): one instanced mesh
   if (postSpots.length) {
     const geo = new THREE.BoxGeometry(0.09, 1, 0.12); geo.translate(0, 0.5, 0);
@@ -1264,15 +1311,27 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x8a8f98, metalness: 0.5, roughness: 0.5 });
     const lampMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xfff4d8, emissiveIntensity: 0 });
     lampMats.push(lampMat);
+    // towers every ~75 m, alternating sides, so the light pools overlap and no stretch of the lap is left dark;
+    // poles and lamp heads are instanced (two draw calls however long the lap). Heads tilt down toward the track.
     const pole = new THREE.CylinderGeometry(0.25, 0.35, 16, 6), head = new THREE.BoxGeometry(2.6, 1.2, 0.5);
-    const every = Math.round(110 / T.ds);
+    const every = Math.round(75 / T.ds), towers = [];
     for (let i = 0, k = 0; i < T.n; i += every, k++) {
       const side = k % 2 ? 1 : -1, lat = side * (WALL + 3);
       const x = T.px[i] + T.nx[i] * lat, z = T.pz[i] + T.nz[i] * lat;
       if (clearance(T, x, z) < WALL + 1.5) continue;
-      const p = new THREE.Mesh(pole, poleMat); p.position.set(x, 8, z); scene.add(p);
-      const h = new THREE.Mesh(head, lampMat); h.position.set(x, 16.2, z); h.rotation.y = -T.ang[i]; scene.add(h);
+      towers.push({ x, z, i, side });
       floodSpots.push({ x, z, i, side });
+    }
+    if (towers.length) {
+      const poles = new THREE.InstancedMesh(pole, poleMat, towers.length), heads = new THREE.InstancedMesh(head, lampMat, towers.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
+      towers.forEach(({ x, z, i, side }, k) => {
+        poles.setMatrixAt(k, m4.compose(p.set(x, 8, z), q.identity(), one));
+        e.set(0, -T.ang[i], 0, 'YXZ'); q.setFromEuler(e);
+        const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -side * 0.35);
+        heads.setMatrixAt(k, m4.compose(p.set(x, 16.2, z), q.multiply(tilt), one));
+      });
+      poles.castShadow = !lo; scene.add(poles, heads);
     }
   }
   const trackLights = createTrackLights(scene, T, floodSpots);   // light pools, spot lights, vehicle lights (lights.js)
@@ -1325,7 +1384,15 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   const trunkH = tr.kind === 'palm' ? 8 : tr.kind === 'eucalypt' || tr.kind === 'umbrella' ? 7 : tr.kind === 'banyan' ? 3.5 : 3;
   const trunkGeo = new THREE.CylinderGeometry(tr.kind === 'palm' ? 0.22 : 0.35, tr.kind === 'palm' ? 0.32 : 0.5, trunkH, 6, 1, lo);   // PERF: open-ended on Low (ends hidden in the ground and the crown)
   let leafGeo, leafY;
-  if (tr.kind === 'pine') { leafGeo = new THREE.ConeGeometry(3, 8, 7); leafY = trunkH + 4; }
+  if (tr.kind === 'pine') {
+    leafY = trunkH + 4;
+    if (lo) leafGeo = new THREE.ConeGeometry(3, 8, 7);
+    else {   // three stacked tiers of drooping boughs, not one cone (same 8 m envelope)
+      const acc = new Acc(), M4 = (y) => new THREE.Matrix4().makeTranslation(0, y, 0);
+      acc.add(new THREE.ConeGeometry(3.2, 4.6, 9), M4(-1.7)).add(new THREE.ConeGeometry(2.45, 4, 9), M4(0.6)).add(new THREE.ConeGeometry(1.55, 3.4, 8), M4(2.3));
+      leafGeo = acc.geo();
+    }
+  }
   else if (tr.kind === 'palm') { leafGeo = palmFronds(lo ? 3 : 6, lo ? 7 : 9); leafY = trunkH; }   // PERF: half the frond triangles on Low
   else if (tr.kind === 'eucalypt') { leafGeo = new THREE.IcosahedronGeometry(3, 0); leafGeo.scale(1.2, 0.8, 1.2); leafY = trunkH + 1.5; }
   else if (tr.kind === 'banyan') { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1);   // PERF: 20-triangle crown on Low
@@ -1333,7 +1400,14 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   else if (tr.kind === 'umbrella') { leafGeo = new THREE.CylinderGeometry(4.2, 3.2, 1.6, 9); leafY = trunkH + 0.8; }
   else { leafGeo = new THREE.IcosahedronGeometry(3.4, lo ? 0 : 1); leafY = trunkH + 2.6; }   // PERF: 20-triangle crown on Low
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: tr.kind === 'eucalypt' ? 0xcfc5b4 : 0x5a3d22 }), N);
-  const leaves = new THREE.InstancedMesh(leafGeo, windSway(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }),
+  // self-shading: crowns darken toward their base and underside (vertex colour x the instance colour)
+  {
+    leafGeo.computeBoundingBox();
+    const P = leafGeo.attributes.position, y0 = leafGeo.boundingBox.min.y, y1 = leafGeo.boundingBox.max.y, cols = new Float32Array(P.count * 3);
+    for (let v = 0; v < P.count; v++) { const t = (P.getY(v) - y0) / Math.max(0.01, y1 - y0), c = 0.6 + 0.5 * Math.sqrt(t); cols[v * 3] = cols[v * 3 + 1] = cols[v * 3 + 2] = c; }
+    leafGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  }
+  const leaves = new THREE.InstancedMesh(leafGeo, windSway(new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, flatShading: true, side: tr.kind === 'palm' ? THREE.DoubleSide : THREE.FrontSide }),
     tr.kind === 'palm' ? { amp: 0.35, ref: 3, base: -0.5, freq: 1.3, flutter: 0.08 } : { amp: 0.22, ref: 4, base: -3, freq: 0.9 }), N);
   leaves.castShadow = detail().post === 'high';   // tree shadows only on High (thousands of instances)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color();
@@ -1420,6 +1494,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     for (const m of lampMats) m.emissiveIntensity = night * 2.2;
     for (const m of windowMats) m.emissiveIntensity = 0.05 + night * 0.9;
     for (const [m, base, k] of lampMatsExtra) m.emissiveIntensity = base + night * k;
+    if (nightEdgeMat) { nightEdgeMat.opacity = 0.62 * Math.max(0, night - 0.25) / 0.75; nightEdges.visible = nightEdgeMat.opacity > 0.01; }
   }
 
   // Wet track (0 dry .. 1 soaked): darker, glossier asphalt that reflects the sky, and puddles fading in.
