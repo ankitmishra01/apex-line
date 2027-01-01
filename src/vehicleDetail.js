@@ -229,8 +229,8 @@ export function tyreWearMaterial(r, hw, y0 = 0, z0 = 0, axis = 'z') {
           float gn = tyN(vec2(ang * 90.0, ac * 3.5)) * 0.55 + tyN(vec2(ang * 230.0, ac * 11.0)) * 0.45;
           float gw = smoothstep(0.04, 0.45, w) * tread;
           float grain = mix(0.4, smoothstep(0.5, 0.78, gn), aa) * gw;
-          col = mix(col, vec3(0.075, 0.072, 0.068), grain * 0.75);
-          col = mix(col, vec3(0.05, 0.047, 0.043), w * tread * 0.55);    // a worn tread turns dusty grey
+          col = mix(col, vec3(0.05, 0.049, 0.048), grain * 0.7);
+          col = mix(col, vec3(0.034, 0.033, 0.032), w * tread * 0.5);    // a worn tread turns dusty grey
           // marbles: lumps of picked-up rubber along both shoulders
           float shd = smoothstep(0.6, 0.95, abs(ac)) * tread;
           float mb = mix(0.3, smoothstep(0.6, 0.78, tyN(vec2(ang * 60.0, ac * 16.0))), aa) * shd * smoothstep(0.03, 0.35, w);
