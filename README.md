@@ -10,12 +10,14 @@
 
 Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code), directing Claude and several AI agents working in parallel in plain English. See [How it was built](#how-it-was-built).
 
-<!-- TODO(merge): if the space circuits land, change the first line to "<n> original circuits on Earth and in space" (the count comes from tools/readme-circuits.mjs). -->
+<!-- TODO(space): if the space circuits land, change the first line to "<n> original circuits on Earth and in space" (the count comes from tools/readme-circuits.mjs). -->
 
 ## Features
 
 - **<!-- circuits:num -->12<!-- /circuits:num --> circuits** on six continents, each with its own scenery, terrain and light. You race past an Alpine lake, a floodlit desert, a harbour street circuit, the Caribbean coast, a New England forest, the Australian outback, a Rajasthan palace ring, the Cape Town coast, a Norwegian fjord under the aurora, the Patagonian Andes, the East African savanna and an Aegean hill town.
-- **Space circuits** on other planets, each with its own gravity and alien spectators. <!-- TODO(merge): space circuits are not in src/circuits.js at integrate 1f29d69. Keep this bullet only if they merge; then give the planet count and gravity values from src/circuits.js. -->
+<!-- TODO(space): if the space circuits merge, add this bullet (with the planet count and gravity from src/circuits.js):
+- **Space circuits** on other planets, each with its own gravity and alien spectators.
+-->
 - **Three vehicle classes.** Single-seaters with downforce, slipstream and dirty air. Superbikes that lean up to about 57°, wheelie, stoppie and crash as a lowside or highside. 5,300 kg race trucks with a 160 km/h limiter, brake fade and body roll.
 - **A full field of 12**, made-up drivers and teams with their own numbers and liveries. You start from the back of a painted two-column grid.
 - **Championship** across the circuits on Earth (full season or a short one of four races), with points, standings and a save that survives a reload.
@@ -30,12 +32,7 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 - **Sound engine.** Every sound is synthesised from the physics, with no recordings: a V6, an inline-4 or a turbodiesel, gear changes, tyres, kerbs, Doppler pass-bys and the crowd. **It stays silent until you press M.**
 - **Plays anywhere.** Keyboard, gamepad or on-screen touch controls. Graphics run at Low, Medium or High, and Auto picks one for your device.
 
-**Merging next.** These are written up below and marked for checking once they land:
-
-- Driver assists that depend on difficulty
-- Tyre wear, flat spots and punctures for every driver
-- Pit stops for repairs
-- Damage that slows every driver, not just you
+**Coming next:** driver assists by difficulty, tyre wear and punctures, heavier damage for every driver, and pit stops.
 
 ## Screenshots
 
@@ -107,15 +104,13 @@ The Node suites need no browser. On top of them:
 
 The table is generated from `src/circuits.js` by `node tools/readme-circuits.mjs`.
 
-<!-- TODO(merge): if the space circuits merge, add a "Space circuits" table (planet, gravity, spectators) generated the same way; extend tools/readme-circuits.mjs to read the gravity field. -->
+<!-- TODO(space): if the space circuits merge, add a "Space circuits" table (planet, gravity, spectators) generated the same way; extend tools/readme-circuits.mjs to read the gravity field. -->
 
 Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
 
 The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
 
-## Space circuits
-
-<!-- TODO(merge): not in the code at integrate 1f29d69. Fill in from src/circuits.js once merged, or delete this section: which planets, the gravity on each and what it does to grip, braking and jumps, the alien spectators, and whether the championship includes them (the brief says Earth circuits only). -->
+<!-- TODO(space): if the space circuits merge, add a "## Space circuits" section here from src/circuits.js: planets, the gravity on each and what it changes, the alien spectators, and that the championship stays on Earth. -->
 
 ## The field
 
@@ -162,18 +157,6 @@ computer drivers, items and guns ignore it. Next to the lap times the HUD shows 
 or behind (red, +0.42) you are against the ghost at the same point of the lap. Set **Ghost: Off** in the menu
 to hide it. For a quiet run, set **Rivals: None (time trial)** to race alone. Ghosts are compact (about
 12-17 KB a lap); all of them together are kept under about 200 KB, dropping the oldest first.
-
-## Driver assists
-
-<!-- TODO(merge): from the assists branch. Describe what each Rivals/difficulty level turns on (e.g. braking help, steering help, traction control), and whether it applies to the player, the computer drivers or both. Use only values from the code. -->
-
-## Tyres
-
-<!-- TODO(merge): from the tyres branch. Tyre wear over a race, flat spots from lock-ups (vibration, lost grip), punctures and what causes them. These apply to every driver, not just the player. Use only values from the code. -->
-
-## Pit stops
-
-<!-- TODO(merge): from the pit-stop branch. How to enter the pit lane, what gets repaired (wings, wheels, tyres?), how long a stop takes, the pit-lane speed limit, and whether the computer drivers pit too. -->
 
 ## Weather
 
@@ -268,7 +251,6 @@ they have stopped. Heavy trucks push other vehicles instead of bouncing off them
 
 The feedback scales with the band. Heavy and Big hits shake the camera, widen the view for a moment and briefly slow time (at most 0.15 s). A Big crash cuts to a trackside camera in slow motion for about a second; press any key to skip it. Shards and loose wings and wheels scatter and come to rest. Tyre walls squash and stay pushed back, guardrails throw a trail of sparks, and gravel traps kick up dust. The small diagram next to your speed shows which parts are damaged, and lost parts are outlined. A gamepad rumbles on contact. The **Camera shake** menu option has three settings: Full, Reduced (light shake only, with no slow motion, freeze or zoom) and Off. Reduced is the default when your system asks for reduced motion.
 
-<!-- TODO(merge): from the damage branch. Add a paragraph saying that damage now slows every driver, computer cars included: which parts, how much, and whether pit stops repair it. -->
 
 ## Controls
 
@@ -291,7 +273,6 @@ The touch controls appear on touch screens and hide again when you use a keyboar
 
 Your best lap on each circuit is saved in the browser, along with a ghost of it.
 
-<!-- TODO(merge): add any keys for pit stops or assists. -->
 
 ## Graphics
 
