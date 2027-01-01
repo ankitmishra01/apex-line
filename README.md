@@ -47,7 +47,7 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 
 ## How it was built
 
-Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. By 31 December 18:50 ET the integration branch had 82 commits. <!-- TODO(merge): update the end date and commit count from `git log -1 --format=%ad --date=iso` and `git rev-list --count HEAD` on the final merge. -->
+Ankit built Apex Line by describing what he wanted to [Claude Code](https://claude.com/claude-code) in plain English: how the cars, bikes and trucks should handle, what rain should do, how a crowd should react, and what was wrong in each screenshot. The first commit is dated 30 December 2026. Release 1 shipped on 31 December with 105 commits.
 
 **Parallel agents.** The work was split across several Claude Code agents, each on its own git worktree and branch, working at the same time on separate parts of the game. The first round covered the track, the vehicles, the people and scenery, and the weather. Later rounds covered the new circuits, race trucks, commentary, touch controls, the ghost car, the championship, replays and the podium, the menu and HUD, the 12-car grid, crash physics, crash feel, the sound engine, graphics and crowd realism. An orchestrating Claude Code session handed out the work, merged each branch into an integration branch, settled conflicts, and ran the checks below before anything reached `main`.
 
@@ -81,7 +81,7 @@ The Node suites need no browser. On top of them:
 - **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when the average frame takes over 22 ms, and phones start on Low. On Low, only the 4 vehicles nearest the camera cast shadows.
 - **Repeatable images.** The pictures above are made by [`tools/capture.mjs`](tools/capture.mjs), which drives the game's clock frame by frame in headless Chrome.
 
-**Size at integrate 1f29d69:** 38 JavaScript modules in `src/` (18,748 lines), 18 test files (3,438 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step. <!-- TODO(merge): recount with `ls src/*.js | wc -l`, `cat src/*.js | wc -l`, `ls tests/*.mjs | wc -l`, `cat tests/*.mjs | wc -l`, and re-run `node tools/count-checks.mjs`, pasting the result into the checks table. -->
+**Size at release 1:** 38 JavaScript modules in `src/` (18,764 lines), 19 test files (3,549 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step.
 
 ## Circuits
 
