@@ -1629,7 +1629,16 @@ export class CommentaryUI {
 @keyframes cmtPulse { 50% { box-shadow: 0 0 18px rgba(255,178,31,.6); } }
 @media (prefers-reduced-motion: reduce) { #cmt.h3.on, #cmt.m-tension.h3 .txt { animation: none; } }
 @media (max-width: 600px) { #cmt { bottom: 120px; } #cmt .txt { font-size: 15px; } #cmt.h3 .txt { font-size: 17px; } }
-@media (max-width: 900px), (max-height: 500px) { body:has(#results:not(.hidden)) #cmt { top: 8px; bottom: auto; width: min(520px, 60vw); left: 4vw; transform: none; } body:has(#results:not(.hidden)) #cmt .prev { display: none; } }`;
+/* results: the caption moves to the top left so it never covers the table or the podium names (any screen size) */
+body:has(#results:not(.hidden)) #cmt { top: 8px; bottom: auto; width: min(520px, 60vw); left: 4vw; transform: none; } body:has(#results:not(.hidden)) #cmt .prev { display: none; }
+/* touch: the lower third would sit over the stick, the pedals and BOX; dock it top centre, narrower, one line of
+   history hidden. While the first-race "How to drive" card is up the caption waits (it would cover the card). */
+body.touch #cmt { top: calc(56px + env(safe-area-inset-top)); bottom: auto; width: min(460px, 50vw); }
+body.touch #cmt.on { transform: translateX(-50%); }
+body.touch #cmt .prev { display: none; }
+body.touch #cmt .txt { font-size: 14px; padding: 5px 10px; } body.touch #cmt.h3 .txt { font-size: 15px; }
+body.touch #cmt .who { font-size: 11px; padding: 4px 8px; }
+body:has(#coach:not(.hidden)) #cmt { visibility: hidden; }`;
       document.head.appendChild(st);
     }
     this.el = document.getElementById('cmt');

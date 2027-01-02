@@ -518,6 +518,17 @@
   #rotate { display: none; position: fixed; left: 50%; top: 42%; transform: translateX(-50%); padding: 8px 14px; border-radius: 3px;
     background: var(--panel); font-size: 15px; color: var(--chalk); pointer-events: none; white-space: nowrap; }
   @media (orientation: portrait) { body.touch #rotate { display: block; } }
+  /* MOBILE: in a race held upright the HUD panels would overlap, so the race pauses (main.js) and a full-screen card
+     asks for landscape; the menu and results still work upright, so there it stays a small banner */
+  @media (orientation: portrait) {
+    body.touch.racing #rotate { inset: 0; left: 0; top: 0; transform: none; display: grid; place-items: center; align-content: center; gap: 10px;
+      z-index: 40; padding: 24px; white-space: normal; text-align: center; font-size: 20px; background: rgba(10,15,22,.94); border-radius: 0; }
+    body.touch.racing #rotate::before { content: "\21BB"; font-size: 54px; color: var(--amber); line-height: 1; }
+    /* #rotate lives inside #hud, so hide the HUD's other panels rather than the HUD itself (tests/boot.mjs); the coach card and the
+       pause menu wait under the card too (the race is paused until the phone turns) */
+    body.touch.racing #hud > :not(#rotate), body.touch.racing #touch, body.touch.racing #cmt, body.touch.racing #coach { visibility: hidden; }
+    body.touch.racing #pause { visibility: hidden; }
+  }
 
   /* HUD with touch controls: speed to the bottom centre (between the stick and the pedals), map top right under
      Cam/Reset/Pause on tall screens; on short (phone landscape) screens the map takes the running order's place */

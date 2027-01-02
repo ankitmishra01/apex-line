@@ -1728,11 +1728,20 @@ el.timeSel.addEventListener('change', () => { timeMode = el.timeSel.value; apply
 el.hud.classList.add('hidden');
 let last = performance.now(), acc = 0, menuOrbit = 0, frameMs = 0;
 let bootEl = $('boot');   // UI: the loading screen goes once the first frame is drawn
+// MOBILE: body.racing while a race (or its start) is on screen, for the portrait card in index.html; turning a
+// phone upright mid-race pauses it (the HUD does not fit), and the pause menu waits for you when you turn back.
+let racingCls = false;
+function mobileOrientation() {
+  const on = state === 'race' || state === 'countdown';
+  if (on !== racingCls) { racingCls = on; document.body.classList.toggle('racing', on); }
+  if (on && !paused && isTouchUi() && innerHeight > innerWidth * 1.05) setPaused(true);   // the start lights wait too
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const real = Math.max(0, Math.min(0.1, (now - last) / 1000));   // the first rAF time can be earlier than last
   last = now;
   handleKeys();
+  mobileOrientation();
   if (!paused) {
     feel.update(real);                               // FEEL
     acc += real * TIME_SCALE * feel.simScale;          // FEEL: hit-stop / slow-mo (fixed sim step either way)

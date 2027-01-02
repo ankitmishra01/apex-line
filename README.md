@@ -237,6 +237,10 @@ leader (on short screens it shows the leaders plus you and the cars either side 
 the rev lights, gear and speed; the rev lights flash at the shift point. Animations are switched off when your
 system asks for reduced motion. With touch controls the speed moves to the bottom centre between the stick and
 the pedals, and on a phone held sideways the minimap takes the running order's place.
+On touch screens the commentary caption docks at the top centre, clear of the stick, the pedals and BOX, and waits
+while the How-to-drive card is up. Turning a phone upright during a race (or at the start lights) pauses it behind a
+full-screen "turn your phone sideways" card, and the pause menu is waiting when you turn it back; the menu and the
+results still work upright. On the results screen the caption moves to the top left on every screen size.
 
 ## Sound
 

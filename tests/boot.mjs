@@ -75,5 +75,15 @@ check(/boot-reset/.test(html) && /apex-line-\(quality\|circuit\|assist\|setup\|c
   check(/bikes/.test(title) && /trucks/.test(title) && !/open-wheel/.test(title), `the tab title covers the whole game (${title})`);
 }
 
+// MOBILE: the portrait card (#rotate) must not sit inside anything the portrait-race rule hides (visibility
+// inherits: hiding #hud once hid the card too, and the player saw a bare pause menu)
+{
+  const rule = html.match(/body\.touch\.racing[^{]*\{ visibility: hidden; \}/g) || [];
+  const hidden = rule.flatMap((r) => [...r.matchAll(/body\.touch\.racing (#[\w-]+)(?![\w-]| >)/g)].map((m) => m[1]));
+  check(rule.length > 0 && hidden.length >= 2 && !hidden.includes('#rotate') && /body\.touch\.racing #rotate \{[^}]*display: grid/.test(html),
+    `portrait race: a full-screen rotate card over the hidden panels (${hidden.join(', ')})`);
+  check(!hidden.includes('#hud'), 'portrait race: #hud itself is not hidden (the rotate card lives inside it)');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall boot checks passed');
 process.exit(fails ? 1 : 0);
