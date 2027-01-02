@@ -199,6 +199,46 @@ check(realLead === 0 || all.some((l) => /lead_change|player_lead|player_lost_lea
   check(com.log.length === 0, 'commentary off says nothing');
 }
 
+// THROW: when the play-by-play throws to the analyst ("Marisol, your thoughts?") she always answers, within the
+// next three lines (big news may cut in first, as on TV)
+{
+  const THROW = /(Marisol\?|What did you make of that, Marisol\?|Marisol, your thoughts\?|Talk us through it, Marisol\.|How about that, Marisol\?|Did you see that, Marisol\?|Marisol, help me out here\.)$/;
+  let throws = 0, answered = 0;
+  for (const L of [r1.log, r2.log, r3.log]) L.forEach((l, k) => {
+    if (l.speaker !== 'lead' || !THROW.test(l.text)) return;
+    throws++;
+    if (L.slice(k + 1, k + 4).some((x) => x.speaker === 'colour')) answered++;
+  });
+  check(answered === throws, `every throw to the analyst is answered (${answered} of ${throws})`);
+}
+// FACTS: a queued line whose facts changed before it could be spoken is dropped, not read out
+{
+  const circ = CIRCUITS.find((c) => c.id === 'lakeside-park');
+  const T = buildTrack(circ.layout, circ);
+  const cars = DRIVERS.map((d, k) => Object.assign(makeCar(T, (T.n - 10 - k * 4) % T.n, 0), { name: d.name, livery: d.livery, player: !!d.player, laps: -1 }));
+  const com = new Commentary({ seed: 2 });
+  com.reset({ cars, T, circuit: circ, totalLaps: 3 });
+  com.started = true; com.order = cars.slice();
+  let leader = cars[0];
+  com._say('start_hold', { pri: 9, ttl: 10, vars: { A: cars[0], t1: 'Turn 1' }, valid: () => com.order[0] === leader });
+  leader = cars[1];                     // the order changes before the line gets out
+  com._flush(false);
+  check(!com.log.some((l) => l.bank === 'start_hold') && com.dropped.some((d) => d.bank === 'start_hold' && /no longer true/.test(d.why)), 'a start call whose leader lost the lead is dropped, not spoken');
+  com._say('start_hold', { pri: 9, ttl: 10, vars: { A: cars[1], t1: 'Turn 1' }, valid: () => com.order[0] === cars[0] });
+  com._flush(false);
+  check(com.log.some((l) => l.bank === 'start_hold'), 'a start call that still holds is spoken');
+  // inside a pass call, A ahead of B is checked automatically at speak time
+  const com2 = new Commentary({ seed: 3 });
+  com2.reset({ cars, T, circuit: circ, totalLaps: 3 });
+  com2.started = true; com2.order = cars.slice();
+  com2._passing = true; com2._ev = 0;
+  com2._say('pass', { pri: 5, ttl: 3.5, vars: { A: cars[2], B: cars[3], where: 'into Turn 1', pos: 'P3', posw: 'third' } });
+  com2._passing = false; com2._ev = null;
+  com2.order = [cars[0], cars[1], cars[3], cars[2], ...cars.slice(4)];   // B took the place straight back
+  com2._flush(false);
+  check(!com2.log.some((l) => l.bank === 'pass'), 'a pass that was undone before it could be called is dropped');
+}
+
 if (!PRINT) {
   console.log('\n-- sample transcript (arcade lakeside) --');
   for (const l of r1.log) console.log(`  [${l.t.toFixed(1).padStart(6)}s L${l.lap}] ${l.name}: ${l.text}`);

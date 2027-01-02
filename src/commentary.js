@@ -1058,8 +1058,8 @@ export class Commentary {
   }
 
   _pass(m) {
-    this._ev = m.evT;
-    try { this._passSay(m); } finally { this._ev = null; }
+    this._ev = m.evT; this._passing = true;
+    try { this._passSay(m); } finally { this._ev = null; this._passing = false; }
   }
 
   _passSay(m) {
@@ -1107,8 +1107,8 @@ export class Commentary {
     const lead = this.order[0];
     const t1 = this.map.corners[0]?.name || 'the first corner';
     if (this.leadChanges) { /* already called as it happened */ }
-    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 9, ttl: 10, vars: { A: lead, t1 } });
-    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 9, ttl: 10, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` } });
+    else if (lead === this.pole) this._say(lead.player ? 'start_hold_you' : 'start_hold', { pri: 9, ttl: 10, vars: { A: lead, t1 }, valid: () => this.order[0] === lead });
+    else this._say(lead.player ? 'player_lead' : this.pole.player ? 'start_steal_you' : 'start_steal', { pri: 9, ttl: 10, vars: { A: lead, B: this.pole, t1, where: `into ${t1}` }, valid: () => this.order[0] === lead });
     const P = this.player;
     if (P && P !== lead) {
       const g = this.info.get(P).grid, now = this._pos(P);
@@ -1427,7 +1427,7 @@ export class Commentary {
   // within LIVE_TTL of it or not at all. Status lines (the intro, pit stops, lap and result summaries,
   // idle chat) keep their own longer window. retry(): called if a live call is dropped, so a state that
   // is still true (rain, a smoking car) can be called again at the next chance instead of late.
-  _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false, evT = null, retry = null } = {}) {
+  _say(bank, { pri = 4, ttl = 3, vars = {}, follow = null, fp = 0.5, fvars = null, delay = 0, isFollow = false, evT = null, retry = null, valid = null, reserved = false } = {}) {
     if (!this.enabled) return;
     const list = B[bank]; if (!list) return;
     const live = !isFollow && !STATUS.test(bank);
@@ -1477,7 +1477,13 @@ export class Commentary {
     const ev = evT ?? this._ev ?? this.raceT;
     const since = live ? Math.max(0, (this.raceT - ev) / this.pace) : 0;   // detection delay counts against the window
     const at = this.talkT - since + delay;
-    this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow, live, retry });
+    // FACTS: a queued line must still be true when it is spoken. A pass call (made inside _pass) holds only while
+    // the passer is still ahead of the car it passed; callers can pass their own check (the start calls do).
+    if (!valid && this._passing && vars.A?.livery !== undefined && vars.B?.livery !== undefined && vars.A !== vars.B) {
+      const A = vars.A, Bc = vars.B;
+      valid = () => { const a = this._pos(A), b = this._pos(Bc); return a > 0 && b > 0 && a < b; };
+    }
+    this.queue.push({ bank, k: pick, text, speaker, pri, at, until: at + ttl, follow, fp, fvars: fvars ? { ...all, ...fvars } : all, isFollow, live, retry, valid, reserved });
   }
 
   _drop(bank, why) { if (this.dropped.length < DROPPED_MAX) this.dropped.push({ bank, why, t: this.raceT }); }
@@ -1488,13 +1494,26 @@ export class Commentary {
     let stale = false;
     for (const q of this.queue) if (q.until < now) { this._drop(q.bank, 'stale'); stale = true; if (q.retry) { try { q.retry(); } catch {} } }
     if (stale) this.queue = this.queue.filter((q) => q.until >= now);
+    // FACTS: drop lines the race has overtaken (the "leader" is no longer leading, the pass was undone)
+    const gone = this.queue.filter((q) => q.valid && !(() => { try { return q.valid(); } catch { return false; } })());
+    if (gone.length) { for (const q of gone) this._drop(q.bank, 'no longer true'); this.queue = this.queue.filter((q) => !gone.includes(q)); }
     if (!this.queue.length) return;
+    // THROW: after "Marisol, your thoughts?" her answer comes next; only big news (pri 8+: the winner, the podium, a lead change) cuts in
+    const held = this.queue.find((x) => x.reserved);
+    if (held) {
+      const urgent = this.queue.some((x) => x !== held && x.at <= now && x.pri >= 8);
+      if (!urgent) {
+        if (held.at > now || now < this.nextFree) return;
+        this.queue = [held, ...this.queue.filter((x) => x !== held)];
+      }
+    }
     // during the countdown only the intro, and nothing once the lights start coming on
     // best ready line; the analyst's reply goes straight after the line it answers, ahead of equal news
     let q = null, qr = -1;
     for (let k = 0; k < this.queue.length; k++) {
       const x = this.queue[k];
       if (x.at > now) continue;
+      if (held && x === held && !this.queue.some((y) => y !== held && y.at <= now && y.pri >= 8)) { q = x; break; }
       // live race news first, then a reply to what was just said, then summaries and chatter: a status line never holds up news
       const r = x.isFollow ? Math.min(x.pri + 0.5, 5.9) : x.live && x.pri >= 5 ? x.pri + 10 : x.pri;
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
@@ -1517,7 +1536,7 @@ export class Commentary {
     }
     this.queue.splice(this.queue.indexOf(q), 1);
     // a reply that did not get in straight away is out of context now
-    this.queue = this.queue.filter((x) => !x.isFollow);
+    this.queue = this.queue.filter((x) => !x.isFollow || x.reserved);
     this.used.add(`${q.bank}:${q.k}`); this.usedText.add(q.text);
     // the human part: a mood and an excitement level, and the reactions that go with them
     const prevLine = this.log[this.log.length - 1] || null;
@@ -1555,7 +1574,8 @@ export class Commentary {
       const next = q.follow;
       const back = next.startsWith('c_') && this.rng() < 0.5 ? 'ack' : null;   // Callum answers her back
       const beat = 0.35 + this.rng() * 0.55;
-      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 4 : 2.5, vars: q.fvars, delay: dur + beat, isFollow: true, follow: back, fp: 1 });
+      // a thrown question is always answered: the reply is reserved (kept through news and held until spoken)
+      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 12 : 2.5, vars: q.fvars, delay: dur + beat, isFollow: true, follow: back, fp: 1, reserved: !!q.throwTo });
     }
   }
 }
