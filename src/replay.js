@@ -1,7 +1,7 @@
 // Instant replay: a ring buffer of every car's pose at ~30 Hz, and a TV-style director that plays it back.
 //   const rec = new ReplayRecorder(cars.length);  rec.sample(raceT, cars)  (call every physics step; it decimates)
 //   const pb = new ReplayPlayer(rec, T, cars);    pb.step(realDt); pb.apply(proxies); pb.camera(camera, meshes)
-// Works for any grid size. Memory: frames x (1 + cars x FIELDS) floats; 12 cars x 5 min at 30 Hz is ~11 MB.
+// Works for any grid size. Memory: frames x (1 + cars x FIELDS) floats; 12 cars x 5 min at 30 Hz is ~15.7 MB (38 fields).
 import * as THREE from '../vendor/three.module.js';
 import { partsMask, partsFromMask, CRASH_TYPES } from './impact.js';   // IMPACT
 import { makeTyres, packTyres, unpackTyres } from './tyres.js';      // TYRES

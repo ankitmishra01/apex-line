@@ -134,10 +134,6 @@ long-necked dune striders, squat plated frost hobs with glowing blue spots, rock
 cracks, translucent jellyfish-like drift bells floating over the stands, small many-eyed rock skitters clinging
 to boulders, and a mix of all of them on the station. They wave, bob, jump and hold up glowing signs.
 
-Time of day can be the circuit's default (Ravnfjord starts at dusk, with the aurora coming out), day, sunset, night, or "day into night" during the race. Clouds drift, stars come out, and floodlights and city windows switch on as it gets dark.
-
-The scenery is built to look like the real places. Mountains are sculpted from warped ridged noise with valleys carved in and a few passes of erosion, so cliffs shed scree. They are coloured by height, slope and hollows: meadows, dark conifer forest up to a ragged tree line, alpine grass, banded rock, and snow that blows off the ridges and lies longer in gullies. Dunes have sharp crests and steep slip faces. Mesas have red and cream strata under a dark caprock. Far ranges fade into the sky the way real ones do, turning bluer and paler with distance, and two hazier bands of distant ridges stand behind them. The sky has a bright horizon, a sun with a glow, sunset colour on the sun's side with the pink Belt of Venus opposite, high cirrus, sunlit cumulus with grey flat bases, and cloud shadows drifting over the land. At night it has stars, the Milky Way and a moon with a phase.
-
 ## The field
 
 Twelve on the grid: you start from the back (slot 12) and the eleven computer drivers line up quickest first. Names, teams and liveries are all made up; bikes use the same roster.
@@ -161,7 +157,7 @@ The grid is two staggered columns, 8 m apart (98 m from pole to slot 12), painte
 
 ## Vehicles
 
-Pick **Single-seater**, **Superbike** or **Race truck** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
+Pick **Single-seater**, **Superbike**, **Race truck** or **Stock car** in the menu. Bikes lean into corners (up to about 57°), lift the front under hard acceleration and the rear under hard braking, and a big hit throws the rider off; after 2.5 s they remount on the track. Bikes are about 15% slower per lap than the cars. They race in Grand Prix and Arcade modes on every circuit. Add `?vehicle=bike` to the URL to start on bikes.
 
 **Race trucks** are original cab-over tractor units (no trailer) in the team colours: 5,300 kg, a 160 km/h speed limiter, 0-100 km/h in about 5 s and water-cooled brakes that stop from 160 km/h in about 100 m, but fade a little when they get hot (above about 60 km/h you see the cooling water spray off the wheels). They are heavy to turn, their tall bodies roll 3-5° in the corners and pitch under braking and power, with the cab swaying a moment behind the chassis on its own springs, and their big frontal area gives a strong slipstream. In contact they lean on each other and push rather than bounce. Black diesel smoke puffs from the stacks on full throttle. Trucks race only trucks, in Grand Prix and Arcade, and lap about 30-50% slower than the cars (75% on Red Gum Downs, where the limiter holds them back on the long straights). The chase camera sits higher and further back; the cockpit view is from the driver's seat. With sound on (M) you hear a diesel note and the air brakes hiss. Add `?vehicle=truck` to the URL to start on trucks.
 
@@ -227,7 +223,7 @@ onboard camera. Follow the leader or yourself, play at ½×, 1× or 2×, drag th
 exit back to the results. Keys: Space play/pause, ← → jump 5 s, End skip to the end, Esc or P exit.
 
 The recorder keeps every car's position, heading, steering, wheel spin, brake light, bike lean, wheelie and
-crash state at 30 Hz in a ring buffer covering the last 5 minutes (about 12 MB with 12 cars). Weather and
+crash state at 30 Hz in a ring buffer covering the last 5 minutes (about 15.7 MB with 12 cars: 38 values per car per frame). Weather and
 time of day aren't replayed: the replay shows the conditions at the finish.
 
 ## Menu and HUD
