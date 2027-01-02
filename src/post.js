@@ -367,7 +367,7 @@ export class Post {
     this._sun(camera, u);
     this._tone(u);
     u.uExposure.value = r.toneMappingExposure * (1 + 0.08 * this.night);
-    this.speedBlur += ((this.level === 'high' ? speed : 0) - this.speedBlur) * 0.1;
+    this.speedBlur += ((this.level === 'high' && !this.noBlur ? speed : 0) - this.speedBlur) * 0.1;   // noBlur: tools/capture.mjs stills
     u.uBlur.value = this.speedBlur;
     u.uTime.value = t % 100;
     u.uRain.value = this.rain || 0;

@@ -177,7 +177,8 @@ const setSize = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w,
 
 // Load a race, wait for the lights, run `race` game seconds, set the camera. Renders small while advancing.
 async function prepare({ params, race, hud, setup, cam, title, quality }) {
-  const url = `${BASE}?autostart&auto&laps=3&ts=${TS}&quality=${quality || QUALITY}&seed=7&${params}`;
+  // grid=back: straight to the race (the menu's default Start is a qualifying lap)
+  const url = `${BASE}?autostart&auto&laps=3&ts=${TS}&quality=${quality || QUALITY}&seed=7&grid=back&${params}`;
   await setSize(320, 160);
   await send('Page.navigate', { url });
   if (!(await waitFor('!!window.__apex && !!window.__cap', 30))) throw new Error(`game did not boot: ${url}`);
@@ -192,6 +193,9 @@ async function prepare({ params, race, hud, setup, cam, title, quality }) {
   await ev(`document.getElementById('hud').style.visibility = '${hud ? 'visible' : 'hidden'}';
     for (const id of ['keys', 'dbg']) { const e = document.getElementById(id); if (e) e.style.display = 'none'; }`);
   if (title) await ev(TITLE_CARD);
+  // stills from a free camera: no speed blur (it streaks toward the game camera's vanishing point, which a posed
+  // chase or side camera does not share); HUD shots keep the game's own look
+  await ev(`__apex.post && (__apex.post.noBlur = ${!hud})`);
   await ev(cam ? `__cap.cam = ${CAMS[cam[0]](cam[1])}` : `__cap.cam = null`);
   await setSize(W, H);
   await ev('__cap.settle()');   // let the game's resize handler run first: resizing clears the canvas
@@ -204,7 +208,7 @@ const TITLE_CARD = `(() => {
     'background:linear-gradient(90deg,rgba(0,0,0,.72) 0%,rgba(0,0,0,.35) 45%,rgba(0,0,0,0) 70%);font-family:system-ui,-apple-system,sans-serif;color:#fff';
   d.innerHTML = '<div style="font-size:92px;font-weight:900;font-style:italic;letter-spacing:-2px;line-height:1">APEX LINE</div>' +
     '<div style="font-size:30px;font-weight:600;margin-top:14px;opacity:.95">3D racing in the browser</div>' +
-    '<div style="font-size:22px;margin-top:10px;opacity:.85">8 circuits · single-seaters and superbikes · rain · Arcade mode</div>';
+    '<div style="font-size:22px;margin-top:10px;opacity:.85">18 circuits on Earth and in space · cars, superbikes, trucks · rain · Arcade</div>';
   document.body.appendChild(d);
 })()`;
 
