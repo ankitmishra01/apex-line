@@ -204,7 +204,79 @@ function lavaMaterial(U) {
   });
 }
 
+// PERF (QA: Meridian Station had 571 draw calls on Low): the scenery here is hundreds of small static meshes
+// (habitat modules, solar wings, gantries, masts, tunnel rings). Once built, the static ones are merged per
+// material and per 400 m cell into one mesh each, in world space: same look, a fraction of the draw calls, and the
+// cells still let off-screen scenery be culled. Left alone: anything animated (it carries userData), instanced,
+// transparent, sorted (renderOrder), shader-driven, or parented to something that moves.
+const BAKE_CELL = 400;
+export function bakeStatic(scene, before) {
+  const groups = new Map(), taken = [];
+  const still = (o) => { for (let p = o; p && p !== scene; p = p.parent) if (Object.keys(p.userData || {}).length) return false; return true; };
+  for (const top of scene.children) {
+    if (before.has(top)) continue;
+    top.updateMatrixWorld(true);
+    top.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.visible || o.renderOrder) return;
+      const m = o.material, g = o.geometry;
+      if (Array.isArray(m) || !m || m.transparent || m.isShaderMaterial || m.isRawShaderMaterial || !g?.attributes?.position || !g.attributes.normal) return;
+      if (Object.keys(g.morphAttributes || {}).length || g.groups?.length > 1 || !still(o)) return;
+      if (o.children.some((c) => c.isMesh && !still(c))) return;
+      const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+      const sig = ['uv', 'color'].map((a) => (g.attributes[a] ? a : '')).join('');
+      const key = `${m.uuid}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}|${sig}|${Math.floor(p.x / BAKE_CELL)},${Math.floor(p.z / BAKE_CELL)}`;
+      (groups.get(key) || groups.set(key, []).get(key)).push(o);
+    });
+  }
+  let merged = 0;
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    let nv = 0, ni = 0;
+    for (const o of list) { nv += o.geometry.attributes.position.count; ni += o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count; }
+    const hasUv = !!list[0].geometry.attributes.uv, hasCol = !!list[0].geometry.attributes.color;
+    const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), UV = hasUv ? new Float32Array(nv * 2) : null, C = hasCol ? new Float32Array(nv * 3) : null;
+    const I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    let vo = 0, io = 0;
+    for (const o of list) {
+      const g = o.geometry, pos = g.attributes.position, nor = g.attributes.normal, n = pos.count;
+      nm.getNormalMatrix(o.matrixWorld);
+      for (let k = 0; k < n; k++) {
+        v.fromBufferAttribute(pos, k).applyMatrix4(o.matrixWorld); P.set([v.x, v.y, v.z], (vo + k) * 3);
+        v.fromBufferAttribute(nor, k).applyMatrix3(nm).normalize(); N.set([v.x, v.y, v.z], (vo + k) * 3);
+        if (UV) UV.set([g.attributes.uv.getX(k), g.attributes.uv.getY(k)], (vo + k) * 2);
+        if (C) C.set([g.attributes.color.getX(k), g.attributes.color.getY(k), g.attributes.color.getZ(k)], (vo + k) * 3);
+      }
+      // a mirrored transform flips the winding: swap two corners so the faces still point out
+      const flip = o.matrixWorld.determinant() < 0;
+      const idx = g.index ? g.index.array : null, m = idx ? idx.length : n;
+      for (let k = 0; k < m; k += 3) {
+        const a = idx ? idx[k] : k, b = idx ? idx[k + 1] : k + 1, c = idx ? idx[k + 2] : k + 2;
+        I[io++] = vo + a; I[io++] = vo + (flip ? c : b); I[io++] = vo + (flip ? b : c);
+      }
+      vo += n;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    if (UV) geo.setAttribute('uv', new THREE.BufferAttribute(UV, 2));
+    if (C) geo.setAttribute('color', new THREE.BufferAttribute(C, 3));
+    geo.setIndex(new THREE.BufferAttribute(I, 1));
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, list[0].material);
+    mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.name = 'baked';
+    scene.add(mesh);
+    for (const o of list) { o.parent.remove(o); taken.push(o); }
+    merged += list.length;
+  }
+  // drop groups left empty, and the source geometries nothing else uses
+  for (const top of [...scene.children]) if (!before.has(top) && top.isGroup && !top.children.length) scene.remove(top);
+  const live = new Set(); scene.traverse((o) => { if (o.geometry) live.add(o.geometry); });
+  for (const o of taken) if (!live.has(o.geometry)) o.geometry.dispose();
+  return merged;
+}
+
 export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
+  const before = new Set(scene.children);
   const kind = theme.space;
   const AIRLESS = kind === 'ice' || kind === 'station' || kind === 'asteroid';
   const { cx, cz, span, WALL } = ctx;
@@ -1033,5 +1105,6 @@ export function buildSpaceWorld(scene, T, circuit, theme, ctx) {
     roadMat.roughness = 1;
     return true;
   }
-  return { update, setWet, setWeather: (w) => { weather = w; } };
+  const baked = bakeStatic(scene, before);
+  return { update, setWet, setWeather: (w) => { weather = w; }, baked };
 }

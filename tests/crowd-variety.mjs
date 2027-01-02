@@ -206,6 +206,18 @@ check(uniq(alienMod.SPECIES_NAMES) === 6, '6 species');
   check(med > lo && med < hi && crowd.count > nLo, `and back up to Medium (${Math.round(med / 1000)}k, ${crowd.count} fans)`);
   check(crowd.setDetail('high') === hi && crowd.count === nHi, 'and High again restores the full crowd');
   check(world.userData.crowd.meshes.every((m) => m.count <= m.instanceMatrix.count), 'instance counts never exceed what was built');
+  // PERF: the station's static scenery is merged per material and 400 m cell (space.js bakeStatic)
+  setQuality('low');
+  const sc = new THREE.Scene();
+  buildWorld(sc, t, c, THEMES[c.theme], { teamColors: [0x0fb5a6, 0x1d3f9a, 0xd6336c, 0x8bc926] });
+  let draws = 0, baked = 0, bad = 0;
+  sc.traverse((o) => {
+    let vis = true; for (let p = o; p; p = p.parent) if (!p.visible) vis = false;
+    if (!vis || !(o.isMesh || o.isPoints || o.isLine)) return;
+    draws++;
+    if (o.name === 'baked') { baked++; if (!(o.geometry.boundingSphere?.radius < 1000) || o.geometry.attributes.position.array.some((x) => !Number.isFinite(x))) bad++; }
+  });
+  check(draws <= 360 && baked >= 10 && !bad, `Meridian Station on Low: ${draws} objects to draw (was 571), ${baked} merged scenery meshes, all finite and within one cell`);
 }
 
 console.log('\n' + lowTab.join('\n'));
