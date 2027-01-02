@@ -146,6 +146,21 @@ check(prog.every((p) => p > 0.3), `every car got well into the lap (${prog})`);
 check((await ev('__apex.cars.filter(c => c.laps >= 1).length')) >= 1, 'at least the winner finished');
 check(await ev(`!document.getElementById('results').classList.contains('hidden')`), 'results table is visible');
 await shot('t5-results.png');
+// RESULTS: cars still racing show as running (not frozen with a made-up gap), the table fills in as they finish,
+// and the championship waits for the final order
+{
+  const rows = () => ev(`[...document.querySelectorAll('#results-body tr:not(.head)')].map(r => r.innerText.replace(/\\s+/g, ' '))`);
+  const unfinished = await ev('__apex.cars.filter(c => !c.finished).length');
+  const r0 = await rows();
+  const running = r0.filter((t) => /Running, lap/.test(t)).length;
+  check(r0.length === 12 && (unfinished === 0 ? running === 0 : running >= 1 && running <= unfinished),
+    `results: ${r0.length} rows, ${running} shown running while ${unfinished} cars are still out`);
+  if (unfinished) check(!(await ev('__apex.resultsFinal')), 'results: not final while cars are still out');
+  check(await waitFor('__apex.resultsFinal', 90), 'results become final (every car home, or 45 s after you finish)');
+  const r1 = await rows();
+  check(r1.length === 12 && r1.every((t) => !/Running/.test(t)), 'final results: every row classified (time, laps down or not classified)');
+  await shot('t6-results-final.png');
+}
 const fatal = errors.filter((e) => !/AudioContext|GPU stall|PCFSoft/.test(String(e)));
 check(fatal.length === 0, `no page errors${fatal.length ? ': ' + fatal.slice(0, 3).join(' | ') : ''}`);
 

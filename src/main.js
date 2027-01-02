@@ -361,6 +361,7 @@ function resetRace(qs = false) {   // QUALI: qs = a qualifying session (you alon
 const setLight = (on) => (m) => { m.color.set(on ? 0xff1a1a : 0x330000); m.emissive.set(on ? 0xff0000 : 0x000000); };
 
 function startCountdown() {
+  resultsClose();   // RESULTS: points for the race just run, if you move on before the field is home
   champPrepare();   // championship: picks the round's circuit, vehicle and laps (no-op in other modes)
   totalLaps = +el.lapsSel.value || 3;
   difficulty = +el.diffSel.value || 0.96;
@@ -513,25 +514,56 @@ function update(dt) {
   }
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) el.msg.textContent = ''; }
   if (player.finished && state === 'race' && !quali && raceT - doneT > 4) showResults();   // QUALI
+  resultsLive(dt);   // RESULTS: fill in the rows as the rest of the field finishes
 }
 
+// RESULTS: the card opens 4 s after you finish, but the rest of the field is still racing behind the podium.
+// The table stays live (rows below you show "Running, lap N" and fill in as each car takes the flag) until every
+// car is home or RESULTS_CUTOFF seconds have passed; only then is the order final and championship points given.
+const RESULTS_CUTOFF = 45;
+let resultsT0 = 0, resultsFinal = true, resultsTick = 0;
+const raceOrder = () => [...cars].sort((a, b) => progress(b) - progress(a));
+function resultsLive(dt) {
+  if (state !== 'done' || resultsFinal) return;
+  resultsTick += dt;
+  const all = cars.every((c) => c.finished);
+  if (!all && raceT - resultsT0 < RESULTS_CUTOFF && resultsTick < 0.5) return;
+  resultsTick = 0;
+  if (all || raceT - resultsT0 >= RESULTS_CUTOFF) resultsFinal = true;
+  const order = raceOrder();
+  renderResults(order);
+  if (resultsFinal) champResults(order);
+}
+// leaving the results early (next race, race again, menu): classify the cars still running by where they are now
+function resultsClose() {
+  if (state !== 'done' || resultsFinal) return;
+  resultsFinal = true;
+  const order = raceOrder();
+  renderResults(order); champResults(order);
+}
 function showResults() {
   state = 'done';
-  const order = [...cars].sort((a, b) => progress(b) - progress(a));
+  resultsT0 = raceT; resultsTick = 0;
+  resultsFinal = cars.every((c) => c.finished);
+  const order = raceOrder();
+  renderResults(order);
+  resultsSummary(order, finishOrder[0]);   // UI: your result, big, above the table
+  champResults(order);
+  el.results.classList.remove('hidden');
+  showRecord();
+  podiumStart(order);   // REPLAY + PODIUM: podium scene; the results card slides in over it
+}
+function renderResults(order) {
   const winner = finishOrder[0];
   const stopsCol = pits.enabled;   // PITS: pit stops per driver
   const fastest = cars.reduce((b, c) => (isFinite(c.best) && (!b || c.best < b.best) ? c : b), null);   // UI: fastest lap tag
   el.resultsBody.innerHTML = `<tr class="head"><td></td><td>Driver</td><td>Time</td><td>Best lap</td>${stopsCol ? '<td>Stops</td>' : ''}${arcade ? '<td>Hits</td>' : ''}</tr>` + order.map((c, k) => {
     let gap;
     if (c.finished) gap = c === winner ? fmt(c.finishTime) : `+${(c.finishTime - winner.finishTime).toFixed(3)}s`;
-    else gap = `on lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}`;
+    else if (!resultsFinal) gap = `<span class="running">Running, lap ${Math.min(totalLaps, Math.max(1, c.laps + 1))}</span>`;
+    else { const down = totalLaps - Math.max(0, c.laps); gap = down >= 1 && c.laps >= 0 ? `+${down} lap${down > 1 ? 's' : ''}` : 'Not classified'; }
     return `<tr class="${c.player ? 'me' : ''}"><td>${k + 1}</td><td>${chipHtml(c.livery, 'dot')}${c.name}</td><td>${gap}</td><td>${fmt(c.best)}${c === fastest ? '<span class="fl" title="Fastest lap of the race">FASTEST</span>' : ''}</td>${stopsCol ? `<td>${c.pit?.stops || 0}</td>` : ''}${arcade ? `<td>${c.hits || 0}</td>` : ''}</tr>`;   // IDENTITY
   }).join('');
-  resultsSummary(order, winner);   // UI: your result, big, above the table
-  champResults(order);
-  el.results.classList.remove('hidden');
-  showRecord();
-  podiumStart(order);   // REPLAY + PODIUM: podium scene; the results card slides in over it
 }
 // UI: the player's own result on top of the results card, and keyboard focus on the main action
 let recordBefore = NaN;   // your stored best lap when the race started (to flag a new record)
@@ -1237,6 +1269,7 @@ function podiumFrame(real) {
   else camera.clearViewOffset();
 }
 function replayStart() {
+  resultsClose();   // RESULTS: the replay stops the race behind the podium, so classify the field now
   if (!replayRec || replayRec.count < 30) return;
   proxies = makeProxies(cars);
   replay = new ReplayPlayer(replayRec, T, cars);
@@ -1439,6 +1472,10 @@ function champResults(order) {
   cEl.again.classList.toggle('hidden', champRace);
   if (!champRace || !season) return;
   let scored = {};
+  if (!resultsFinal) {   // RESULTS: no points from a half-run race; they come when the last car is home
+    cEl.results.innerHTML = `<h2>Standings after this race</h2><div class="foot">Points are given when every car has finished.</div>`;
+    return;
+  }
   if (!champApplied) { scored = applyResult(season, order.map((c) => c.name)); champApplied = true; champStore(season); }
   const tab = standings(season), done = seasonDone(season);
   cEl.results.innerHTML = `<h2>${done ? 'Final standings' : `Standings after round ${season.round} of ${season.order.length}`}</h2>` +
@@ -1668,6 +1705,7 @@ $('start').addEventListener('click', startCountdown);
 // QUALI: "Race again" reuses the grid you just qualified for (same circuit, vehicle and rivals); qualify again from the menu
 $('again').addEventListener('click', () => { if (!quali && lastGrid && lastGrid.key === qualiKey()) qualiGrid = lastGrid; startCountdown(); });
 $('to-menu').addEventListener('click', () => {
+  resultsClose();
   replayStop(true); podiumStop();
   champMenu(); syncMenuCards();   // the season may have changed the vehicle, laps and rivals
   state = 'menu'; cmtUI.stop(); el.results.classList.add('hidden'); el.menu.classList.remove('hidden'); el.hud.classList.add('hidden');
@@ -1870,6 +1908,7 @@ window.__apex = {
   get assist() { return assist?.info(); },   // ASSIST
   setAssist: (v) => { if (assistSel) assistSel.value = v; assist?.setLevel(assistLevel()); },   // ASSIST
   setQuality: (q) => { setQuality(q); loadCircuit(circuit.id); },
+  get resultsFinal() { return resultsFinal; },   // RESULTS: false while the table is still filling in
   // replay + podium
   get replay() { return replay && { t: replay.t, t0: replay.t0, t1: replay.t1, playing: replay.playing, speed: replay.speed, follow: replay.follow, shot: replay.shot?.type }; },
   get replayFrames() { return replayRec ? { count: replayRec.count, cap: replayRec.cap, mb: +(replayRec.bytes / 1048576).toFixed(1) } : null; },

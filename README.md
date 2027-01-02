@@ -79,7 +79,7 @@ Ankit built Apex Line by describing what he wanted to [Claude Code](https://clau
 
 The Node suites need no browser. On top of them:
 
-- **Browser tests.** `tests/browser.mjs` boots the real game in headless Chrome, drives, steers and races to the results screen, and fails on any page error. `tests/audio-browser.mjs` renders the engines offline and checks pitch, shift dips and Doppler, that the output is exactly silent when muted, and that no audio exists before M is pressed.
+- **Browser tests.** `tests/browser.mjs` boots the real game in headless Chrome, drives, steers and races to the results screen (cars still out show as running, and the table turns final once every car is home or 45 s after you finish), and fails on any page error. `tests/audio-browser.mjs` renders the engines offline and checks pitch, shift dips and Doppler, that the output is exactly silent when muted, and that no audio exists before M is pressed.
 - **Screenshot review.** Headless Chrome captures every circuit, and the shots are reviewed after each visual change.
 - **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when a 2-second average frame takes over 22 ms, and steps back up after 10 seconds at a steady 60 fps (never to a tier that already had to step down that session, so it settles instead of see-sawing; a single load hitch does not count). Phones start on Low and never step up (heat and battery). On space circuits the alien crowd follows the tier live (simpler shapes and fewer fans), so a step down on Meridian Station cuts the crowd from about 1.36M to 0.12M triangles without reloading. Space scenery (habitat modules, solar wings, gantries, masts, tunnel rings) is merged once built, per material and per 400 m cell, so Meridian Station draws about 300 objects on Low instead of 570 while off-screen cells are still culled. On Low, only the 4 vehicles nearest the camera cast shadows.
 - **Repeatable images.** The pictures above are made by [`tools/capture.mjs`](tools/capture.mjs), which drives the game's clock frame by frame in headless Chrome.
@@ -167,6 +167,8 @@ Pick **Championship** in the Mode menu to race a season: the 12 Earth circuits i
 short season of four spread through the calendar), under Grand Prix rules. The space circuits stay one-off races. On the full 12-car grid the top ten score
 25-18-15-12-10-8-6-4-2-1 (the table scales with the grid: a six-car grid would score 10-8-6-5-4-3).
 After each race the results screen shows the season standings (points and wins) and a **Next race** button;
+points are given once the order is final (every car home, or 45 s after you finish, when the cars still out are
+classified by where they are; leaving the results early classifies them at that moment);
 after the last race it crowns the champion. The season is saved in your browser, so **Continue season**
 picks it up after a reload; **New season** starts again. The vehicle and lap count are fixed for the season.
 
@@ -216,8 +218,9 @@ Pick it in the menu: **Captions only** (the default), **Captions + voice** or **
 ## After the race: podium and replay
 
 When you cross the line the top three drive onto a podium in the pit lane (or beside the start straight)
-while confetti in their colours comes down, and the results slide in next to it. **Race again** keeps the grid you
-qualified for (qualify again from the menu). **Watch replay** plays the
+while confetti in their colours comes down, and the results slide in next to it. The table stays live while the
+rest of the field finishes: cars still out show "Running, lap N" and fill in with their time or laps down as they
+cross the line. **Race again** keeps the grid you qualified for (qualify again from the menu). **Watch replay** plays the
 whole race back like a TV broadcast: the director cuts between 8 to 12 trackside cameras per circuit (placed on
 the outside of the bends and on the long straights, zooming to keep the car framed), a helicopter shot (a long lens from about 37 m that keeps the car a sixth of the frame tall) and an
 onboard camera. Follow the leader or yourself, play at ½×, 1× or 2×, drag the timeline, skip to the end or
@@ -379,7 +382,7 @@ Add these to the address, for example `?circuit=cerro-viento&vehicle=truck&weath
 - `?time=circuit|day|sunset|night`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather)
 - `?quality=low|medium|high`, `?cam=cockpit`
 - `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`
-- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster; at most 8), `?debug`, `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
+- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster; at most 8), `?debug` (a live state line for tests; never shown without it), `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
 - Test hooks: `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.audioProbe()`, `__apex.pits`, `__apex.box(plan)`, `__apex.pitCar(k, plan)`, `__apex.setDamage(k, d, wing)`, `__apex.pitPoint(rel, m)`, `__apex.view(pos, at, fov)` (free camera)
 
 ## Run it yourself
