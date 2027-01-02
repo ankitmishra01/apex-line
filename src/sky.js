@@ -324,7 +324,12 @@ export function createSky(scene, theme) {
           float age = trailHead - th;
           float w = 0.0007 + age * 0.012;
           float tb = smoothstep(w, w * 0.25, abs(dot(dir, trailN)));
-          col = mix(col, vec3(1.0) * mix(lum3(horizon) * 0.95, 1.0, 0.6), tb * step(0.0, age) * smoothstep(0.9, 0.0, age) * trailAlpha);
+          // soft, not a ruled line (QA #32): the head grows in over a short stretch, the older trail breaks into
+          // uneven lengths, and it thins out toward the horizon instead of stopping at a hard cut
+          float head = smoothstep(0.0, 0.012, age);
+          float breakup = mix(1.0, smoothstep(0.25, 0.7, vn2(vec2(th * 60.0, 3.7))), smoothstep(0.08, 0.5, age));
+          float low = smoothstep(0.02, 0.14, h);
+          col = mix(col, vec3(1.0) * mix(lum3(horizon) * 0.95, 1.0, 0.5), tb * head * breakup * low * smoothstep(0.9, 0.0, age) * trailAlpha);
         }
         // ---- cirrus: fine streaks very high up, lit by the low sun at dusk ----
         ${QL ? `
