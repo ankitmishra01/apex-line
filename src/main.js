@@ -42,7 +42,7 @@ import { poseVehicle, stopSummary } from './pitcrew.js';   // PITCREW: the stop 
 import { touchActive } from './input.js';
 import { createAssist, levelFor, parseAssist } from './assist.js';   // ASSIST: driving aids (player only)
 import { controlsHtml } from './ui/help.js';   // UI: controls help (pause screen, first-race coach card)
-import { LapTiming, neighbours, signed } from './ui/timing.js';   // UI: sectors, lap delta, gaps either side
+import { LapTiming, neighbours, signed, gapToLeader } from './ui/timing.js';   // UI: sectors, lap delta, gaps either side
 import { applyIdentity, chipHtml, paintChip } from './identity.js';   // IDENTITY: per-driver livery pattern, helmet, number plate, HUD chip
 import { parseGrid, backGrid, randomGrid, gridFromTimes, qualiOrder, qualiPace, aiQualiTimes, rollingStart } from './qualifying.js';   // QUALI
 
@@ -605,7 +605,9 @@ function updateHud() {
   const g = gearAndRpm(c.v, c.kind);
   el.gear.textContent = c.v < -0.3 ? 'R' : g.gear;
   updateRevs(c, g);
-  if (performance.now() > towerHudT) { towerHudT = performance.now() + 200; updateTower(order); relHud(order); }
+  // the tower refreshes 5x a second, and at once when the order changes, so the big P and the tower never disagree
+  const orderKey = order.indexOf(c);
+  if (performance.now() > towerHudT || orderKey !== towerOrderKey) { towerHudT = performance.now() + 200; towerOrderKey = orderKey; updateTower(order); relHud(order); }
   splitHud();   // UI: sector / lap splits
   const it = arcade && c.item && Arcade.ITEMS[c.item];
   const itemHtml = arcade ? (it ? `<span class="ic">${it.icon}</span>${it.name}${c.itemCount > 1 ? ' ×' + c.itemCount : ''}<small>X / Shift to use</small>` : `<span class="ic">·</span>No item${c.laps < 1 ? '<small>drive through a drone</small>' : ''}`) : '';
@@ -935,7 +937,7 @@ function tyreHud(c) {
 // it reached its latest piece. Works for any number of cars.
 const SPLITS = 48;
 const splitFirst = new Map();
-let towerHudT = 0;
+let towerHudT = 0, towerOrderKey = -1;
 function hudReset() { splitFirst.clear(); towerHudT = 0; towerHtml = ''; lapTiming = new LapTiming(T.L); splitUi.until = 0; splitUi.el?.classList.add('hidden'); relUi.key = ''; }
 function hudSplit(c) {
   if (state !== 'race' && state !== 'done') return;
@@ -945,6 +947,14 @@ function hudSplit(c) {
   c._splitK = k;
   if (!splitFirst.has(k)) splitFirst.set(k, raceT);
   c._gap = raceT - splitFirst.get(k);
+}
+// Live gap to the leader, read at the same instant for every car: how long ago the first car was where this car
+// is now (the split times interpolated within the split). First-arrival times only grow with distance, so a car
+// further back always shows a bigger gap: the tower reads in order. (The old gap froze at each car's last split
+// line, so cars measured at different moments could show +2.3 above +2.2.)
+function liveGap(c) {
+  const g = gapToLeader(splitFirst, c.laps, c.s, T.L, SPLITS, raceT);
+  return g == null ? (c.laps < 0 ? null : c._gap ?? null) : g;
 }
 const towerEl = $('tower'), revEls = [...document.querySelectorAll('#revs i')], revBox = $('revs'), mapBox = $('bl');
 const shortName = (c) => (c.player ? 'You' : c.name.split(' ').pop());
@@ -966,6 +976,10 @@ function updateTower(order) {
     show = [...keep].sort((a, b) => a - b);
   }
   const lead = order[0];
+  // gaps for everyone at this instant, never smaller than the car ahead's (a car that has just been passed keeps
+  // a true order even before the next split)
+  const gaps = []; let gMax = 0;
+  for (let k = 0; k < N; k++) { const gg = k === 0 ? 0 : liveGap(order[k]); gaps.push(gg == null ? null : (gMax = Math.max(gMax, gg))); }
   let html = '', prev = -1;
   for (const k of show) {
     if (k !== prev + 1) html += '<li class="gap" aria-hidden="true"></li>';
@@ -976,7 +990,7 @@ function updateTower(order) {
     else if (k === 0) g = state === 'race' || state === 'done' ? 'Leader' : '';
     else {
       const down = Math.floor((progress(lead) - progress(c)) / T.L);
-      g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : c._gap != null && state !== 'countdown' && c.laps >= 0 ? `+${c._gap.toFixed(1)}` : '';   // UI: no gap until over the line (grid order)
+      g = down >= 1 && !lead.finished ? `+${down} lap${down > 1 ? 's' : ''}` : gaps[k] != null && state !== 'countdown' && c.laps >= 0 ? `+${gaps[k].toFixed(1)}` : '';   // UI: no gap until over the line (grid order)
     }
     html += `<li class="${c.player ? 'me' : ''}${k === 0 ? ' lead' : ''}${c.finished ? ' fin' : ''}"><span class="p">${k + 1}</span>${chipHtml(c.livery)}<span class="n">${shortName(c)}</span><span class="g">${g}</span></li>`;   // IDENTITY
   }
@@ -1006,7 +1020,7 @@ const relUi = { box: $('rel'), a: $('rel-a'), b: $('rel-b'), key: '' };
 function relHud(order) {
   if (!relUi.box) return;
   const live = (state === 'race' || state === 'done') && player && !player.finished && player.laps >= 0 && order.length > 1 && raceT > 2;
-  const nb = live ? neighbours(order, player, (c) => (c._gap == null || c.laps < 0 ? NaN : c._gap)) : null;
+  const nb = live ? neighbours(order, player, (c) => { const g = c === order[0] ? 0 : liveGap(c); return g == null ? NaN : g; }) : null;
   const row = (r, x) => {
     if (!x) return 'h';
     const lapped = Math.abs(progress(x.car) - progress(player)) > T.L;

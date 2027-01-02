@@ -56,7 +56,9 @@
   #tl small { font-size: 20px; color: var(--graphite); font-weight: 600; }
   /* places gained / lost: a short arrow tag by the position (arrow + number, not colour alone) */
   #tl .posw { position: relative; }
-  #posd { position: absolute; right: -4px; top: 0; font-family: var(--num); font-size: 12px; font-weight: 700; padding: 1px 4px; border-radius: 2px; opacity: 0; transition: opacity .3s; }
+  /* the gained/lost badge takes the label's place for its 1.8 s instead of covering half of "Position" */
+  .posw:has(#posd.up) .label, .posw:has(#posd.down) .label { visibility: hidden; }
+  #posd { position: absolute; left: 0; top: 0; font-family: var(--num); font-size: 12px; font-weight: 700; padding: 1px 4px; border-radius: 2px; opacity: 0; transition: opacity .3s; }
   #posd.up { opacity: 1; color: #0c1a10; background: #4be08a; }
   #posd.down { opacity: 1; color: #1a0c0c; background: #ff8a7a; }
   #wrong { position: fixed; left: 50%; top: 42%; transform: translateX(-50%); padding: 6px 18px 3px; font-family: var(--display); font-size: 34px; font-weight: 700;

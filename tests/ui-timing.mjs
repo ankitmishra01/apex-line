@@ -1,6 +1,6 @@
 // HUD timing logic (src/ui/timing.js): sectors, personal bests, lap delta, gaps to the cars either side.
 // Run: node tests/ui-timing.mjs
-import { LapTiming, sectorOf, grade, signed, neighbours, SECTORS } from '../src/ui/timing.js';
+import { LapTiming, sectorOf, grade, signed, neighbours, SECTORS, gapToLeader } from '../src/ui/timing.js';
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) fails++; };
@@ -55,5 +55,37 @@ check(lead.ahead === null && lead.behind.car.n === 'b', 'the leader has nobody a
 const last = neighbours(cars, cars[3], () => NaN);
 check(last.behind === null && isNaN(last.ahead.gap), 'last car: nobody behind; unknown gaps are NaN');
 
+// Tower gaps: 12 cars at different constant speeds round a 3 km lap; every 0.2 s (as the HUD does) the gaps read
+// in order down the running order and match the true time gap within a split's worth of error.
+{
+  const L2 = 3000, SPL = 48, first = new Map();
+  const cars = Array.from({ length: 12 }, (_, k) => ({ v: 60 - k * 0.9 + (k % 3) * 0.2, d: -k * 8, laps: -1, s: 0, k: -1 }));
+  let ordered = true, worst = 0, t = 0, samples = 0;
+  for (let step = 0; step < 120 * 200; step++) {
+    t += 1 / 120;
+    for (const c of cars) {
+      c.d += c.v / 120; c.laps = Math.floor(c.d / L2); c.s = c.d - c.laps * L2;
+      const k = c.laps * SPL + Math.floor((c.s / L2) * SPL);
+      if (c.laps >= 0 && k !== c.k) { c.k = k; if (!first.has(k)) first.set(k, t); }
+    }
+    if (step % 24) continue;
+    const order = [...cars].sort((a, b) => b.d - a.d), lead = order[0];
+    let prev = -1;
+    for (const c of order.slice(1)) {
+      if (lead.d - c.d > L2 || c.laps < 0) continue;
+      const g = gapToLeader(first, c.laps, c.s, L2, SPL, t);
+      if (g == null) continue;
+      samples++;
+      if (g < prev - 1e-9) ordered = false;
+      prev = g;
+      // true gap: when did the first car pass this distance? (leader speed is constant here)
+      const trueGap = (lead.d - c.d) / lead.v;
+      worst = Math.max(worst, Math.abs(g - trueGap));
+    }
+  }
+  check(ordered && samples > 1000, `tower gaps never shrink down the order (${samples} readings)`);
+  check(worst < 0.25, `tower gaps match the true gap to the leader within 0.25 s, a quarter of a split (worst error ${worst.toFixed(3)} s)`);
+  check(gapToLeader(new Map(), -1, 10, 900, 48, 5) === null, 'no gap before a car has crossed the line');
+}
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

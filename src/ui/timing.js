@@ -71,3 +71,17 @@ export function neighbours(order, player, gapOf) {
   };
   return { ahead: pick(order[k - 1]), behind: pick(order[k + 1]) };
 }
+
+// Live gap to the leader for the position tower: how long ago the first car was where this car is now. first is a
+// Map of split index -> race time the first car reached it (SPLITS per lap); laps/s place the car; t is the race
+// clock. First-arrival times only grow with distance, so a car further back always gets a bigger gap and the tower
+// reads in order. null before the car has crossed the line (grid order).
+export function gapToLeader(first, laps, s, L, splits, t) {
+  if (laps < 0) return null;
+  const x = (s / L) * splits, k = laps * splits + Math.floor(x), f = x - Math.floor(x);
+  const t0 = first.get(k);
+  if (t0 == null) return null;
+  const t1 = first.get(k + 1);
+  const at = t1 != null ? t0 + f * (t1 - t0) : Math.min(t, t0 + f * Math.max(0, t - t0));
+  return Math.max(0, t - at);
+}
