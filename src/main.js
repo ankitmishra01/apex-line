@@ -1571,6 +1571,8 @@ function startQuali() {
   el.menu.classList.add('hidden'); el.results.classList.add('hidden'); el.lightsBox.classList.add('hidden');
   el.hud.classList.remove('hidden'); el.hud.classList.add('quali'); qEl.bar?.classList.remove('hidden');
   flash('Qualifying', 1.6);
+  coachStart();   // UI: a first-timer's first press of Start is usually this qualifying lap, so teach the keys here too
+  if (coach.on) { clearTimeout(coach.qt); coach.qt = setTimeout(() => { if (quali) coachEnd(); }, 14000); }
   recordBefore = +store.get(recordKeyFor()) || NaN;
   engine.start(); cmtUI.stop();
 }
@@ -1661,7 +1663,8 @@ function handleKeys() {
   }
 }
 $('start').addEventListener('click', startCountdown);
-$('again').addEventListener('click', startCountdown);
+// QUALI: "Race again" reuses the grid you just qualified for (same circuit, vehicle and rivals); qualify again from the menu
+$('again').addEventListener('click', () => { if (!quali && lastGrid && lastGrid.key === qualiKey()) qualiGrid = lastGrid; startCountdown(); });
 $('to-menu').addEventListener('click', () => {
   replayStop(true); podiumStop();
   champMenu(); syncMenuCards();   // the season may have changed the vehicle, laps and rivals
