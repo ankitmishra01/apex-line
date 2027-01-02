@@ -53,6 +53,14 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 check(/boot-reset/.test(html) && /apex-line-\(quality\|circuit\|assist\|setup\|coached\|commentary\)/.test(html) && !/best-lap/.test(html.match(/apex-line-\(([^)]*)\)/)?.[1] || ''),
   'the boot error offers a settings reset that keeps lap records');
 
+// URL options only pick values the menus offer; ?ts is capped at 8
+{
+  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  check(/offer\(el\.timeSel, params\.get\('time'\)\)/.test(main) && /offer\(el\.modeSel/.test(main) && /offer\(el\.weatherSel/.test(main) && /offer\(el\.vehicleSel/.test(main)
+    && !/\.value = params\.get\('(time|mode|weather)'\)/.test(main), 'URL options ?time ?mode ?vehicle ?weather are checked against the menu options');
+  check(/TIME_SCALE = Math\.min\(8,/.test(main), '?ts is capped at 8');
+}
+
 // share card and tab: absolute og/twitter image that exists in the repo, an inline favicon (no 404), a title that
 // covers every vehicle class
 {

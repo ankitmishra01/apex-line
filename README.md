@@ -334,7 +334,7 @@ The feedback scales with the band. Heavy and Big hits shake the camera, widen th
 | P / Esc | Pause |
 | M | Sound on/off: engine, tyres, other cars, crowd (silent by default; trucks add an air-brake hiss) |
 | V | Commentary captions on/off |
-| Gamepad | Left stick steers, right trigger drives, left trigger brakes |
+| Gamepad | Left stick steers, right trigger (or A) drives, left trigger (or B / X) brakes, RB fires, LB uses your item, Y switches camera, D-pad down boxes, Back resets. **Start** is go and stop: it starts the race from the menu (A works there too), races again from the results, pauses and resumes, and leaves a replay. D-pad left/right picks the circuit in the menu |
 | Touch | Drag anywhere on the left half to steer (a knob follows your thumb). Gas and Brake on the right, plus Fire and Item in Arcade, and BOX when a stop makes sense. Cam, Reset and Pause sit top right; Sound and Menu are on the pause screen. Several fingers work at once |
 
 The touch controls appear on touch screens and hide again when you use a keyboard or gamepad. It also plays on phones and tablets: open the link, turn the phone sideways and use the on-screen touch controls. Phones start on Low graphics when Graphics is set to Auto.
@@ -374,7 +374,7 @@ Add these to the address, for example `?circuit=cerro-viento&vehicle=truck&weath
 - `?time=circuit|day|sunset|night`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather)
 - `?quality=low|medium|high`, `?cam=cockpit`
 - `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`
-- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster), `?debug`, `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
+- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster; at most 8), `?debug`, `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
 - Test hooks: `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.audioProbe()`, `__apex.pits`, `__apex.box(plan)`, `__apex.pitCar(k, plan)`, `__apex.setDamage(k, d, wing)`, `__apex.pitPoint(rel, m)`, `__apex.view(pos, at, fov)` (free camera)
 
 ## Run it yourself
@@ -394,6 +394,7 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 node tools/count-checks.mjs  # runs every Node suite below and prints the checks table
 bash tests/run-all.sh       # runs every Node suite and prints pass/fail per file
 node tests/boot.mjs         # boot robustness: unknown ?quality= / saved values fall back to Auto, every storage call guarded, the boot error's settings reset
+node tests/gamepad.mjs      # gamepad: every one-shot button (Start, Back, LB, Y, D-pad, A) sends its code once per press, and the game acts on each
 node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, 12-car race from the grid
 node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid fits, a 12-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits
@@ -463,7 +464,7 @@ node tools/readme-circuits.mjs                                # refresh the circ
 | `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
 | `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
-| `src/input.js` | Keyboard, gamepad and multi-touch controls |
+| `src/input.js` | Keyboard, gamepad (sticks, triggers and edge-detected one-shot buttons) and multi-touch controls |
 | `src/replay.js` | Replay recorder (30 Hz ring buffer, any grid size) and the TV director: trackside, helicopter and onboard cameras |
 | `src/podium.js` | Post-race podium: steps, backboard, confetti, camera swing |
 | `src/grid.js` | The 12-slot starting grid shared by the race, the painted grid boxes and the tests |

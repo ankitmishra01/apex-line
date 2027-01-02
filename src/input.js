@@ -147,15 +147,25 @@ export function readInput(dt, sp = 0) {
     if (p.buttons[0]?.pressed) throttle = 1;
     if (p.buttons[1]?.pressed || p.buttons[2]?.pressed) brake = 1;
     if (p.buttons[5]?.pressed) fire = 1;
-    if (p.buttons[3]?.pressed && !p._cam) pressed.add('KeyC');
-    p._cam = p.buttons[3]?.pressed;
-    const anyBtn = p.buttons.some((b) => b?.pressed);
+    // one-shot buttons (standard mapping), edge-detected per pad: Chrome hands out a fresh Gamepad snapshot
+    // every call, so the previous state is kept here by pad index, not on the object
+    const was = padPrev.get(p.index) || [];
+    const now = p.buttons.map((b) => !!b?.pressed);
+    for (const [btn, code] of PAD_ONE_SHOT) if (now[btn] && !was[btn]) pressed.add(code);
+    padPrev.set(p.index, now);
+    const anyBtn = now.some(Boolean);
     if (Math.abs(ax) > 0.3 || rt > 0.3 || lt > 0.3 || anyBtn) { setTouchUi(false); padUsedAt = performance.now(); }
     if (anyBtn && !p._any) pressed.add('Gamepad');   // FEEL: any new button press (skips the crash cam)
     p._any = anyBtn;
   }
   return { throttle, brake, steer, fire };
 }
+
+// Gamepad one-shots (standard mapping) -> the same codes as the keyboard, handled in main.js handleKeys:
+// Y camera, Start pause / start race / race again / leave the replay, Back reset, LB use item, D-pad down box,
+// D-pad left/right pick the circuit in the menu, A starts the race from the menu
+export const PAD_ONE_SHOT = [[3, 'KeyC'], [9, 'PadStart'], [8, 'KeyR'], [4, 'KeyX'], [13, 'KeyB'], [14, 'ArrowLeft'], [15, 'ArrowRight'], [0, 'PadA']];
+const padPrev = new Map();
 
 // One-shot key presses since the last call (C, P, R, M, Enter...). Touch buttons add the same codes.
 export function takePressed() {

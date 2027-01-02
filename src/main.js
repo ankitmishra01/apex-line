@@ -48,7 +48,7 @@ import { parseGrid, backGrid, randomGrid, gridFromTimes, qualiOrder, qualiPace, 
 
 const params = new URLSearchParams(location.search);
 let AUTO = params.has('auto');               // computer drives your car too (demo / testing)
-const TIME_SCALE = Math.max(1, +params.get('ts') || 1);
+const TIME_SCALE = Math.min(8, Math.max(1, +params.get('ts') || 1));   // test option; capped at 8x (higher froze the tab, QA #65)
 const STEP = 1 / 120;
 
 // The field: 11 computer drivers (quickest first) and you. QUALI: the grid comes from the menu's Start option
@@ -1622,10 +1622,21 @@ $('q-menu')?.addEventListener('click', () => { resetRace(); $('to-menu').click()
 function handleKeys() {
   const p = takePressed();
   if (p.size && feel.crashCam.active) feel.crashCam.skip();   // FEEL: any input skips the crash cam
+  // GAMEPAD: Start is the one button for "go" and "stop": start the race from the menu (A too), race again from
+  // the results, pause and resume in a race, leave a replay
+  if (p.has('PadStart')) {
+    if (state === 'replay') p.add('KeyP');
+    else if (state === 'race' || state === 'countdown') p.add('KeyP');
+    else if (state === 'menu' || state === 'done') p.add('PadGo');
+  }
+  if (p.has('PadA') && state === 'menu') p.add('PadGo');
   if (state === 'replay') { replayKeys(p); return; }
-  // Enter starts a race, unless a button, slider or select has focus (Enter is then that control's own action)
+  // Enter starts a race, unless a button, slider or select has focus (Enter is then that control's own action);
+  // from the results it is "Race again" (same grid after qualifying)
   const ae = document.activeElement, onCtl = !!ae?.matches?.('button, select, summary, [role="slider"], input');
-  if (p.has('Enter') && !onCtl && (state === 'menu' || state === 'done')) startCountdown();
+  if (((p.has('Enter') && !onCtl) || p.has('PadGo')) && (state === 'menu' || state === 'done')) {
+    if (state === 'done' && !el.results.classList.contains('hidden')) $('again').click(); else startCountdown();
+  }
   // UI: ← → pick the circuit in the menu (not while a dropdown has focus); the focused thumbnail follows
   if (state === 'menu' && !ae?.matches?.('select') && (p.has('ArrowLeft') || p.has('ArrowRight')) && !champOn()) {
     stepCircuit?.(p.has('ArrowRight') ? 1 : -1);
@@ -1636,7 +1647,7 @@ function handleKeys() {
   if (p.has('KeyM')) cmtUI.onMute(engine.toggleMute());
   if (p.has('KeyV')) flash(cmtUI.toggleCaptions() ? 'Commentary captions on' : 'Commentary captions off', 1.2);
   if (p.has('KeyP') || p.has('Escape')) {
-    if (state === 'race') setPaused(!paused);
+    if (state === 'race' || state === 'countdown') setPaused(!paused);   // the start lights wait too (countdownT runs in update)
   }
   if (p.has('Escape') && state === 'done' && !el.results.classList.contains('hidden')) $('to-menu').click();   // UI: Esc leaves the results
   if (quali && qualiKeys(p)) return;   // QUALI: K skips the lap; Esc on the table goes to the menu
@@ -1688,12 +1699,14 @@ $('quit')?.addEventListener('click', () => {
 }
 const savedCircuit = params.get('circuit') || (() => { try { return localStorage.getItem('apex-line-circuit'); } catch { return null; } })();
 el.circuitSel.value = CIRCUITS.some((c) => c.id === savedCircuit) ? savedCircuit : CIRCUITS[0].id;
-if (params.get('time')) el.timeSel.value = params.get('time');
-if (params.get('mode')) el.modeSel.value = params.get('mode');
+// URL options set a menu only to a value it offers: an unknown ?time=, ?mode=, ?vehicle= or ?weather= is ignored
+// (setting a <select> to a missing value blanks it, and the race then read an empty setting; QA #64)
+const offer = (sel, v) => { if (sel && v && [...sel.options].some((o) => o.value === v)) sel.value = v; };
+offer(el.timeSel, params.get('time'));
+offer(el.modeSel, params.get('mode'));
 champMenu();
-{ const v = params.get('vehicle');   // only a vehicle the menu offers
-  if (v && [...el.vehicleSel.options].some((o) => o.value === v)) el.vehicleSel.value = v; }
-if (params.get('weather') && el.weatherSel) el.weatherSel.value = params.get('weather');
+offer(el.vehicleSel, params.get('vehicle'));
+offer(el.weatherSel, params.get('weather'));
 { const g = parseGrid(params.get('grid')); if (g && $('grid')) $('grid').value = g; }   // QUALI: ?grid=quali|back|random
 el.vehicleSel.addEventListener('change', () => { showRecord(); if (state === 'menu') resetRace(); });
 arcadeOn = el.modeSel.value === 'arcade';
