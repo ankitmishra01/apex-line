@@ -354,7 +354,8 @@
   #podium-cap .who { font-family: var(--display); font-size: 58px; font-weight: 700; line-height: .9; }
   #podium-cap .what { font-size: 15px; color: var(--amber); margin-bottom: 4px; }
   #podium-cap ol { margin: 10px 0 0; padding: 0; list-style: none; display: flex; gap: 18px; font-size: 15px; color: rgba(238,241,244,.85); }
-  #podium-cap ol b { font-family: var(--num); color: var(--graphite); margin-right: 6px; }
+  /* rank digits dark on an amber chip: graphite digits vanished over the pale podium (QA #27) */
+  #podium-cap ol b { font-family: var(--num); color: #141006; background: var(--amber); padding: 0 5px; border-radius: 2px; margin-right: 6px; text-shadow: none; }
 
   #replay-ui { position: fixed; inset: 0; pointer-events: none; }
   #replay-ui .rp-top { position: fixed; top: 14px; left: 14px; display: flex; align-items: center; gap: 10px; font-size: 14px; }

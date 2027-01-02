@@ -316,16 +316,26 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
   const M = (m) => (mats.push(m), m);
   // shared geometry (capsules hang down from their joint: top at the origin)
   const cap = (r, len) => G(new THREE.CapsuleGeometry(r, len, q.cap[0], q.cap[1]).translate(0, -len / 2, 0));
+  // PODIUM LOOK: limbs are lathed with a real profile (shoulder, biceps, elbow; forearm bulge, wrist; thigh, knee;
+  // calf, ankle) and a baggy race-suit thickness, instead of even capsules; gloved hands have a palm, a finger block
+  // and a thumb; boots have a heel and a rounded toe. Same joints, so every pose and animation is unchanged.
+  const limb = (r0, r1, r2, len) => G(lathe([[0.001, r0 * 0.75], [r0 * 0.72, r0 * 0.55], [r0, 0.0], [r1, -len * 0.38], [(r1 + r2) / 2, -len * 0.75], [r2, -len],
+    [r2 * 0.78, -len - r2 * 0.45], [0.001, -len - r2 * 0.75]], q.cap[1] + 4));
   const geo = {
-    upper: cap(0.052, L_UP - 0.02), lower: cap(0.045, L_LO - 0.03), thigh: cap(0.078, L_TH - 0.04), shin: cap(0.06, L_SH - 0.04),
-    hand: G(new THREE.SphereGeometry(0.052, q.sph[0], q.sph[1]).scale(0.9, 1.05, 1)),
+    upper: limb(0.064, 0.058, 0.046, L_UP), lower: limb(0.05, 0.052, 0.037, L_LO - 0.015), thigh: limb(0.094, 0.086, 0.064, L_TH), shin: limb(0.066, 0.062, 0.046, L_SH - 0.02),
+    delt: G(new THREE.SphereGeometry(0.07, q.sph[0], q.sph[1]).scale(1.1, 0.9, 1)),
+    hand: G(new THREE.SphereGeometry(0.042, q.sph[0], q.sph[1]).scale(0.62, 1.05, 1.08).translate(0, -0.03, 0)),          // palm + back of the glove
+    fingers: G(new THREE.CapsuleGeometry(0.028, 0.045, q.cap[0], q.cap[1]).scale(0.6, 1, 1.35).translate(0, -0.085, 0.004)),   // the four fingers together
+    thumb: G(new THREE.CapsuleGeometry(0.014, 0.04, q.cap[0], q.cap[1]).rotateX(-0.6).translate(0, -0.045, 0.042)),
+    cuff: G(new THREE.CylinderGeometry(0.044, 0.04, 0.045, q.cap[1] + 2).translate(0, 0.005, 0)),
     torso: G(new THREE.CapsuleGeometry(0.15, 0.27, q.cap[0], q.cap[1] + 2).scale(1.32, 1, 0.78).translate(0, 0.3, 0)),
     pelvis: G(new THREE.SphereGeometry(0.15, q.sph[0] + 2, q.sph[1]).scale(1.17, 0.78, 0.86)),
     collar: G(new THREE.CylinderGeometry(0.07, 0.085, 0.06, q.cap[1] + 2).translate(0, 0.585, 0)),
     neck: G(new THREE.CylinderGeometry(0.048, 0.055, 0.1, q.sph[0]).translate(0, 0.04, 0)),
     belt: G(new THREE.CylinderGeometry(0.165, 0.17, 0.05, q.cap[1] + 4).scale(1.18, 1, 0.82).translate(0, 0.07, 0)),
     stripe: G(new THREE.BoxGeometry(0.05, 0.42, 0.02).translate(0, 0.3, 0.125)),
-    foot: G(new THREE.BoxGeometry(0.1, 0.075, 0.25).translate(0, -0.035, 0.06)),
+    foot: G(new THREE.CapsuleGeometry(0.045, 0.15, q.cap[0], q.cap[1]).rotateX(Math.PI / 2).scale(1.1, 0.85, 1).translate(0, -0.035, 0.065)),
+    sole: G(new THREE.BoxGeometry(0.094, 0.018, 0.26).translate(0, -0.074, 0.065)),
     head: G(new THREE.SphereGeometry(HEAD_R, q.hs[0], q.hs[1])),
     face: G(new THREE.SphereGeometry(HEAD_R * 1.006, q.hs[0], q.hs[1], Math.PI / 2 - 1.0, 2.0, 0.5, 1.75)),
     hair: G(new THREE.SphereGeometry(HEAD_R * 1.07, q.hs[0], Math.max(6, q.hs[1] >> 1), 0, Math.PI * 2, 0, 1.5)),
@@ -353,6 +363,7 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
       hd.position.set(s * 0.1, 0.26, 0); hd.rotation.z = s > 0 ? -Math.PI / 2 : Math.PI / 2; trophy.add(hd);
     }
     trophy.traverse((m) => { if (m.isMesh) m.castShadow = q.shadow; });
+    trophy.scale.setScalar(0.72);   // a hand-held cup, not a bucket (it dwarfed the driver's head)
   }
 
   const figures = drivers.map((dv, k) => {
@@ -398,9 +409,12 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
     const arm = (s) => {
       const up = new THREE.Group(); up.position.set(s * SH_X, SH_Y, 0); spine.add(up);
       mesh(geo.upper, suit, up);
+      if (lvl !== 'low') mesh(geo.delt, suit, spine, s * (SH_X - 0.005), SH_Y + 0.01, 0);   // shoulder cap: no pinched joint
       const lo = new THREE.Group(); lo.position.y = -L_UP; up.add(lo);
       mesh(geo.lower, suit, lo);
       const hand = mesh(geo.hand, gloveM, lo, 0, -L_LO, 0);
+      if (lvl !== 'low') { mesh(geo.fingers, gloveM, hand); mesh(geo.cuff, acc, hand, 0, 0.02, 0); }
+      mesh(geo.thumb, gloveM, hand).position.x = s * 0.012;
       return { up, lo, hand, S: new THREE.Vector3(s * SH_X, SH_Y, 0), H: new THREE.Vector3(), out: new THREE.Vector3() };
     };
     const leg = (s) => {
@@ -409,7 +423,7 @@ export function createCelebration(parent, drivers, { calm = false } = {}) {
       const lo = new THREE.Group(); lo.position.y = -L_TH; up.add(lo);
       mesh(geo.shin, suit, lo);
       const foot = new THREE.Group(); foot.position.y = -L_SH; lo.add(foot);
-      mesh(geo.foot, bootM, foot);
+      mesh(geo.foot, bootM, foot); if (lvl !== 'low') mesh(geo.sole, gloveM, foot);
       return { up, lo, foot, S: new THREE.Vector3(s * HIP_X, HIP_Y, 0), H: new THREE.Vector3(), out: new THREE.Vector3() };
     };
     const arms = [arm(1), arm(-1)], legs = [leg(1), leg(-1)];
