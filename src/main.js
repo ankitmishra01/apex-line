@@ -21,7 +21,7 @@ import { gridSlot } from './grid.js';
 import { vehicleLod, lodStats } from './lod.js';
 import { CIRCUITS, circuitGroup } from './circuits.js';
 import { THEMES } from './themes.js';
-import { TIME_PRESET } from './sky.js';
+import { TIME_PRESET, SUN_CASCADE } from './sky.js';
 import { Effects } from './effects.js';
 import { readInput, takePressed, gamepadActive } from './input.js';
 import { setPartLostHook, PART_NAMES as MESH_PARTS } from './carMesh.js';   // FEEL: mesh parts fly off as debris
@@ -84,7 +84,8 @@ function applyQuality() {
   post.setLevel(d.post);
   if (world?.sun) {
     const sh = world.sun.shadow;
-    if (sh.mapSize.x !== d.shadow) { sh.mapSize.set(d.shadow, d.shadow); sh.map?.dispose(); sh.map = null; }
+    const size = world.sun.isSunLight ? SUN_CASCADE : d.shadow;   // SunLight (High): per cascade
+    if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
   }
   world?.userData?.crowd?.setDetail?.(quality().level);   // AUTO QUALITY: the alien crowd follows the level live
 }

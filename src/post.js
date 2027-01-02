@@ -1,11 +1,12 @@
 // Post-processing in core three.js only: the scene renders into a linear HDR target, then
 //   bright pass -> blurred mip chain (bloom) -> composite (bloom, speed blur, colour grade, vignette,
-//   ACES tone mapping, sRGB) -> FXAA to the screen.
+//   ACES tone mapping, sRGB) -> FXAA to the screen (SMAA with ?aa=smaa).
 // Levels: 'low' bypasses everything (plain renderer.render); 'medium' = depth-only ambient occlusion (6 tap
 // pairs, half size) + bloom + grade + FXAA; 'high' adds MSAA on the scene target, 10 AO pairs, a 5th bloom
 // level and the speed blur.
 import * as THREE from '../vendor/three.module.js';
 import { SKY_SHARED } from './sky.js';
+import { SMAAPass } from '../vendor/addons/SMAAPass.js';   // three.js r188 addon (MIT), ?aa=smaa
 
 const VERT = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -277,6 +278,7 @@ export class Post {
     this.targets.scene.depthTexture?.dispose();
     this.targets.scene.dispose(); this.targets.ldr.dispose();
     if (this.targets.ao) { this.targets.ao.a.dispose(); this.targets.ao.b.dispose(); }
+    this.targets.smaa?.dispose();
     for (const t of this.targets.bloom) { t.a.dispose(); t.b.dispose(); }
     this.targets = null;
   }
@@ -311,7 +313,14 @@ export class Post {
       const bw = Math.max(1, Math.round(w / 2 ** (k + 1))), bh = Math.max(1, Math.round(h / 2 ** (k + 1)));
       bloom.push({ a: new THREE.WebGLRenderTarget(bw, bh, opt), b: new THREE.WebGLRenderTarget(bw, bh, opt), w: bw, h: bh });
     }
-    this.targets = { w, h, scene, ldr, bloom, ao };
+    // ?aa=smaa: SMAA instead of FXAA for the last pass. It finds real edges (fence wires, catch-fence mesh, thin
+    // wings, kerb stripes) and keeps texture detail sharp where FXAA smears it, but its three full-screen passes cost
+    // ~5 fps at 1280x720 on an M2; with High's cascaded sun shadows that took a race under 60 fps, so it is opt-in.
+    let smaa = null;
+    if (typeof location !== 'undefined' && /[?&]aa=smaa\b/.test(location.search)) {
+      smaa = new SMAAPass(); smaa.setSize(w, h); smaa.renderToScreen = true;
+    }
+    this.targets = { w, h, scene, ldr, bloom, ao, smaa };
   }
 
   _pass(mat, target) {
@@ -364,6 +373,7 @@ export class Post {
     u.uRain.value = this.rain || 0;
     u.uAspect.value.set(T.w / T.h, 1);
     this._pass(this.mComp, T.ldr);
+    if (T.smaa) { T.smaa.render(r, null, T.ldr); return; }
     this.mFxaa.uniforms.tSrc.value = T.ldr.texture;
     this.mFxaa.uniforms.uTexel.value.set(1 / T.w, 1 / T.h);
     this._pass(this.mFxaa, null);

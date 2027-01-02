@@ -4,7 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { locate } from './track.js';
 import { createSky, useSkyEnv, addCloudShadows } from './sky.js';
 import { buildFurniture } from './furniture.js';
-import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows, mowStripes, asphaltDetail } from './materials.js';
+import { waterMaterial, antiTile, windSway, grassDetail, tuneShadows, mowStripes, asphaltDetail, structureDetail } from './materials.js';
 import { createTrackLights, createTunnelLights } from './lights.js';
 import { buildCrowd, setCrowdNight } from './crowd.js';
 import { buildLandmarks } from './landmarks.js';
@@ -273,12 +273,15 @@ function asphaltMaps(street, res) {
   const W = res, Hh = res;
   // colour
   const col = makeCanvas(512, 512), c = col.getContext('2d');
-  noise(c, 512, 512, street ? '#34363a' : '#3a3c40', 60, 56000);
+  // CALM: speck spread 60 -> 34 and the pale stones below at half strength. The fine aggregate comes from the
+  // close-range shader (asphaltDetail); at race distance the surface should read as an even dark grey with
+  // wear and repairs, not salt-and-pepper that shimmers when the camera moves.
+  noise(c, 512, 512, street ? '#34363a' : '#3a3c40', 34, 56000);
   for (const [x, y, w, h] of patches) wrapDraw(512, 512, x, y, 130, (px, py) => {
     c.fillStyle = 'rgba(0,0,0,.055)'; c.fillRect(px, py, w, h);
     c.strokeStyle = 'rgba(12,12,14,.28)'; c.lineWidth = 1; c.strokeRect(px, py, w, h);
   });
-  for (const [x, y, r, t] of stones) if (t < 0.25 / S / S * 0.6) { c.fillStyle = `rgba(255,255,255,${R(0.05, 0.15)})`; c.fillRect(x, y, 1, 1); }
+  for (const [x, y, r, t] of stones) if (t < 0.25 / S / S * 0.6) { c.fillStyle = `rgba(255,255,255,${R(0.025, 0.075)})`; c.fillRect(x, y, 1, 1); }
   c.strokeStyle = 'rgba(18,18,20,.5)'; c.lineWidth = 1.4;
   c.beginPath(); c.moveTo(seamX, 0); for (let y = 0; y <= 512; y += 32) c.lineTo(seamX + Math.sin(y * 0.03) * 1.5, y); c.stroke();
   c.strokeStyle = 'rgba(8,8,10,.6)'; c.lineWidth = 1.6;
@@ -342,7 +345,23 @@ function asphaltMaps(street, res) {
   for (const pts of snakes) wrapDraw(512, 512, pts[0][0], pts[0][1], 200, (px, py) => { r.strokeStyle = 'rgb(70,70,70)'; r.lineWidth = 3.6 * S; snakePath(r, pts, px, py, S); });
   r.fillStyle = 'rgb(170,170,170)'; r.fillRect(0, 0, 9 * S, Hh); r.fillRect(W - 9 * S, 0, 9 * S, Hh);
   for (const [x, y, rr] of chips) { r.fillStyle = 'rgb(225,225,225)'; r.beginPath(); r.arc(x * S, y * S, rr * S, 0, 6.283); r.fill(); }
-  return { map: texOf(col, true), normal: texOf(normalFromHeight(hc, 2.2), false), rough: texOf(rc, false) };
+  const out = { map: texOf(col, true), normal: texOf(normalFromHeight(hc, 2.2), false), rough: texOf(rc, false) };
+  for (const t of Object.values(out)) t.anisotropy = 16;   // the road is seen at grazing angles; capped by the GPU
+  return out;
+}
+
+// BoxGeometry uvs in metres for structureDetail: u runs along each face, v up the vertical faces (offset by the box's
+// height above the ground, so formwork seams line up between stacked boxes) and across the top/bottom faces.
+// Faces in BoxGeometry order: +x, -x (depth x height), +y, -y (width x depth), +z, -z (width x height).
+function metricBoxUV(g, w, h, d, x0 = 0, y0 = 0) {
+  const uv = g.attributes.uv, base = y0 - h / 2;
+  for (let k = 0; k < uv.count; k++) {
+    const f = k >> 2, u = uv.getX(k), v = uv.getY(k);
+    if (f < 2) uv.setXY(k, u * d, v * h + base);
+    else if (f < 4) uv.setXY(k, u * w + x0, v * d);
+    else uv.setXY(k, u * w + x0 - w / 2, v * h + base);
+  }
+  return g;
 }
 
 // opts.teamColors: the field's livery colours (crowd shirts and flags); opts.teamAccents: their accent colours.
@@ -1076,9 +1095,11 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   scene.add(gantry);
 
   // Grandstands: along the start straight and outside the slowest corners, filled with fans
-  const standMat = new THREE.MeshStandardMaterial({ color: 0x9aa0aa, roughness: 0.95 });
+  // Cast concrete (formwork seams, stains, rain streaks, contact shade) and corrugated sheet roofs with a dark
+  // underside: structureDetail in materials.js; the boxes carry uvs in metres (metricBoxUV).
+  const standMat = structureDetail(new THREE.MeshStandardMaterial({ color: 0xa3a39e, roughness: 0.93 }), { lift: 1.3, panel: 5.5, roofY: 9.3 });
   const seatMat = new THREE.MeshStandardMaterial({ color: theme.barrier ? theme.barrier[0] : '#1f4fa3', roughness: 0.8 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: 0.6 });
+  const roofMat = structureDetail(new THREE.MeshStandardMaterial({ color: 0xc4c8cd, roughness: 0.5, metalness: 0.35 }), { sheet: true });
   const fanSpots = [];
   const placedStands = [];
   const idxAt = (s0) => (Math.round((((s0 % T.L) + T.L) % T.L) / T.ds)) % T.n;
@@ -1112,7 +1133,7 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     const yaw = -T.ang[i] + (side > 0 ? 0 : Math.PI);
     stand.rotation.y = yaw;
     stand.updateMatrixWorld(true);
-    const M = stand.matrixWorld, bx = (acc, w, h, d, x, y, z) => acc.add(new THREE.BoxGeometry(w, h, d).translate(x, y, z), M);
+    const M = stand.matrixWorld, bx = (acc, w, h, d, x, y, z) => acc.add(metricBoxUV(new THREE.BoxGeometry(w, h, d), w, h, d, x, y).translate(x, y, z), M);
     for (let r = 0; r < 5; r++) {
       bx(standAcc, len, 1.3, 2.4, 0, 0.65 + r * 1.3, r * 2.4);
       bx(seatAcc, len, 0.12, 0.3, 0, 1.36 + r * 1.3, r * 2.4 - 1.05);           // painted step nose
@@ -1122,6 +1143,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
     for (const x of [-len / 2 - 0.15, len / 2 + 0.15]) bx(standAcc, 0.3, 7.2, 12.4, x, 3.6, 4.9);   // side walls
     bx(roofAcc, len + 2, 0.4, 14, 0, 9.5, 4.8);
     bx(seatAcc, len + 2.1, 1.0, 0.2, 0, 9.35, -2.25);                           // fascia
+    // rounded capping along the top of the fascia and a drip edge under it: the roof line reads as a finished
+    // edge instead of a cut slab (same material, no extra draw call)
+    seatAcc.add(new THREE.CylinderGeometry(0.16, 0.16, len + 2.3, 10, 1).rotateZ(Math.PI / 2).translate(0, 9.86, -2.25), M);
+    bx(standAcc, len + 2, 0.16, 0.5, 0, 8.78, -1.95);
     const posts = Math.max(2, Math.round(len / 11) + 1);
     for (let p = 0; p < posts; p++) bx(roofAcc, 0.35, 9.3, 0.35, -len / 2 + p * len / (posts - 1), 4.65, 10.7);
     placedStands.push({ i, side, len });
@@ -1185,9 +1210,10 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
 
   // Pit lane and garages beside the start straight, on whichever side is free of grandstands.
   const bodyAcc = new Acc();               // light-grey painted structures (garages, roof, tower column)
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xd3d7de, roughness: 0.75 });
+  // painted cladding: panel joints every 3 m, faint streaks, dark soffits and contact shade (structureDetail)
+  const bodyMat = structureDetail(new THREE.MeshStandardMaterial({ color: 0xd3d7de, roughness: 0.75 }), { lift: 3, panel: 3, stains: 0.5 });
   const yawQ = (ang) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -ang);
-  const boxAt = (acc, w, h, d, x, y, z, ang) => acc.add(new THREE.BoxGeometry(w, h, d), new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), yawQ(ang), new THREE.Vector3(1, 1, 1)));
+  const boxAt = (acc, w, h, d, x, y, z, ang) => acc.add(metricBoxUV(new THREE.BoxGeometry(w, h, d), w, h, d, 0, y), new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), yawQ(ang), new THREE.Vector3(1, 1, 1)));
   const PL = 110, PIT_IN = WALL + 0.25, PIT_FRONT = WALL + 9.2, PIT_D = 12;
   let pit = null;
   for (const [o, sc] of [[-1, 25], [1, 25], [-1, 115], [1, 115], [-1, -140], [1, -140]]) {

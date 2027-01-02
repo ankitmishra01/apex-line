@@ -219,6 +219,12 @@ export function windSway(material, { amp = 0.25, ref = 4, base = 0, freq = 1.1, 
 export function tuneShadows(sun) {
   if (!sun?.shadow) return;
   const sh = sun.shadow, cam = sh.camera;
+  if (sun.isSunLight) {
+    // cascades: each one's depth range runs from the caster ceiling to the far corner (a few hundred metres),
+    // so the same depth bias would push shadows further off their casters; the normal offset does most of it.
+    sh.bias = -0.00004; sh.normalBias = 0.03;
+    return;
+  }
   cam.near = 60; cam.far = 340; cam.updateProjectionMatrix();
   sh.bias = -0.00015;
   sh.normalBias = lvl() === 'high' ? 0.025 : 0.035;
@@ -340,7 +346,7 @@ export function asphaltDetail(material, { scale = 1.1, amount = 1, bump = 1 } = 
         vec2 aggUV = vAggW.xz / ${scale.toFixed(2)};
         vec4 aggA = texture2D(tAgg, aggUV), aggB = texture2D(tAgg, mat2(0.8, 0.6, -0.6, 0.8) * aggUV * 0.43 + 0.31);
         float aggAlb = mix(aggA.r, aggB.r, 0.35), aggH = mix(aggA.g, aggB.g, 0.3);
-        diffuseColor.rgb *= 1.0 + (aggAlb - 0.46) * ${(1.5 * amount).toFixed(2)} * (0.35 + 0.65 * aggFade);
+        diffuseColor.rgb *= 1.0 + (aggAlb - 0.46) * ${(0.9 * amount).toFixed(2)} * (0.2 + 0.8 * aggFade);   // CALM: was 1.5, 35% floor
         vec4 aggM = texture2D(tAggMacro, vAggW.xz / 46.0);
         float aggDamp = smoothstep(0.42, 0.62, aggM.r + (aggM.g - 0.5) * 0.5) * uAggWet;
         diffuseColor.rgb *= 1.0 - 0.28 * aggDamp;`)
@@ -360,6 +366,61 @@ export function asphaltDetail(material, { scale = 1.1, amount = 1, bump = 1 } = 
   };
   const prevKey = material.customProgramCacheKey?.bind(material);
   material.customProgramCacheKey = () => (prevKey ? prevKey() : '') + `|agg${scale}-${amount}-${bump}`;
+  material.needsUpdate = true;
+  return material;
+}
+
+// ---------- concrete and sheet metal for built structures (grandstands, pit buildings) ----------
+// The geometry's uvs must be in metres (see metricBoxUV in world.js): u along the face, v up it (or across a
+// top face). In the shader: broad stains and a cooler/warmer tone at two scales, formwork seams (horizontal
+// every `lift` m, vertical joints every `panel` m, drawn with fwidth so they never alias and fade out far away),
+// rain streaks running down vertical faces, dark undersides, contact darkening at the ground (groundY) and
+// under a roof (roofY). sheet: corrugated roof sheets instead (ribs every 0.9 m along u, dark underside).
+// Medium/High; Low keeps the flat colour plus the dark undersides and ground contact (vertex-free, same shader
+// cost as a plain Standard material).
+export function structureDetail(material, { sheet = false, lift = 1.2, panel = 4, groundY = 0, roofY = null, stains = 1 } = {}) {
+  const hi = lvl() !== 'low', macro = macroNoise();
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (sh, r) => {
+    prev?.call(material, sh, r);
+    sh.uniforms.tStMacro = { value: macro };
+    sh.vertexShader = 'varying vec3 vStW, vStN; varying vec2 vStU;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vStW = (modelMatrix * vec4(transformed, 1.0)).xyz; vStN = normalize(mat3(modelMatrix) * objectNormal); vStU = uv;`);
+    const detail = !hi ? '' : sheet ? `
+        { float rib = abs(fract(vStU.x / 0.9) - 0.5) * 2.0;                    // 0 at a rib crest, 1 in the valley
+          float fw = fwidth(vStU.x / 0.9) * 2.0, ribK = 1.0 - smoothstep(0.0, 0.9, fw);
+          stTone *= 1.0 - 0.10 * smoothstep(0.55, 0.95, rib) * ribK * step(0.5, abs(n.y));
+          stTone *= 1.0 + (texture2D(tStMacro, vStW.xz / 7.0).g - 0.5) * 0.18; }` : `
+        { float fw = max(fwidth(vStU.x), fwidth(vStU.y));
+          float fade = 1.0 - smoothstep(0.03, 0.12, fw);                      // seams go before they can shimmer
+          float vert = 1.0 - step(0.5, abs(n.y));
+          float dh = abs(fract(vStU.y / ${lift.toFixed(2)} + 0.5) - 0.5) * ${lift.toFixed(2)};
+          float dv = abs(fract(vStU.x / ${panel.toFixed(2)} + 0.5) - 0.5) * ${panel.toFixed(2)};
+          float seam = max(1.0 - smoothstep(0.0, 0.025 + fw, dh), 1.0 - smoothstep(0.0, 0.03 + fw, dv));
+          stTone *= 1.0 - 0.22 * seam * fade * vert;
+          // rain streaks: thin dark runs down the vertical faces, stronger under the top of each lift
+          float st = texture2D(tStMacro, vec2(vStU.x / 2.2, vStW.y / 40.0) + 0.17).g;
+          float under = smoothstep(0.4, 1.0, fract(vStU.y / ${lift.toFixed(2)}));   // just below each lift's top edge
+          stTone *= 1.0 - ${(0.16 * stains).toFixed(3)} * vert * smoothstep(0.52, 0.72, st) * (0.6 + 0.4 * under);
+          // top faces: foot-worn and a shade lighter where the sun bleaches them
+          stTone *= 1.0 + 0.06 * step(0.5, n.y);
+        }`;
+    sh.fragmentShader = 'varying vec3 vStW, vStN; varying vec2 vStU;\nuniform sampler2D tStMacro;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          vec3 n = normalize(vStN);
+          float stTone = 1.0;
+          ${hi ? `vec2 mp = abs(n.y) > 0.5 ? vStW.xz : vec2(vStW.x + vStW.z, vStW.y);
+          stTone *= 1.0 + (texture2D(tStMacro, mp / 23.0).r - 0.5) * ${(0.34 * stains).toFixed(3)} + (texture2D(tStMacro, mp / 5.0 + 0.41).g - 0.5) * 0.14;` : ''}
+          ${detail}
+          stTone *= mix(1.0, ${sheet ? '0.32' : '0.5'}, smoothstep(-0.4, -0.8, n.y));                // undersides: out of the sky light
+          stTone *= mix(mix(0.62, 1.0, smoothstep(0.0, 1.4, vStW.y - (${groundY.toFixed(2)}))), 1.0, step(0.5, abs(n.y)));   // walls meeting the ground
+          ${roofY != null ? `stTone *= mix(1.0, 0.72, smoothstep(${(roofY - 2.2).toFixed(2)}, ${roofY.toFixed(2)}, vStW.y) * (1.0 - step(0.5, abs(n.y))));` : ''}
+          diffuseColor.rgb *= stTone;
+        }`);
+  };
+  const prevKey = material.customProgramCacheKey?.bind(material);
+  material.customProgramCacheKey = () => (prevKey ? prevKey() : '') + `|struct${hi}${sheet}${lift}${panel}${groundY}${roofY}${stains}`;
   material.needsUpdate = true;
   return material;
 }

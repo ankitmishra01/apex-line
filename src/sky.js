@@ -11,6 +11,8 @@
 // bases, silver linings against the sun).
 import * as THREE from '../vendor/three.module.js';
 import { quality } from './quality.js';
+import { SunLight } from '../vendor/addons/SunLight.js';   // three.js r188 addon (MIT): sun with two shadow cascades
+export const SUN_CASCADE = 2048, SUN_FAR = 160;            // High: texels per cascade, shadow distance (m); 280 m only added far-cascade draw calls
 
 const C = (h) => new THREE.Color(h);
 
@@ -644,7 +646,11 @@ export function createSky(scene, theme) {
   }
 
   const hemi = new THREE.HemisphereLight(0xdaeeff, 0x4a6b2f, 1.1);
-  const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+  // High: SunLight (three.js r188) with two cascaded shadow maps fitted to the view each frame, so the car gets
+  // a sharp shadow in the near cascade and grandstands, gantries and trees still cast out to SUN_FAR metres in the
+  // far one. Medium and Low keep one DirectionalLight whose box follows the car (cheaper, one shadow pass).
+  const cascades = lvl === 'high' && !/[?&]sun=single\b/.test(globalThis.location?.search || '');   // ?sun=single: High with one shadow box (A/B)
+  const sun = cascades ? new SunLight(0xfff1d6, 2.4) : new THREE.DirectionalLight(0xfff1d6, 2.4);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 600;
@@ -657,7 +663,15 @@ export function createSky(scene, theme) {
   // penumbra: the PCF kernel's radius in shadow-map texels. High's 4096 map over a ~110 m box is ~2.7 cm a
   // texel, so radius 1 gives razor edges; a wider disc reads like the sun's real half-degree penumbra.
   sun.shadow.radius = lvl === 'high' ? 3.2 : lvl === 'medium' ? 1.8 : 1;
-  scene.add(hemi, sun, sun.target);
+  if (cascades) {
+    // per cascade: 2048 texels. The near cascade covers the first ~40 m of view (about 2-3 cm a texel), the far one
+    // the rest out to SUN_FAR. camera.near is the room above the highest caster; camera.far the shadow distance.
+    sun.shadow.mapSize.set(SUN_CASCADE, SUN_CASCADE);
+    sun.shadow.camera.near = 2; sun.shadow.camera.far = SUN_FAR;
+    sun.shadow.radius = 1.6;
+  }
+  scene.add(hemi, sun);
+  if (sun.target) scene.add(sun.target);
   scene.fog = new THREE.Fog(day[1].getHex(), 500, 2600);
   scene.background = new THREE.Color();
   scene.userData.sky = null;      // set below (debug access to the live sky)
@@ -898,8 +912,11 @@ export function createSky(scene, theme) {
     lastFlash = fl;
     const ah = lvl === 'low' || !Number.isFinite(focus.h) ? 0 : half * 0.55;
     const fx = focus.x + Math.cos(focus.h || 0) * ah, fz = focus.z + Math.sin(focus.h || 0) * ah;
-    sun.position.set(fx + state.sunOffset.x, state.sunOffset.y, fz + state.sunOffset.z);
-    sun.target.position.set(fx, 0, fz);
+    if (sun.isSunLight) sun.position.copy(state.sunOffset).normalize();   // SunLight: direction only, cascades follow the camera
+    else {
+      sun.position.set(fx + state.sunOffset.x, state.sunOffset.y, fz + state.sunOffset.z);
+      sun.target.position.set(fx, 0, fz);
+    }
   }
 
   // Build (or refresh) the vehicle environment map from this sky. Cheap to call every frame: it only re-renders

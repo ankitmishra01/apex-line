@@ -81,7 +81,7 @@ The Node suites need no browser. On top of them:
 
 - **Browser tests.** `tests/browser.mjs` boots the real game in headless Chrome, drives, steers and races to the results screen (cars still out show as running, and the table turns final once every car is home or 45 s after you finish), and fails on any page error. `tests/audio-browser.mjs` renders the engines offline and checks pitch, shift dips and Doppler, that the output is exactly silent when muted, and that no audio exists before M is pressed.
 - **Screenshot review.** Headless Chrome captures every circuit, and the shots are reviewed after each visual change.
-- **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when a 2-second average frame takes over 22 ms, and steps back up after 10 seconds at a steady 60 fps (never to a tier that already had to step down that session, so it settles instead of see-sawing; a single load hitch does not count). Phones start on Low and never step up (heat and battery). On space circuits the alien crowd follows the tier live (simpler shapes and fewer fans), so a step down on Meridian Station cuts the crowd from about 1.36M to 0.12M triangles without reloading. Space scenery (habitat modules, solar wings, gantries, masts, tunnel rings) is merged once built, per material and per 400 m cell, so Meridian Station draws about 300 objects on Low instead of 570 while off-screen cells are still culled. On Low, only the 4 vehicles nearest the camera cast shadows.
+- **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when a 2-second average frame takes over 22 ms, and steps back up after 10 seconds at a steady 60 fps (never to a tier that already had to step down that session, so it settles instead of see-sawing; a single load hitch does not count). Phones start on Low and never step up (heat and battery). On space circuits the alien crowd follows the tier live (simpler shapes and fewer fans), so a step down on Meridian Station cuts the crowd from about 1.36M to 0.12M triangles without reloading. Space scenery (habitat modules, solar wings, gantries, masts, tunnel rings) is merged once built, per material and per 400 m cell, so Meridian Station draws about 300 objects on Low instead of 570 while off-screen cells are still culled. On Low, only the 3 vehicles nearest the camera cast shadows; on Medium and High a vehicle more than 80 m from the camera casts none while racing (its shadow would be a few pixels in the far shadow cascade, and each one cost about 20 extra draw calls), and its small parts stop casting beyond 45 m.
 - **Repeatable images.** The pictures above are made by [`tools/capture.mjs`](tools/capture.mjs), which drives the game's clock frame by frame in headless Chrome.
 
 **Size at release 2:** 44 JavaScript modules in `src/` (22,997 lines), 24 test files (4,662 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step.
@@ -371,7 +371,16 @@ The **Graphics** menu setting (or `?quality=low|medium|high`) scales the detail.
 
 After dark, the floodlights light pools of track (on every setting), cars and bikes light the road ahead and glow red behind, and on a wet track the lights leave long streaks on the asphalt (Medium/High). On Medium the nearest floodlight tower also casts real shadows, on High the nearest two. Tunnels (Porto Lefko) light a warm pool of road under each strip lamp, day and night.
 
-On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car. High also gets a tighter shadow box for sharper shadows, MSAA, more AO samples and the speed blur.
+On every setting, water shows animated ripples and reflects the live sky (Fresnel, sun glint), and shadows stay attached to the car.
+
+**High** adds:
+
+- **Cascaded sun shadows.** The sun is a `SunLight` (a three.js r188 addon) with two shadow maps of 2,048 texels that are fitted to the view every frame: a sharp near one for the cars and kerbs, and a far one so grandstands, gantries, pit buildings and trees still cast shadows out to 160 m (further out only added shadow draw calls for shadows too small to see). Cars more than 80 m away skip the shadow pass while racing (see Performance budgets). Medium and Low keep one shadow box that follows your car.
+- MSAA, more AO samples and the speed blur.
+
+**Built structures** on every setting: grandstands are cast concrete with formwork seams, panel joints, broad stains and rain streaks running down the walls, dark undersides and shade where the walls meet the ground and under the roof. Roofs are corrugated sheet metal with a rounded capping along the fascia and a drip edge, and the pit buildings have painted cladding panels. Low keeps only the dark undersides and ground shade.
+
+**Asphalt** reads as an even dark grey at race distance (the aggregate contrast is about 40% lower than before), with the fine stones only close to the camera, a darker rubbered racing line, tyre marbles off line in corners and braking marks before the slow corners. The road maps are filtered at 16x anisotropy so they don't shimmer at grazing angles.
 
 ## URL options
 
@@ -382,7 +391,7 @@ Add these to the address, for example `?circuit=cerro-viento&vehicle=truck&weath
 - `?time=circuit|day|sunset|night`, `?weather=dry|wet|changeable`, `?seed=N` (fixed weather)
 - `?quality=low|medium|high`, `?cam=cockpit`
 - `?shake=0|calm|1` (camera shake off / reduced / full), `?slowmo=0` (no hit-stop or slow motion), `?rumble=0`
-- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster; at most 8), `?debug` (a live state line for tests; never shown without it), `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`
+- Testing: `?autostart` (skip the menu), `?auto` (the computer drives your car), `?ts=4` (time runs four times faster; at most 8), `?debug` (a live state line for tests; never shown without it), `?ghostauto` (lets `?auto` laps save a ghost), `?tone=aces`, `?aodebug`, `?aa=smaa` (SMAA, a three.js r188 addon, instead of FXAA as the last pass: it finds real edges, so fence wires and thin wings stay clean while the asphalt keeps its detail, but costs about 5 fps, so it is off by default), `?sun=single` (High with one shadow box instead of the cascades, for comparisons)
 - Test hooks: `__apex.watchReplay()`, `__apex.replaySeek(0..1)`, `__apex.replayShot('trackside'|'heli'|'onboard'|'chase')`, `__apex.exitReplay()`, `__apex.audioProbe()`, `__apex.pits`, `__apex.box(plan)`, `__apex.pitCar(k, plan)`, `__apex.setDamage(k, d, wing)`, `__apex.pitPoint(rel, m)`, `__apex.view(pos, at, fov)` (free camera)
 
 ## Run it yourself
@@ -421,7 +430,7 @@ node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone ra
 node tests/damage.mjs       # damage: lap-time bands per state (car, bike, truck), same physics for player and AI, overtaking a damaged car, smoke budget, booth, determinism
 node tests/pits.mjs         # pit stops: right garage, service times, repairs, total loss, laps through the line, limiter, AI, queue, unsafe release, hooks, every circuit
 node tests/assist.mjs      # driving aids: levels, line colour, brake points per vehicle, overtake cue, same AI lap times on/off, clear()
-node tests/graphics.mjs    # graphics: canvas textures written in sRGB (no dark-green verge), no NaN in the sky shaders
+node tests/graphics.mjs    # graphics wiring: SunLight cascades on High only, vendored addons (notice, imports), concrete/sheet structures in metre uvs, asphalt anisotropy, SMAA only with ?aa=smaa, canvas textures written in sRGB (no dark-green verge), no NaN in the sky shaders
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every circuit, Earth and space, vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M
@@ -468,8 +477,9 @@ node tools/readme-circuits.mjs                                # refresh the circ
 | `src/lights.js` | After dark: floodlight light pools on the track, real spot lights with shadows for the nearest towers (Medium 1, High 2), headlight cones and tail-light glows on every vehicle (`setLightProfile(kind, …)` for new vehicle kinds), light streaks on a wet track |
 | `src/skids.js` | Skid marks: one ring-buffer mesh, faded in the shader, with soft edges and tread grooves |
 | `src/people.js` | Marshals in hi-vis overalls with flags and radios, photographers with long lenses on monopods, a pit crew per team in front of its garage (wheel guns, tyre carriers, crew chief) and the starter |
-| `src/post.js` | Post-processing in core three.js: HDR scene target, depth-only ambient occlusion (contact shading under cars, at wall feet), bloom, sun glare, AgX tone curve, per-region colour grade, vignette, speed blur, FXAA |
-| `src/materials.js` | Scenery surfaces: animated water that reflects the live sky, anti-tiling ground with grass normal detail, wind sway for trees, shadow tuning |
+| `src/post.js` | Post-processing in core three.js: HDR scene target, depth-only ambient occlusion (contact shading under cars, at wall feet), bloom, sun glare, AgX tone curve, per-region colour grade, vignette, speed blur, FXAA (SMAA with `?aa=smaa`) |
+| `src/materials.js` | Scenery surfaces: animated water that reflects the live sky, anti-tiling ground with grass normal detail, wind sway for trees, asphalt aggregate close up, `structureDetail` (cast concrete and sheet-metal roofs for grandstands and pit buildings), shadow tuning (including the High cascades) |
+| `vendor/addons/` | three.js r188 addons, copied unchanged except for their import paths: `SunLight.js` + `SunLightShadow.js` (cascaded sun shadows on High), `SMAAPass.js` + `SMAAShader.js` + `Pass.js` (SMAA with `?aa=smaa`) |
 | `src/ghost.js` | Ghost car: 20 Hz lap recorder, compact encoding (quantised, delta-coded varints, base64), localStorage with a size budget, playback and live delta, see-through mesh |
 | `src/championship.js` | Championship: season order, points tables for any grid size, standings with count-back, save and load |
 | `src/quality.js` | Graphics setting (Auto / Low / Medium / High): pixel ratio, shadow size, post passes, scenery density; Auto starts phones on Low |
@@ -491,4 +501,4 @@ node tools/readme-circuits.mjs                                # refresh the circ
 
 ## Licence
 
-MIT. three.js is vendored in `vendor/` under its own MIT licence (`vendor/three-LICENSE`). The cars, bikes, trucks, circuits, drivers, teams, commentators, items and names are original. It isn't affiliated with any racing series or game.
+MIT. three.js is vendored in `vendor/` under its own MIT licence (`vendor/three-LICENSE`), and so are five of its r188 addons in `vendor/addons/` (SunLight, SunLightShadow, SMAAPass, SMAAShader, Pass; each file says where it came from). The cars, bikes, trucks, circuits, drivers, teams, commentators, items and names are original. It isn't affiliated with any racing series or game.

@@ -406,6 +406,10 @@ console.log('\n== Mesh (scene graph only, no renderer) and particles');
     m.userData.body.traverse((o) => { if (o.isMesh && !o.visible && o.geometry.boundingSphere.radius > 1) bodyHidden = true; }); }
   console.log(`  LOD on Low, 12 trucks: ${st.shadows} cast shadows, ${st.far} far, ${st.hidden} small parts hidden`);
   check(st.shadows === LOD.NEAR_SHADOWS && st.far > 0 && !bodyHidden, `LOD handles truck meshes (${LOD.NEAR_SHADOWS} shadow casters, far trucks keep body and wheels)`);   // PERF: NEAR_SHADOWS is 3
+  // High/Medium while racing: every part drawn; trucks beyond SHADOW_D cast no shadow (the far cascade cannot show it)
+  vehicleLod(ms, cam, 'high');
+  const sh = lodStats(ms), nearN = ms.filter((m) => Math.hypot(m.position.x + 5, m.position.z) < LOD.SHADOW_D).length;
+  check(sh.hidden === 0 && sh.far === 0 && sh.shadows === nearN && nearN > 0 && nearN < 12, `High: all parts drawn, the ${nearN} trucks within ${LOD.SHADOW_D} m cast shadows`);
   vehicleLod(ms, cam, 'full');
   check(lodStats(ms).hidden === 0 && lodStats(ms).shadows === 12, 'full detail restores every truck part and shadow');
 }
