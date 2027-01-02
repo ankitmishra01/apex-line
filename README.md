@@ -43,6 +43,10 @@ Ankit Mishra built Apex Line with [Claude Code](https://claude.com/claude-code),
 | Superbikes at Cape Point | Arcade mode at Marina Quay |
 | ![Cockpit view at Palm Reef](docs/shots/cockpit-palm-reef.jpg) | ![Grandstand crowd at Lakeside Park](docs/shots/crowd-lakeside-park.jpg) |
 | Cockpit view at Palm Reef | The grandstand at Lakeside Park |
+| ![Pit crew changing wheels during a pit stop at Lakeside Park](docs/shots/pit-crew-lakeside-park.jpg) | ![Arcade mode with Launch Boost and Overdrive active at Marina Quay](docs/shots/arcade-boost-marina-quay.jpg) |
+| Pit crew at work, Lakeside Park | Launch Boost and Overdrive in Arcade mode, Marina Quay |
+| ![Three cars in different team liveries and helmets on the grid at Palm Reef](docs/shots/liveries-palm-reef.jpg) | ![Alien crowd of glowing floaters in the stands at Prism Grove](docs/shots/aliens-prism-grove.jpg) |
+| Team liveries and helmets on the grid, Palm Reef | Alien crowd in the stands, Prism Grove |
 
 ## How it was built
 
