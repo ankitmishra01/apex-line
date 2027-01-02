@@ -235,7 +235,10 @@ export function createSky(scene, theme) {
         col = mix(col, horizon * 0.85, smoothstep(0.0, -0.15, h));
         // ---- sunset: warm glow on the sun's side, Belt of Venus and Earth shadow opposite ----
         vec2 hd = normalize(dir.xz + vec2(1e-5)), sh2 = normalize(sd.xz + vec2(1e-5));
-        float az = dot(hd, sh2);
+        // clamped: straight above (or below) the sun's bearing the dot rounds to just past 1, and pow() of the
+        // then-negative 0.5 - 0.5 * az is undefined (NaN on Metal): a dotted column of black and blown-out specks
+        // above the sun that bloom smeared into blobs (QA #29)
+        float az = clamp(dot(hd, sh2), -1.0, 1.0);
         if (dusk > 0.001) {
           float towards = pow(0.5 + 0.5 * az, 2.5), away = pow(0.5 - 0.5 * az, 1.5);
           float k = dusk * (1.0 - 0.85 * overcast);
@@ -255,7 +258,7 @@ export function createSky(scene, theme) {
         }
         // afterglow: once the sun is down, a last band of orange and rose low over where it set
         if (afterglow > 0.0) {
-          float ta = dot(hd, normalize(setSun.xz + vec2(1e-5)));
+          float ta = clamp(dot(hd, normalize(setSun.xz + vec2(1e-5))), -1.0, 1.0);
           float ag = pow(0.5 + 0.5 * ta, 4.0) * exp(-hp * 11.0) * smoothstep(-0.03, 0.01, h);
           col += (duskCol * 0.55 + vec3(0.12, 0.03, 0.05)) * ag * afterglow * 0.8;
         }
