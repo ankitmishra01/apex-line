@@ -28,7 +28,9 @@ const mat = (color, rough = 0.45, metal = 0.25, extra = {}) =>
 // Clear-coated paint (and carbon): a glossy lacquer over a mostly dielectric base (metalness 0.06: more made
 // the sky wash the livery out to pastel), picking up the sky environment.
 // Registered with useSkyEnv so it reflects the sky's environment map (main never sets scene.environment).
-const paint = (color, extra = {}, rough = 0.35, metal = 0.06, env = 0.75) =>
+// env 0.5 (was 0.75): from the chase camera the engine cover and sidepods are seen near grazing, where the
+// lacquer mirrors the bright sky over the whole surface and saturated paint read pastel (orange as salmon; QA #31)
+const paint = (color, extra = {}, rough = 0.35, metal = 0.06, env = 0.5) =>
   useSkyEnv(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.08, ...extra }), env);
 const shiny = (m, scale = 1) => useSkyEnv(m, scale);
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
