@@ -129,6 +129,11 @@ function checks(label, r, want) {
   let minGap = Infinity, maxWin = 0;
   for (let k = 1; k < log.length; k++) minGap = Math.min(minGap, log[k].talkT - log[k - 1].talkT);
   for (let k = 0; k < log.length; k++) maxWin = Math.max(maxWin, log.filter((l) => l.talkT >= log[k].talkT && l.talkT < log[k].talkT + 20).length);
+  // after the winner: only the finish, the podium, the results, your lines and the top three (QA #12). Each
+  // logged line says whether it was about the midfield (mid); none of those may be spoken once the winner is home
+  const wIdx = log.findIndex((l) => /^(winner|photo)/.test(l.bank));
+  const after = wIdx < 0 ? [] : log.slice(wIdx + 1).filter((l) => l.mid);
+  check(log.some((l) => l.mid) && after.length === 0, `${label}: after the winner the booth stays on the finish (${after.length} midfield lines${after.length ? ': ' + after.map((l) => l.bank).join(', ') : ''})`);
   check(minGap >= 0.6 && maxWin <= 10, `${label}: rate limit holds (closest gap ${minGap.toFixed(2)} s, busiest 20 s: ${maxWin} lines)`);
   check(log.every((l) => l.speaker === 'lead' || l.speaker === 'colour') && log.some((l) => l.speaker === 'colour'), `${label}: both voices speak (${log.filter((l) => l.speaker === 'colour').length} analyst lines)`);
   const replies = log.map((l, k) => [l, log[k - 1]]).filter(([l]) => l.speaker === 'colour');
@@ -164,6 +169,13 @@ console.log('\n== Arcade on bikes, Dune Lights, 2 laps, 12-bike grid');
 const BIG = DRIVERS;   // the game's own 12-car field
 const r3 = race({ circuitId: 'dune-lights', laps: 2, arcadeOn: true, rainSoon: false, seed: 3, kind: 'bike', grid: BIG });
 checks('bikes dune 12', r3, { pass: true, final: true, podium: true });
+const carWords = r3.log.filter((l) => /\bcars?\b/i.test(l.text));
+check(carWords.length === 0, `bikes: no line calls a bike a car${carWords.length ? ': ' + carWords[0].text : ''}`);
+
+// a race that starts in the rain: the rain is the setting, not news (QA #10)
+console.log('\n== Grand Prix, Lakeside Park, 1 lap, wet from the start');
+const r4 = race({ circuitId: 'lakeside-park', laps: 1, arcadeOn: false, rainSoon: false, seed: 9, weatherMode: 'wet' });
+check(!r4.log.some((l) => l.bank === 'rain'), `wet start: no "here's the rain" call (${r4.log.filter((l) => l.bank === 'rain').length})`);
 
 // lead change across the races (Arcade shuffles the order; one of them must see it)
 const all = [...r1.log, ...r2.log, ...r3.log];
