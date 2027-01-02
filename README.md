@@ -219,7 +219,7 @@ When you cross the line the top three drive onto a podium in the pit lane (or be
 while confetti in their colours comes down, and the results slide in next to it. **Race again** keeps the grid you
 qualified for (qualify again from the menu). **Watch replay** plays the
 whole race back like a TV broadcast: the director cuts between 8 to 12 trackside cameras per circuit (placed on
-the outside of the bends and on the long straights, zooming to keep the car framed), a helicopter shot and an
+the outside of the bends and on the long straights, zooming to keep the car framed), a helicopter shot (a long lens from about 37 m that keeps the car a sixth of the frame tall) and an
 onboard camera. Follow the leader or yourself, play at ½×, 1× or 2×, drag the timeline, skip to the end or
 exit back to the results. Keys: Space play/pause, ← → jump 5 s, End skip to the end, Esc or P exit.
 

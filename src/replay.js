@@ -247,10 +247,16 @@ export class ReplayPlayer {
       look.set(c.x + hx * Math.min(6, c.v * 0.12), 0.9, c.z + hz * Math.min(6, c.v * 0.12));
       smooth = 100;                                                    // fixed camera: no position lag
     } else if (sh.type === 'heli') {
+      // a long lens from ~37 m, so the car fills a sixth of the frame height (it was ~2% from 48 m at 40 deg, and the
+      // slow follow left it trailing 30+ m behind the frame centre). The lead term cancels the follow's steady lag
+      // (v / rate), so the camera glides without losing the car.
       const rx = -hz * sh.side, rz = hx * sh.side;
-      want.set(c.x - hx * 26 + rx * 22, 34, c.z - hz * 26 + rz * 22);
-      look.set(c.x + hx * 14, 0, c.z + hz * 14);
-      fov = 40; smooth = 1.6;
+      smooth = 2.2;
+      const lead = Math.max(0, c.v) / smooth;
+      want.set(c.x - hx * 20 + rx * 16 + hx * lead, 26, c.z - hz * 20 + rz * 16 + hz * lead);
+      const leadL = Math.max(0, c.v) / (smooth * 1.5);   // same for the aim point, which follows at 1.5x the rate
+      look.set(c.x + hx * (5 + leadL), 0.5, c.z + hz * (5 + leadL));
+      fov = 28;
     } else if (sh.type === 'onboard') {
       const ud = meshes[this.target]?.userData;
       if (c.kind === 'bike' && ud?.eyeValid) { want.copy(ud.eye); want.y += 0.25; want.x -= hx * 0.6; want.z -= hz * 0.6; }
