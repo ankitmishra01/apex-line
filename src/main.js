@@ -237,7 +237,9 @@ function makeArcade() {
     } else if (e.type === 'hit') {
       e.target && (e.target.hitsTaken = (e.target.hitsTaken || 0) + 1);
       e.by && (e.by.hits = (e.by.hits || 0) + 1);
-      feed(`${e.by?.name || '?'} <b>${itemOf(e.item)?.icon || ''}</b> ${e.target?.name || ''}`, e.by?.player || e.target?.player);
+      // the feed names the weapon in words (a lone symbol such as the guns' read as a broken character; QA #24)
+      const it = itemOf(e.item);
+      feed(`${e.by?.name || '?'} <b style="color:${it?.color || 'inherit'}">${(it?.name || 'hit').replace(/^(Twin |Pulse |Spike )/, '')}</b> ${e.target?.name || ''}`, e.by?.player || e.target?.player);
       if (e.by?.player) flash(`Hit ${e.target.name}!`, 1.2);
       else if (e.target?.player) flash(`${itemOf(e.item)?.name || 'Hit'} from ${e.by?.name || 'a hazard'}!`, 1.4);
     } else if (e.type === 'blocked') feed(`${e.target?.name || ''} shield blocked ${itemOf(e.item)?.name || ''}`, e.target?.player);
