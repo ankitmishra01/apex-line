@@ -396,6 +396,8 @@ Any static file server works. ES modules don't load from `file://`, so you do ne
 
 ```bash
 node tools/count-checks.mjs  # runs every Node suite below and prints the checks table
+bash tests/run-all.sh       # runs every Node suite and prints pass/fail per file
+node tests/boot.mjs         # boot robustness: unknown ?quality= / saved values fall back to Auto, every storage call guarded, the boot error's settings reset
 node tests/sim.mjs          # physics: impacts, slides, slipstream, spin recovery, 12-car race from the grid
 node tests/circuits.mjs     # every circuit: geometry checks, the 12-slot grid fits, a 12-car race
 node tests/arcade.mjs       # Arcade: items, hits, hazards on two circuits

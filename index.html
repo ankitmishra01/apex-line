@@ -415,6 +415,7 @@
   #boot p { margin: 0; font-size: 13px; color: var(--graphite); }
   #boot.fail .boot-bar i { animation: none; left: 0; width: 100%; background: var(--bad); }
   #boot.fail p { color: var(--chalk); line-height: 1.45; }
+  #boot-reset { display: block; margin: 12px auto 0; font: inherit; font-weight: 600; padding: 8px 16px; border: 0; border-radius: 3px; background: var(--amber); color: #141006; }
 
   /* screens fade in; the HUD eases in at the start */
   .screen:not(.hidden) { animation: screenin .28s ease-out both; }
@@ -768,7 +769,16 @@
     var b = document.getElementById('boot'), m = document.getElementById('boot-msg');
     if (!b || b.classList.contains('gone') || !m) return;
     var gl = /webgl|context/i.test(String(e && (e.message || e.error)));
-    m.textContent = gl ? 'This browser could not start 3D graphics. Try turning on hardware acceleration, or another browser.' : 'Something went wrong while loading. Reload the page to try again.';
+    m.textContent = gl ? 'This browser could not start 3D graphics. Try turning on hardware acceleration, or another browser.' : 'Something went wrong while loading. ';
+    if (!gl && !document.getElementById('boot-reset')) {
+      // a bad saved setting would survive a plain reload: offer to clear the game's settings (not lap records)
+      var r = document.createElement('button'); r.id = 'boot-reset'; r.type = 'button'; r.textContent = 'Reset settings and reload';
+      r.onclick = function () {
+        try { for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (/^apex-line-(quality|circuit|assist|setup|coached|commentary)/.test(k || '')) localStorage.removeItem(k); } } catch (x) {}
+        location.href = location.pathname;
+      };
+      m.appendChild(r);
+    }
     b.classList.add('fail');
   });
 </script>

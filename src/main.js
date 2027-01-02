@@ -131,11 +131,21 @@ const fmt = (t) => {
 };
 const vehicleKind = (v) => (v === 'bike' || v === 'truck' || v === 'stock' ? v : 'car');   // STOCK
 // best lap per circuit and vehicle (cars keep the original keys, so old records still show)
+// Safe storage: browsers that deny storage (Safari "block all cookies", sandboxed iframes) throw on any touch of
+// localStorage, even reading the property. Fall back to memory for the session so the game still runs.
+const store = (() => {
+  const mem = new Map();
+  let ls = null; try { ls = localStorage; ls.getItem('apex-line-probe'); } catch { ls = null; }
+  return {
+    get: (k) => { try { return ls ? ls.getItem(k) : (mem.has(k) ? mem.get(k) : null); } catch { return mem.has(k) ? mem.get(k) : null; } },
+    set: (k, v) => { mem.set(k, String(v)); try { ls?.setItem(k, String(v)); } catch {} },
+  };
+})();
 const recordKey0 = 'apex-line-best-lap';
 let recordBase = recordKey0;
 const recordKeyFor = (kind = vehicleKind(el.vehicleSel?.value)) => (kind === 'car' ? recordBase : `${recordBase}-${kind}`);
 const showRecord = () => {
-  const r = +localStorage.getItem(recordKeyFor());
+  const r = +store.get(recordKeyFor());
   const v = { car: 'in a single-seater', bike: 'on a superbike', truck: 'in a race truck', stock: 'in a stock car' }[vehicleKind(el.vehicleSel?.value)];   // STOCK
   el.recordLine.textContent = r ? `Your best lap here ${v}: ${fmt(r)}` : `No lap record here ${v} yet`;
 };
@@ -367,7 +377,7 @@ function startCountdown() {
   el.hud.classList.remove('hidden'); el.lightsBox.classList.remove('hidden');
   el.msg.textContent = '';
   coachStart();   // UI: first race only
-  recordBefore = +localStorage.getItem(recordKeyFor()) || NaN;   // UI: to flag a new lap record on the results card
+  recordBefore = +store.get(recordKeyFor()) || NaN;   // UI: to flag a new lap record on the results card
   engine.start();
   // commentary hook: new race for the booth
   cmtUI.stop();
@@ -387,8 +397,8 @@ function updateLaps(c) {
       c.lastLap = raceT - c.lapStart;
       c.best = Math.min(c.best, c.lastLap);
       if (c.player) {
-        const key = recordKeyFor(c.kind), r = +localStorage.getItem(key);
-        if (!r || c.lastLap < r) localStorage.setItem(key, c.lastLap);
+        const key = recordKeyFor(c.kind), r = +store.get(key);
+        if (!r || c.lastLap < r) store.set(key, c.lastLap);
       }
     }
     if (c.player) ghostLap(c);   // ghost: save the lap if it is the best, start recording the next
@@ -1546,7 +1556,7 @@ function startQuali() {
   el.menu.classList.add('hidden'); el.results.classList.add('hidden'); el.lightsBox.classList.add('hidden');
   el.hud.classList.remove('hidden'); el.hud.classList.add('quali'); qEl.bar?.classList.remove('hidden');
   flash('Qualifying', 1.6);
-  recordBefore = +localStorage.getItem(recordKeyFor()) || NaN;
+  recordBefore = +store.get(recordKeyFor()) || NaN;
   engine.start(); cmtUI.stop();
 }
 function qualiTick() {

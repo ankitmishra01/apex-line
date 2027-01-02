@@ -19,6 +19,10 @@ export function isPhone() {
 }
 const state = { setting: 'auto', level: isPhone() ? 'low' : 'medium' };
 export function setQuality(setting) {
+  // anything unknown (a typo in ?quality=, an old or corrupted saved value) falls back to Auto instead of
+  // leaving detail() undefined and breaking the boot
+  setting = String(setting || '').toLowerCase();
+  if (setting !== 'auto' && !LEVELS.includes(setting)) setting = 'auto';
   state.setting = setting;
   state.level = setting === 'auto' ? (isPhone() ? 'low' : (state.level || 'medium')) : setting;
   return state.level;
