@@ -81,7 +81,7 @@ The Node suites need no browser. On top of them:
 
 - **Browser tests.** `tests/browser.mjs` boots the real game in headless Chrome, drives, steers and races to the results screen, and fails on any page error. `tests/audio-browser.mjs` renders the engines offline and checks pitch, shift dips and Doppler, that the output is exactly silent when muted, and that no audio exists before M is pressed.
 - **Screenshot review.** Headless Chrome captures every circuit, and the shots are reviewed after each visual change.
-- **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when the average frame takes over 22 ms, and phones start on Low. On Low, only the 4 vehicles nearest the camera cast shadows.
+- **Performance budgets.** Each graphics tier sets the pixel ratio, shadow-map size (1024 / 2048 / 4096), terrain detail, scenery density and post-processing passes. On Auto, the game steps down a tier when a 2-second average frame takes over 22 ms, and steps back up after 10 seconds at a steady 60 fps (never to a tier that already had to step down that session, so it settles instead of see-sawing; a single load hitch does not count). Phones start on Low and never step up (heat and battery). On space circuits the alien crowd follows the tier live (simpler shapes and fewer fans), so a step down on Meridian Station cuts the crowd from about 1.36M to 0.12M triangles without reloading. On Low, only the 4 vehicles nearest the camera cast shadows.
 - **Repeatable images.** The pictures above are made by [`tools/capture.mjs`](tools/capture.mjs), which drives the game's clock frame by frame in headless Chrome.
 
 **Size at release 2:** 44 JavaScript modules in `src/` (22,997 lines), 24 test files (4,662 lines) and one HTML page. three.js is the only dependency, vendored. There is no build step.
@@ -417,7 +417,7 @@ node tests/damage.mjs       # damage: lap-time bands per state (car, bike, truck
 node tests/pits.mjs         # pit stops: right garage, service times, repairs, total loss, laps through the line, limiter, AI, queue, unsafe release, hooks, every circuit
 node tests/assist.mjs      # driving aids: levels, line colour, brake points per vehicle, overtake cue, same AI lap times on/off, clear()
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
-node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every Earth circuit vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
+node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every circuit, Earth and space, vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M
 ```
 

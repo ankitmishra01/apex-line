@@ -17,6 +17,25 @@ for (const ok of [...LEVELS, 'auto', 'High']) {
   check(detail() && (ok.toLowerCase() === 'auto' || quality().level === ok.toLowerCase()), `setQuality('${ok}') is honoured (${quality().level})`);
 }
 
+// Auto: steps down under load, back up after ~10 s of steady 60 fps, never back to a level that failed
+{
+  const { autoTick, autoReset, UP_WINDOWS } = await import('../src/quality.js');
+  const run = (ms, secs) => { let ch = 0; for (let t = 0; t < secs * 1000; t += ms) if (autoTick(ms)) ch++; return ch; };
+  autoReset(); setQuality('auto'); quality().level = 'medium';
+  run(16.7, 2 * UP_WINDOWS + 1);
+  check(quality().level === 'high', `Auto steps up from Medium to High after ${UP_WINDOWS} steady windows (${quality().level})`);
+  run(30, 4.1);
+  check(quality().level === 'medium', `Auto steps down when High runs at 30 fps (${quality().level})`);
+  run(16.7, 60);
+  check(quality().level === 'medium', 'Auto never goes back to a level that failed this session');
+  autoReset(); setQuality('auto'); quality().level = 'medium';
+  autoTick(900); run(16.7, 1.9); run(40, 0.15);
+  check(quality().level === 'medium', 'a single load hitch does not count as a slow window');
+  setQuality('medium'); run(40, 6);
+  check(quality().level === 'medium', 'a fixed setting never changes on its own');
+  autoReset();
+}
+
 // storage: no unguarded localStorage call anywhere in src/ (a throw on a storage-denied browser kills the boot)
 const dir = new URL('../src/', import.meta.url);
 let bare = [];

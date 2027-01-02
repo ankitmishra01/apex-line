@@ -438,16 +438,35 @@ function buildSpecies(scene, name, spots, opts) {
   }
   let tris = 0;
   for (const m of meshes) tris += (m.geometry.attributes.position.count / 3) * m.count;
-  return { meshes, count: N, tris, roster };
+  // AUTO QUALITY: when the level changes mid-session, swap to that level's body/glow shapes (same rig, same
+  // instance data) and thin the crowd by drawing fewer instances. The list was shuffled at build, so a lower count
+  // drops a random spread of fans rather than whole stands. Signs follow their holders.
+  const geos = { [L]: [bodyGeo, glowGeo] };
+  let curL = L;
+  const setDetail = (lv, keep) => {
+    const l2 = { low: 2, medium: 1, high: 0 }[lv] ?? 1;
+    if (l2 !== curL) {
+      if (!geos[l2]) { const s2 = SPECIES[name](l2), b2 = merge(s2.body), g2 = merge(s2.glow); attach(b2, all); attach(g2, all); geos[l2] = [b2, g2]; }
+      body.geometry = geos[l2][0]; glow.geometry = geos[l2][1]; curL = l2;
+    }
+    const n = Math.max(1, Math.round(N * keep));
+    body.count = glow.count = n;
+    if (meshes[2]) meshes[2].count = signers.filter((k) => k < n).length;
+  };
+  const dispose = () => { for (const [b, g] of Object.values(geos)) { b.dispose(); g.dispose(); } };
+  return { meshes, count: N, tris, roster, setDetail, dispose };
 }
 
 // spots: [{x, y, z, yaw}] (crowd.js format, local -z faces the track). species: a key above or 'mixed'.
 // opts.teamColors: the field's colours (sashes, scarves and signs). On the asteroid a small rock goes under every
 // fan at ground level for it to cling to.
 export function buildAliens(scene, spots, species, opts = {}) {
+  // density by level: build with everyone Medium or High would ever draw, so Auto can step up without a rebuild
+  const KEEP = { low: 0.3, medium: 0.7, high: 1 };
   const lvl = quality().level;
-  const keep = lvl === 'low' ? 0.3 : lvl === 'medium' ? 0.7 : 1;
-  spots = spots.filter(() => Math.random() < keep);
+  const keepMax = lvl === 'low' ? KEEP.low : 1;
+  spots = spots.filter(() => Math.random() < keepMax);
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
   const U = { uTime: { value: 0 }, uExcite: { value: 0.25 } };
   const groups = {};
   for (const s of spots) {
@@ -472,17 +491,26 @@ export function buildAliens(scene, spots, species, opts = {}) {
     scene.add(rocks);
   }
   const built = Object.entries(groups).map(([k, list]) => buildSpecies(scene, k, list, { U, teamColors: opts.teamColors })).filter(Boolean);
+  if (lvl !== 'low') for (const b of built) b.setDetail(lvl, KEEP[lvl]);
   let t = 0, ex = 0.25;
   const counts = {};
   for (const [k, list] of Object.entries(groups)) counts[k] = list.length;
   return {
-    count: spots.length,
+    get count() { let n = 0; for (const b of built) n += b.meshes[0].count; return n; },   // fans drawn now
+    built: spots.length,
     meshes: built.flatMap((b) => b.meshes).concat(rocks ? [rocks] : []),
-    tris: built.reduce((a, b) => a + b.tris, 0),
+    get tris() { return this.drawnTris(); },
     species: Object.keys(groups),
     counts,
     roster: built.flatMap((b) => b.roster),
     update(dt, excite = 0.25) { t += dt; ex += (excite - ex) * Math.min(1, dt * 3); U.uTime.value = t; U.uExcite.value = ex; },
+    // AUTO QUALITY: main.js calls this when the level changes; returns the triangles now drawn
+    setDetail(lv) {
+      const keep = lvl === 'low' ? 1 : KEEP[lv] ?? KEEP.medium;
+      for (const b of built) b.setDetail(lvl === 'low' ? 'low' : lv, keep);
+      return this.drawnTris();
+    },
+    drawnTris() { let n = 0; for (const b of built) for (const m of b.meshes) n += (m.geometry.attributes.position.count / 3) * m.count; return n; },
     setRain() {},
   };
 }

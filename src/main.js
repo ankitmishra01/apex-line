@@ -86,6 +86,7 @@ function applyQuality() {
     const sh = world.sun.shadow;
     if (sh.mapSize.x !== d.shadow) { sh.mapSize.set(d.shadow, d.shadow); sh.map?.dispose(); sh.map = null; }
   }
+  world?.userData?.crowd?.setDetail?.(quality().level);   // AUTO QUALITY: the alien crowd follows the level live
 }
 renderer.setPixelRatio(Math.min(devicePixelRatio, detail().pixelRatio));
 renderer.setSize(innerWidth, innerHeight);

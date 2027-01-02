@@ -190,6 +190,24 @@ check(uniq(dominant) === space.length, `each space world has its own species: ${
 check(uniq(planSig) === space.length, 'and its own body plan (geometry and proportions differ)');
 check(uniq(alienMod.SPECIES_NAMES) === 6, '6 species');
 
+// AUTO QUALITY on space circuits: the alien crowd built on High follows a step down to Low live (fewer, simpler
+// fans) and comes back on the way up; Meridian Station's world then fits the Low budget (QA: 1.17M triangles on
+// Low because the world was built on High and never thinned)
+{
+  const c = CIRCUITS.find((x) => x.id === 'meridian-station');
+  const t = buildTrack(c.layout, c);
+  setQuality('high');
+  const world = buildWorld(new THREE.Scene(), t, c, THEMES[c.theme], { teamColors: [0x0fb5a6, 0x1d3f9a, 0xd6336c, 0x8bc926] });
+  const crowd = world.userData.crowd;
+  const hi = crowd.drawnTris(), nHi = crowd.count;
+  const lo = crowd.setDetail('low'), nLo = crowd.count;
+  check(lo < hi * 0.2 && nLo < nHi * 0.5, `Meridian crowd on a step down to Low: ${Math.round(hi / 1000)}k -> ${Math.round(lo / 1000)}k triangles, ${nHi} -> ${nLo} fans`);
+  const med = crowd.setDetail('medium');
+  check(med > lo && med < hi && crowd.count > nLo, `and back up to Medium (${Math.round(med / 1000)}k, ${crowd.count} fans)`);
+  check(crowd.setDetail('high') === hi && crowd.count === nHi, 'and High again restores the full crowd');
+  check(world.userData.crowd.meshes.every((m) => m.count <= m.instanceMatrix.count), 'instance counts never exceed what was built');
+}
+
 console.log('\n' + lowTab.join('\n'));
 console.log(fails ? `\n${fails} check(s) failed` : '\nall crowd-variety checks passed');
 process.exit(fails ? 1 : 0);

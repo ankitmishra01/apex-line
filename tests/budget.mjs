@@ -1,6 +1,6 @@
 // PERF: triangle budget over the Chrome DevTools Protocol (needs Chrome and a local server).
 //   python3 -m http.server 8742 &   then   node tests/budget.mjs [low|medium] [circuit,circuit...]
-// Loads every Earth circuit (group !== 'space') at the given graphics level, starts a race with the computer
+// Loads every circuit, Earth and space, at the given graphics level, starts a race with the computer
 // driving, and reads renderer.info triangles (main view + shadow pass) a few seconds after the start, when the
 // whole field is in view. Fails if any circuit is over TRI_BUDGET (src/quality.js).
 import { spawn } from 'node:child_process';
@@ -14,7 +14,7 @@ const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/M
 const BASE = (process.env.URL || 'http://localhost:8742/').replace(/\?.*$/, '');
 const Q = process.argv[2] || 'low';
 const only = process.argv[3] ? process.argv[3].split(',') : null;
-const ids = CIRCUITS.filter((c) => c.group !== 'space').map((c) => c.id).filter((id) => !only || only.includes(id));
+const ids = CIRCUITS.map((c) => c.id).filter((id) => !only || only.includes(id));   // space circuits too (QA: Meridian Station)
 const CAP = TRI_BUDGET[Q];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;

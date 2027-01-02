@@ -29,14 +29,29 @@ export function setQuality(setting) {
 }
 export const quality = () => state;
 export const detail = () => DETAIL[state.level];
-// Auto mode: average frame time over ~2 s; step down one level when it is over 22 ms.
-let acc = 0, n = 0;
+// Auto mode: average frame time over ~2 s windows. Step down one level when a window is over 22 ms. Step back up
+// after UP_WINDOWS windows in a row at a steady 60 fps (under 17.5 ms: on a 60 Hz screen the frame interval can't go
+// lower), unless that level already failed this session: a level that had to step down is never tried again, so
+// Auto settles instead of see-sawing. One long hitch (a circuit loading) is not a reason to drop for good: windows
+// with a single frame over 250 ms are ignored. Desktops start on Medium and can climb to High.
+export const UP_WINDOWS = 5;
+let acc = 0, n = 0, good = 0, spike = false;
+const failed = new Set();
 export function autoTick(frameMs) {
   if (state.setting !== 'auto') return false;
+  if (frameMs > 250) { spike = true; return false; }
   acc += frameMs; n++;
   if (acc < 2000) return false;
   const avg = acc / n; acc = 0; n = 0;
+  const hitch = spike; spike = false;
   const i = LEVELS.indexOf(state.level);
-  if (avg > 22 && i > 0) { state.level = LEVELS[i - 1]; return true; }
+  if (avg > 22 && i > 0) { failed.add(state.level); state.level = LEVELS[i - 1]; good = 0; return true; }
+  if (!hitch && avg < 17.5) {
+    good++;
+    const up = LEVELS[i + 1];
+    if (up && good >= UP_WINDOWS && !failed.has(up) && !isPhone()) { state.level = up; good = 0; return true; }
+  } else good = 0;
   return false;
 }
+// tests: forget what Auto learned
+export function autoReset() { acc = 0; n = 0; good = 0; spike = false; failed.clear(); }
