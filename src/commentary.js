@@ -762,7 +762,8 @@ const fmtLap = (t) => {
   const m = Math.floor(t / 60), s = t - m * 60;
   return m ? `${m}:${s.toFixed(3).padStart(6, '0')}` : s.toFixed(3);
 };
-const ITEM_NAME = { cannon: 'Pulse Cannon', seeker: 'Seeker', oil: 'oil', mine: 'Spike Mine', emp: 'EMP', gun: 'twin guns', nitro: 'Nitro', shield: 'Shield',
+// every name is a singular noun: the lines say "{item} catches you", "your {item} finds {B}" (QA: "twin guns catches")
+const ITEM_NAME = { cannon: 'Pulse Cannon', seeker: 'Seeker', oil: 'oil', mine: 'Spike Mine', emp: 'EMP', gun: 'gun burst', nitro: 'Nitro', shield: 'Shield',
   nitro3: 'Nitro Pack', overdrive: 'Overdrive', ammo: 'Ammo Crate' };
 
 // order helpers (no allocation): same cars in the same order?
@@ -829,8 +830,9 @@ function mapCornersAt(T, TH) {
   const corners = segs.filter((g) => Math.abs(g.ang) > 0.3).map((g) => {
     const s0 = T.s[(i0 + g.startK) % n], s1 = T.s[(i0 + g.endK) % n];
     const a = Math.abs(g.ang);
-    // a hairpin: the track turns back on itself, or turns a long way on a tight radius (under ~28 m)
-    const kind = a > 2.3 || (a > 1.5 && g.pk > 1 / 28) ? 'hairpin' : a > 1.2 ? (g.sign > 0 ? 'right-hander' : 'left-hander') : 'kink';
+    // a hairpin: the track turns back on itself (over ~130 degrees), or turns well past a right angle on a really
+    // tight radius (under 15 m). A 90-degree street corner is a right- or left-hander, not a hairpin (QA #9)
+    const kind = a > 2.3 || (a > 1.9 && g.pk > 1 / 15) ? 'hairpin' : a > 1.2 ? (g.sign > 0 ? 'right-hander' : 'left-hander') : 'kink';
     return { s0, s1: s1 < s0 ? s1 + T.L : s1, ang: g.ang, kind, radius: Math.round(1 / Math.max(1e-4, g.pk)) };
   }).sort((a, b) => a.s0 - b.s0);
   corners.forEach((c, k) => { c.num = k + 1; c.name = `Turn ${k + 1}`; });
@@ -1498,10 +1500,13 @@ export class Commentary {
     const gone = this.queue.filter((q) => q.valid && !(() => { try { return q.valid(); } catch { return false; } })());
     if (gone.length) { for (const q of gone) this._drop(q.bank, 'no longer true'); this.queue = this.queue.filter((q) => !gone.includes(q)); }
     if (!this.queue.length) return;
-    // THROW: after "Marisol, your thoughts?" her answer comes next; only big news (pri 8+: the winner, the podium, a lead change) cuts in
+    // THROW: after "Marisol, your thoughts?" her answer comes next; big news (pri 8+: the winner, the podium, a lead
+    // change) may cut in once, after that only the final lap, the flag and the winner (pri 9.5+), so she still
+    // answers within a line or two and the race's key calls are never held back
     const held = this.queue.find((x) => x.reserved);
+    const cutPri = held && held.cuts ? 9.5 : 8;
     if (held) {
-      const urgent = this.queue.some((x) => x !== held && x.at <= now && x.pri >= 8);
+      const urgent = this.queue.some((x) => x !== held && x.at <= now && x.pri >= cutPri);
       if (!urgent) {
         if (held.at > now || now < this.nextFree) return;
         this.queue = [held, ...this.queue.filter((x) => x !== held)];
@@ -1513,13 +1518,18 @@ export class Commentary {
     for (let k = 0; k < this.queue.length; k++) {
       const x = this.queue[k];
       if (x.at > now) continue;
-      if (held && x === held && !this.queue.some((y) => y !== held && y.at <= now && y.pri >= 8)) { q = x; break; }
+      if (held && x === held && !this.queue.some((y) => y !== held && y.at <= now && y.pri >= cutPri)) { q = x; break; }
       // live race news first, then a reply to what was just said, then summaries and chatter: a status line never holds up news
       const r = x.isFollow ? Math.min(x.pri + 0.5, 5.9) : x.live && x.pri >= 5 ? x.pri + 10 : x.pri;
       if (r > qr || (r === qr && x.at < q.at)) { q = x; qr = r; }
     }
     if (!q) return;
     if (countdown && !/^intro/.test(q.bank)) return;
+    // RATE: at most 10 lines in any 20 s, the 10th kept for the key calls (final lap, flag, winner: pri 9.5+);
+    // the rest wait in the queue (or go stale) instead of turning a busy spell into a torrent
+    let inWin = 0;
+    for (let k = this.log.length - 1; k >= 0 && now - this.log[k].talkT < 20; k--) inWin++;
+    if (inWin >= 10 || (inWin >= 9 && q.pri < 9.5)) return;
     // pauses: a breath after every line; chatter waits for a proper silence (longer after a busy spell)
     const busy = this.log.length >= 3 && now - this.log[this.log.length - 3].talkT < 14;   // three lines in quick succession
     const gapNeeded = q.pri >= 8 || q.isFollow ? 0 : q.pri >= 5 ? 0.3 : 3 + (busy ? 2.5 : 0);
@@ -1535,6 +1545,7 @@ export class Commentary {
       cut = talking;
     }
     this.queue.splice(this.queue.indexOf(q), 1);
+    if (held && q !== held) held.cuts = (held.cuts || 0) + 1;   // THROW: news went ahead of the reply
     // a reply that did not get in straight away is out of context now
     this.queue = this.queue.filter((x) => !x.isFollow || x.reserved);
     this.used.add(`${q.bank}:${q.k}`); this.usedText.add(q.text);
@@ -1546,7 +1557,8 @@ export class Commentary {
     // Marisol Vey, the analyst, gives an opinion a beat later, sometimes, and only after the big moments
     const big = q.pri >= BIG_PRI;
     q.willFollow = !!q.follow && (q.follow === 'ack' || (big && q.follow.startsWith('c_'))) && this.rng() < Math.min(0.9, q.fp + (q.follow === 'ack' ? 0 : 0.15));
-    if (q.willFollow && q.speaker === 'lead' && q.follow.startsWith('c_') && q.pri < 9 && this.rng() < 0.3 && !/\?$/.test(q.text)) {
+    // never throw again while Marisol still owes a reply to the last throw (news can cut in before she answers)
+    if (q.willFollow && q.speaker === 'lead' && q.follow.startsWith('c_') && q.pri < 9 && this.rng() < 0.3 && !/\?$/.test(q.text) && !this.queue.some((x) => x.reserved)) {
       const thr = ['Marisol?', 'What did you make of that, Marisol?', 'Marisol, your thoughts?', 'Talk us through it, Marisol.', 'How about that, Marisol?', 'Did you see that, Marisol?', 'Marisol, help me out here.'];
       const pickT = thr.filter((x) => !(this.recentReact || []).includes(x) && !this.usedThrow?.has(x));
       const th = pickT[Math.floor(this.rng() * pickT.length)];
@@ -1575,7 +1587,7 @@ export class Commentary {
       const back = next.startsWith('c_') && this.rng() < 0.5 ? 'ack' : null;   // Callum answers her back
       const beat = 0.35 + this.rng() * 0.55;
       // a thrown question is always answered: the reply is reserved (kept through news and held until spoken)
-      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 12 : 2.5, vars: q.fvars, delay: dur + beat, isFollow: true, follow: back, fp: 1, reserved: !!q.throwTo });
+      this._say(next, { pri: q.throwTo ? Math.min(8, Math.max(6, q.pri + 1)) : Math.max(5, q.pri), ttl: q.throwTo ? 25 : 2.5, vars: q.fvars, delay: dur + beat, isFollow: true, follow: back, fp: 1, reserved: !!q.throwTo });
     }
   }
 }

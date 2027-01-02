@@ -208,6 +208,7 @@ check(realLead === 0 || all.some((l) => /lead_change|player_lead|player_lost_lea
     if (l.speaker !== 'lead' || !THROW.test(l.text)) return;
     throws++;
     if (L.slice(k + 1, k + 4).some((x) => x.speaker === 'colour')) answered++;
+    else console.log('  unanswered throw:', L.slice(k, k + 4).map((x) => `[${x.t?.toFixed?.(1) ?? ''} ${x.speaker} ${x.key ?? ''}] ${x.text}`).join(' | '));
   });
   check(answered === throws, `every throw to the analyst is answered (${answered} of ${throws})`);
 }
