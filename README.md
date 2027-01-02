@@ -414,7 +414,7 @@ node tests/sfx.mjs         # Doppler, air absorption, squeal gate, kerb/stone ra
 node tests/damage.mjs       # damage: lap-time bands per state (car, bike, truck), same physics for player and AI, overtaking a damaged car, smoke budget, booth, determinism
 node tests/pits.mjs         # pit stops: right garage, service times, repairs, total loss, laps through the line, limiter, AI, queue, unsafe release, hooks, every circuit
 node tests/assist.mjs      # driving aids: levels, line colour, brake points per vehicle, overtake cue, same AI lap times on/off, clear()
-node tests/graphics.mjs    # graphics: the sky shaders never take pow() of a negative base (NaN specks above the sun)
+node tests/graphics.mjs    # graphics: canvas textures written in sRGB (no dark-green verge), no NaN in the sky shaders
 python3 -m http.server 8742 & node tests/browser.mjs   # boots the game in headless Chrome and races a lap
 node tests/budget.mjs [low|medium]   # (server running) triangles per frame incl. shadow pass on every circuit, Earth and space, vs TRI_BUDGET in src/quality.js (Low cap 550k, target 500k; Medium 1.3M)
 node tests/audio-browser.mjs   # (server running) engine pitch, shift dips, Doppler, silence before M

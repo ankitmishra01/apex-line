@@ -762,10 +762,12 @@ export function buildWorld(scene, T, circuit, theme, opts = {}) {
   if (!street) {
     const gcol = new THREE.Color(theme.ground);
     const vergeTex = canvasTex(64, 256, (c, w, h) => {
-      const img = c.createImageData(w, h), base = gcol.clone().offsetHSL(0.012, -0.08, 0.05);
+      // canvas pixels are sRGB: read the colour out in sRGB (a THREE.Color holds linear values, and writing those
+      // raw made the verge a dark, oversaturated green band along every edge; QA #30)
+      const img = c.createImageData(w, h), srgb = gcol.clone().offsetHSL(0.012, -0.08, 0.05).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
       for (let y = 0; y < h; y++) for (let u = 0; u < w; u++) {
         const o = (y * w + u) * 4, v = 0.85 + Math.random() * 0.3;
-        img.data[o] = Math.min(255, base.r * 255 * v); img.data[o + 1] = Math.min(255, base.g * 255 * v); img.data[o + 2] = Math.min(255, base.b * 255 * v);
+        img.data[o] = Math.min(255, srgb.r * 255 * v); img.data[o + 1] = Math.min(255, srgb.g * 255 * v); img.data[o + 2] = Math.min(255, srgb.b * 255 * v);
         img.data[o + 3] = 255 * Math.min(1, Math.max(0, (1 - u / (w - 1)) * 1.6 - Math.random() * 0.25));
       }
       c.putImageData(img, 0, 0);
