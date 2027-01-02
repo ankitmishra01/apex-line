@@ -34,5 +34,19 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 check(/boot-reset/.test(html) && /apex-line-\(quality\|circuit\|assist\|setup\|coached\|commentary\)/.test(html) && !/best-lap/.test(html.match(/apex-line-\(([^)]*)\)/)?.[1] || ''),
   'the boot error offers a settings reset that keeps lap records');
 
+// share card and tab: absolute og/twitter image that exists in the repo, an inline favicon (no 404), a title that
+// covers every vehicle class
+{
+  const og = html.match(/property="og:image" content="([^"]+)"/)?.[1] || '';
+  const tw = html.match(/name="twitter:image" content="([^"]+)"/)?.[1] || '';
+  const file = og.replace('https://ankitmishra01.github.io/apex-line/', '../');
+  let exists = false; try { readFileSync(new URL(file, import.meta.url)); exists = true; } catch {}
+  check(/^https:\/\//.test(og) && og === tw && exists, `og:image / twitter:image are absolute and the file exists (${og})`);
+  check(/name="twitter:card" content="summary_large_image"/.test(html) && /property="og:title"/.test(html) && /property="og:description"/.test(html), 'og title/description and a large twitter card');
+  check(/<link rel="icon"[^>]+href="data:image\/svg\+xml/.test(html), 'an inline favicon, so no 404 on every load');
+  const title = html.match(/<title>([^<]+)<\/title>/)?.[1] || '';
+  check(/bikes/.test(title) && /trucks/.test(title) && !/open-wheel/.test(title), `the tab title covers the whole game (${title})`);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall boot checks passed');
 process.exit(fails ? 1 : 0);
